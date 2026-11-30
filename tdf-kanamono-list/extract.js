@@ -1288,13 +1288,43 @@
         };
         // 同じ板の組(長さ・高さが同じ)に別の断面の旗もあるときは、組の数から、ほかの断面の数(旗の数か「x2」)を引いた残りをその断面の数にする
         // (2026-11-21 ユーザー確認、WB1-3G-05: ALC下地の板 21か所 = す 2(x2)+ さ 19。さ の旗の「x18」より平面図の数を正とする。WB1-3G-06: 20 = す 1 + さ 19)
+        // ✕の箱(長方形の対角線2本)の一覧 [x0, y0, x1, y1]
+        var xbCache = null;
+        var xBoxes = function () {
+          if (xbCache) return xbCache;
+          xbCache = [];
+          var dg = L.filter(function (l) { return Math.abs(l[0] - l[2]) > 5 && Math.abs(l[1] - l[3]) > 5; });
+          dg.forEach(function (a, i) {
+            var ax0 = Math.min(a[0], a[2]), ax1 = Math.max(a[0], a[2]), ay0 = Math.min(a[1], a[3]), ay1 = Math.max(a[1], a[3]);
+            var sa = (a[2] - a[0]) * (a[3] - a[1]) > 0;
+            for (var j = i + 1; j < dg.length; j++) {
+              var b = dg[j];
+              // 角が面取りされた箱(N2G-18 b断面: 対角線の端が角から 20 以内)も箱とみなし、2本を合わせた範囲を箱にする
+              if (Math.abs(Math.min(b[0], b[2]) - ax0) > 20 || Math.abs(Math.max(b[0], b[2]) - ax1) > 20 || Math.abs(Math.min(b[1], b[3]) - ay0) > 20 || Math.abs(Math.max(b[1], b[3]) - ay1) > 20) continue;
+              if (((b[2] - b[0]) * (b[3] - b[1]) > 0) === sa) continue;
+              xbCache.push([Math.min(ax0, b[0], b[2]), Math.min(ay0, b[1], b[3]), Math.max(ax1, b[0], b[2]), Math.max(ay1, b[1], b[3])]); break;
+            }
+          });
+          return xbCache;
+        };
         var hits = {}, order = [];
         looseFlags.forEach(function (lf) {
           if (hits[lf.L1]) return;
           var si = secInfo[lf.L1];
           Array.from(si.plateT).some(function (tt) {
             var ps = pairsOf(tt);
-            var dimOk = function (q) { return si.dims.some(function (d) { return Math.abs(q.len - d) <= d * 0.015; }); };
+            // 旗だけの断面(立面図の板に当たらない)の FB は、断面図の中の✕の箱(FB の幅 x 長さ)の長さも使う
+            // (2026-11-30 ユーザー指摘「-18図のAGAR20を確認して」、26-14 N2G-18: b断面の FB-6x100 <AGAR20> は✕の箱 100x218 で寸法の文字が無い。平面図の 6 離れた長さ218の組 4か所 = 4枚)
+            var lens = si.dims.slice();
+            if (!flagsBySec[lf.L1].matched.length) Object.keys(si.plates).forEach(function (m) {
+              var fm = /^FB-([0-9.]+)x([0-9.]+)$/.exec(si.plates[m].size || ''); if (!fm || parseFloat(fm[1]) !== tt) return;
+              xBoxes().forEach(function (bx) {
+                if ((sectionOf({ x: (bx[0] + bx[2]) / 2, y: (bx[1] + bx[3]) / 2 }, titles) || {}).letter !== lf.L1) return;
+                var w = bx[2] - bx[0], h = bx[3] - bx[1], fw = parseFloat(fm[2]);
+                if (Math.abs(h - fw) <= 1 && w > fw) lens.push(w); else if (Math.abs(w - fw) <= 1 && h > fw) lens.push(h);
+              });
+            });
+            var dimOk = function (q) { return lens.some(function (d) { return Math.abs(q.len - d) <= d * 0.015; }); };
             var near = ps.filter(function (q) { return Math.abs(q.x - lf.fx) <= 300 && dimOk(q); }).sort(function (a, b) { return Math.abs(a.x - lf.fx) - Math.abs(b.x - lf.fx); })[0];
             // 300以内に無ければ500まで(2026-11-21 ユーザー指摘「NNGNR1、2の枚数がNG」、EA2-3G-08: か の旗と平面図の板(PL-9・長さ611)が358離れていた。
             // 旗の上の「(x4)」はあてにせず、平面図の板の数で数える=ユーザー指示)
