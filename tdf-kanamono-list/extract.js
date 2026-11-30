@@ -1367,6 +1367,15 @@
         }
       });
 
+      // 旗の無い補剛材(板1枚)が ALC下地 の平面図の下地の金物と同じ位置(10以内)にあれば、ほかの断面を引き継がず ALC下地 の断面の板にする
+      // (2026-11-29 ユーザー指摘「N2G-15 の AGAR8 を再確認」: ALC下地 の補剛材5か所が C断面を引き継ぎ、AGAR8 が 9 → 14 になっていた)
+      if (elev) Object.keys(secInfo).forEach(function (L1) {
+        var a = alcPlanOf(L1); if (!a || a.n < 3) return;
+        positions.forEach(function (p) {
+          if (!p.inherited || p.ts.length !== 1) return;
+          if (a.xs.some(function (x) { return Math.abs(x - p.x) <= 10; })) p.secs = [L1];
+        });
+      });
       // 板の数
       // 同じ場所を描いた断面(letters)の板を足す。各符号は、それを描いた断面の中で一番少ない枚数
       function addSecPlatesOnce(letters, mult, qmark, only) {
@@ -1410,13 +1419,13 @@
       // ALC下地 の断面の旗が1つだけでも、平面図に同じ形の下地の金物が補剛材ごとに描かれていれば、その数を場所の数にする
       // (2026-11-27 ユーザー指摘「b断面は合計11か所」、26-14 N2G-15: 旗 b は1つ、平面図の T の形の下地は補剛材11か所。N2G-17 は4か所)
       // 形 = 基準の縦線の位置から左右80以内の、平面図(旗より上)の短い横線(長さ120以下)を、基準からの相対の座標で並べたもの
-      Object.keys(secInfo).forEach(function (L1) {
-        if (secInfo[L1].title.sub !== 'ALC下地') return;
-        var f0 = flagsBySec[L1]; if (!f0 || f0.explicit || f0.matched.length + f0.unmatched !== 1) return;
+      function alcPlanOf(L1) {
+        if (secInfo[L1].title.sub !== 'ALC下地') return null;
+        var f0 = flagsBySec[L1]; if (!f0 || f0.explicit || f0.matched.length + f0.unmatched !== 1) return null;
         // ほかの ALC下地 の断面にも旗があれば(N2G-11: b・c・d… が補剛材ごとに旗で示されている)数え直さない
-        if (Object.keys(flagsBySec).some(function (L2) { return L2 !== L1 && secInfo[L2] && secInfo[L2].title.sub === 'ALC下地'; })) return;
-        var lf = looseFlags.filter(function (q) { return q.L1 === L1; })[0]; if (!lf) return;
-        var ft = T.filter(function (t) { return t.text === L1 && inView(v, t); }).sort(function (a, b) { return Math.abs(flagLineX(a) - lf.fx) - Math.abs(flagLineX(b) - lf.fx); })[0]; if (!ft) return;
+        if (Object.keys(flagsBySec).some(function (L2) { return L2 !== L1 && secInfo[L2] && secInfo[L2].title.sub === 'ALC下地'; })) return null;
+        var lf = looseFlags.filter(function (q) { return q.L1 === L1; })[0]; if (!lf) return null;
+        var ft = T.filter(function (t) { return t.text === L1 && inView(v, t); }).sort(function (a, b) { return Math.abs(flagLineX(a) - lf.fx) - Math.abs(flagLineX(b) - lf.fx); })[0]; if (!ft) return null;
         var hit = (flagHits.filter(function (h) { return h.L1 === L1; })[0] || {}).hit;
         var planSig = function (x) {
           var o = {};
@@ -1430,7 +1439,13 @@
         var countOf = function (b0) { var k0 = Object.keys(sigs[b0]); if (k0.length < 4) return 0; return pxs.filter(function (x) { return k0.every(function (k) { return sigs[x][k]; }); }).length; };
         // 基準: 旗の当たった板。当たっていなければ(N2G-17)旗の縦線から200以内の縦線のうち、同じ形が一番多く並ぶもの
         var cand = hit ? [Math.round(hit.x * 2) / 2] : pxs.filter(function (x) { return Math.abs(x - lf.fx) <= 200; });
-        var n = 0; cand.forEach(function (x) { if (sigs[x]) n = Math.max(n, countOf(x)); });
+        var n = 0, best = null; cand.forEach(function (x) { if (sigs[x]) { var c = countOf(x); if (c > n) { n = c; best = x; } } });
+        var xs = best === null ? [] : pxs.filter(function (x) { var k0 = Object.keys(sigs[best]); return k0.every(function (k) { return sigs[x][k]; }); });
+        return { n: n, xs: xs, hit: hit };
+      }
+      Object.keys(secInfo).forEach(function (L1) {
+        var a = alcPlanOf(L1); if (!a) return;
+        var n = a.n, hit = a.hit;
         var have = hit ? positions.filter(function (q) { return q.secs.indexOf(L1) >= 0; }).length : 1;   // 旗の無い板が引き継いだ分も含めた、今の場所の数
         if (n >= 3 && n > have) addSecPlatesOnce([L1], n - have);
       });
