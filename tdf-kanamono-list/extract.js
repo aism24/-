@@ -814,6 +814,29 @@
       si6.plates[key] = { size: plateSize(t.text), n: plateCount(t.text), mekki: false, note: 'ALC下地・マーク漏れ' };
       si6.plateT.add(thickOf(plateSize(t.text)));
     });
+    // 符号が1つも書かれていない図面(2026-11-30 ユーザー指示「NM2B-09 はマーク未記載 = マーク漏れ」、26-14 NM2B-09 の a断面 止水PL・b断面 目隠しルーバー):
+    // 断面図の板の表記を、切板名空欄・備考「副題・マーク漏れ」で拾う。枚数 = 表記の数 × 場所の数。
+    // 表記が1つで幅・長さが無く、断面の寸法(100以上の数字)が2つだけなら、それを幅・長さにする(a断面「PL-6」と 250・250 → PL-6x250x250、ユーザー確認 1枚)
+    if (!labels.length && !T.some(function (u) { return /^<[A-Z][A-Z0-9]*>$/.test(u.text) && !/^<TS[0-9]/.test(u.text); })) {
+      var nmBy = {};
+      T.forEach(function (t) {
+        if (!RE_PLATE.test(t.text) || isLeft(t)) return;
+        var s7 = sectionOf(t, titles); if (!s7 || !s7.sub) return;
+        (nmBy[s7.letter] = nmBy[s7.letter] || []).push(t);
+      });
+      Object.keys(nmBy).forEach(function (k) {
+        var si7 = secInfo[k], s7 = si7.title, ts7 = nmBy[k];
+        var dims7 = T.filter(function (u) { return /^[0-9]+$/.test(u.text) && parseInt(u.text, 10) >= 100 && (sectionOf(u, titles) || {}).letter === k; }).map(function (u) { return u.text; });
+        ts7.forEach(function (t) {
+          var sz7 = plateSize(t.text);
+          if (ts7.length === 1 && !/x/.test(sz7) && dims7.length === 2) sz7 += 'x' + dims7[0] + 'x' + dims7[1];
+          var key = '#' + sz7;
+          si7.plates[key] = si7.plates[key] || { size: sz7, n: 0, mekki: false, note: s7.sub + '・マーク漏れ' };
+          si7.plates[key].n += plateCount(t.text);
+          si7.plateT.add(thickOf(sz7));
+        });
+      });
+    }
     // 副題が「捨てPL」の断面の符号の無い板の表記(2026-11-27 ユーザー指示、26-14 N2G-10 の a断面「PL-12」左右2つ): 表記1つ = 1枚、切板名は空欄・備考 捨てPL
     T.forEach(function (t) {
       if (!RE_PLATE.test(t.text) || isLeft(t)) return;
@@ -1505,15 +1528,16 @@
       });
       // 階段の GPL の取付位置の寸法(2026-11-30、26-14 NM2B-05): 図の中に「屋内階段GPL」(断面の副題 + GPL)と書いた寸法の列があれば、
       // 列の寸法の数 − 1 を場所の数にする(旗は1つだけ。N1: 292・960・126・412 → 3か所、N3: 122・880・126・1222・285 → 4か所)
+      // 目隠しルーバー(2026-11-30、26-14 NM2B-09): 寸法の列の右端に副題と同じ「目隠しルーバー」(417・590・840・840・840・850・200 → 6か所、ユーザー確認)
       Object.keys(flagsBySec).forEach(function (L1) {
-        var si = secInfo[L1], sub = si && si.title.sub; if (!sub || !/階段/.test(sub)) return;
-        var lab = T.filter(function (t) { return t.text === sub + 'GPL' && inView(v, t); })[0]; if (!lab) return;
-        var row = hlines.filter(function (h) { return h.y < lab.y && lab.y - h.y < 150 && h.x1 > lab.x + 500 && h.x0 < lab.x + 1000; }).sort(function (a, b) { return b.y - a.y; })[0];
+        var si = secInfo[L1], sub = si && si.title.sub; if (!sub || !/階段|ルーバー/.test(sub)) return;
+        var lab = T.filter(function (t) { return (t.text === sub + 'GPL' || (/ルーバー/.test(sub) && t.text === sub)) && inView(v, t); })[0]; if (!lab) return;
+        var row = hlines.filter(function (h) { return h.y < lab.y && lab.y - h.y < 150 && h.x1 > lab.x - 1000 && h.x0 < lab.x + 1000; }).sort(function (a, b) { return b.y - a.y; })[0];
         if (!row) return;
-        // 寸法の線は寸法ごとに分かれて描かれているので、同じ高さでつながる線の右端まで
-        var rx1 = row.x1, grown = true;
-        while (grown) { grown = false; hlines.forEach(function (h) { if (Math.abs(h.y - row.y) < 0.5 && h.x0 <= rx1 + 1 && h.x1 > rx1) { rx1 = h.x1; grown = true; } }); }
-        var ds = T.filter(function (t) { return /^[0-9]+(\.[0-9]+)?$/.test(t.text) && Math.abs(t.y - row.y) < 60 && t.x > lab.x + 300 && t.x < rx1 && inView(v, t); });
+        // 寸法の線は寸法ごとに分かれて描かれているので、同じ高さでつながる線の両端まで
+        var rx0 = row.x0, rx1 = row.x1, grown = true;
+        while (grown) { grown = false; hlines.forEach(function (h) { if (Math.abs(h.y - row.y) >= 0.5) return; if (h.x0 <= rx1 + 1 && h.x1 > rx1) { rx1 = h.x1; grown = true; } if (h.x1 >= rx0 - 1 && h.x0 < rx0) { rx0 = h.x0; grown = true; } }); }
+        var ds = T.filter(function (t) { return /^[0-9]+(\.[0-9]+)?$/.test(t.text) && Math.abs(t.y - row.y) < 60 && t.x > rx0 - 1 && t.x < rx1 && inView(v, t); });
         var n = ds.length - 1, f = flagsBySec[L1], have = f.matched.length + f.unmatched;
         if (n > have) addSecPlatesOnce([L1], n - have);
       });
@@ -2218,9 +2242,26 @@
           if (n) add(shp, parseFloat(lq.text.slice(2)), n, si.title.sub || '');
         });
       });
+      // 英字の断面(副題 袖壁取合)の山形鋼で、図の中に「袖壁取合 / L-150x150x12」と書いた寸法の列が 3つの数字(梁の端から・山形鋼・梁の端まで)のもの
+      // (2026-11-30 ユーザー確認、26-14 NM2B-10: 370.5・300・699.5 の真ん中 300 = 長さ、本数 = 旗の数 1、備考 袖壁取合)
+      Object.keys(flagsBySec).forEach(function (L1) {
+        var si = secInfo[L1]; if (!si || !/^[A-Za-z]$/.test(L1) || si.title.sub !== '袖壁取合') return;
+        var f = flagsBySec[L1], nF = f.matched.length + f.unmatched; if (!nF) return;
+        Array.from(new Set(si.shapes)).forEach(function (shp) {
+          if (!/^L-[0-9.]+x[0-9.]+x[0-9.]+$/.test(shp) || Object.keys(items).some(function (k) { return items[k].size === shp; })) return;
+          T.filter(function (t) { return t.text === shp && inView(v, t) && T.some(function (w) { return w.text === '袖壁取合' && w.y - t.y > 0 && w.y - t.y < 200 && Math.abs(w.x - t.x) < 300; }); }).slice(0, 1).forEach(function (t) {
+            var w = T.filter(function (u) { return u.text === '袖壁取合' && u.y - t.y > 0 && u.y - t.y < 200 && Math.abs(u.x - t.x) < 300; })[0];
+            var ds = T.filter(function (u) { return /^[0-9]+(\.[0-9]+)?$/.test(u.text) && Math.abs(u.y - w.y) < 40 && u.x > w.x && u.x - w.x < 3000 && inView(v, u); }).sort(function (a, b) { return a.x - b.x; });
+            if (ds.length === 3) add(shp, parseFloat(ds[1].text), nF, '袖壁取合');
+          });
+        });
+      });
+      // 製品の行に「メッキ」と書いた製品(2026-11-30 ユーザー指示「全てメッキ」、26-14 NM2B-09): その図の金物はすべて備考に めっき
+      // 「めっき範囲」の書き込みがある図面(一部だけめっき。N2G-19)は今のまま
+      var allMekki = !T.some(function (t) { return /めっき範囲/.test(t.text); }) && T.some(function (t) { return /^(メッキ|めっき)$/.test(t.text) && v.products.some(function (p) { return Math.abs(t.y - p.y) < 15 && t.x > p.x && t.x < (p.xr || p.x) + 1500; }); });
       var list = Object.keys(items).map(function (k) {
         var it = items[k];
-        var subs = new Set(), mekki = false;
+        var subs = new Set(), mekki = allMekki;
         var qmark = false;
         it.notes.forEach(function (nt) { if (/#Q$/.test(nt)) { qmark = true; nt = nt.slice(0, -2); } var p = nt.split('|'); subs.add(p[0]); if (p[1]) mekki = true; });
         // 符号の末尾の M(番号のすぐあと。MK の M も)= めっき(2026-11-21 ユーザー指示、EA1-RG-01: NG121M・NHG143MK はめっき)
