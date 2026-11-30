@@ -415,7 +415,8 @@ async function importItems(items) {
         step(i, 1, 'TDFを読み込んでいます…');
         res.products.forEach(p => p.items.forEach(it => { it.n0 = it.n; }));
         state.tdfs.push({ id: nextId++, fileName: f.name, path: path || '', res });
-        if (res.kojiNo && res.kojiNo !== state.kojiNo) warns.push(`${f.name}: 図面の工事番号(${res.kojiNo})が、選んだ工事(${state.kojiNo})と違います`);
+        // 文言(2026-11-30 ユーザー指示「図面内の工事番号が相違(ポップアップで図番を報告)」、26-14 N2B-07 の表題欄「26-N14」)
+        if (res.kojiNo && res.kojiNo !== state.kojiNo) warns.push(`${f.name}: 図面内の工事番号が相違(図番 ${res.zuban || '不明'}: 図面 ${res.kojiNo}・選んだ工事 ${state.kojiNo})`);
         res.excluded.forEach(x => excluded.add(x));
         (res.included || []).forEach(x => included.add(x));
         res.warnings.forEach(w => warns.push(`${f.name}: ${w}`));
