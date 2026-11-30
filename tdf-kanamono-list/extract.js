@@ -465,8 +465,12 @@
     // 文字と同じ高さの引出線(文字の書き始めから右へ)の右端から斜めの線が2本以上出ていれば、その本数を枚数にする
     // (2026-11-27 ユーザー指摘「AGAR34 は8枚。2か所から引っ張ってる」、26-14 N2G-09 の A・B・D・E断面「PL-9x200x140.5」)。表記に枚数(2PL-9)があるものは数えない
     if (allLines) out.forEach(function (o) {
-      if (/^[0-9]+/.test(o.size) || o.cnt !== 1) return;
-      var h = hlines.filter(function (l) { return Math.abs(l.y - o.sy) < 2 && Math.abs(l.x0 - o.sx) < 2 && l.x1 - l.x0 > 200; })[0];
+      if (/^[0-9]+/.test(o.size)) return;
+      var multi = o.cnt !== 1;
+      // 表記に枚数があるもの(「2PL-9」)は、文字の右端で終わる引出線(右寄せの文字)の端から斜めの線が2本以上出ていれば、枚数 x 本数
+      // (2026-11-30 ユーザー指摘「C断面に 2PL-9 の AGAR5K。2か所から引き出しているのでそこで4枚」、26-14 N2G-19)
+      var h = multi ? hlines.filter(function (l) { return Math.abs(l.y - o.sy) < 2 && Math.abs(l.x1 - o.sx) < 2 && l.x1 - l.x0 > 200; })[0]
+        : hlines.filter(function (l) { return Math.abs(l.y - o.sy) < 2 && Math.abs(l.x0 - o.sx) < 2 && l.x1 - l.x0 > 200; })[0];
       if (!h) return;
       // 左端(文字の書き始め)から分かれるものも(2026-11-27 ユーザー指摘、26-14 N2G-11 の拡大図「PL-9 <AGAR5K>」は左端から2本)
       var tips = [];
@@ -478,6 +482,7 @@
         if (ds.length >= 2) ds.forEach(function (l) { tips.push(Math.hypot(l[0] - ex, l[1] - h.y) < 1 ? { x: l[2], y: l[3] } : { x: l[0], y: l[1] }); });
         return ds.length;
       }));
+      if (multi) { if (n >= 2) o.cnt = o.cnt * n; return; }
       if (n >= 2) o.cnt = n;
       // 引出線の先が✕の入った箱(対角線の引いてある板)なら、その箱の幅・高さを覚える(立面図に同じ形が縮尺違いで何か所あるかを数えるため)
       if (n >= 2) {
