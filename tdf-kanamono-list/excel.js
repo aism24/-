@@ -90,7 +90,7 @@
       blocks.push({ rows: b, type: 'prod' });
     });
     var cats = [['GPL', 'GPL'], ['他', 'PL'], ['鋼材', 'STEEL']];
-    var sblocks = [];
+    var sblocks = [], shownMark = {};   // 手配総数・残数・注文番号を出した切板名(同じ切板名の2行目からは空欄。2026-11-30 ユーザー指示)
     cats.forEach(function (c) {
       var its = Object.keys(tot).map(function (k) { return tot[k]; }).filter(function (t) { return X.kindOf(t.size) === c[1]; }).sort(X.cmpItem);
       if (!its.length) return;
@@ -98,6 +98,9 @@
       // E=注文番号の末尾 G=単重 H=単重×枚数 K=手配総数(注文書の合計) L=残数(手配総数 − リスト全体で使う枚数。不足はマイナスで赤。2026-11-26 見出しを「差し引き」→「残数」)
       its.forEach(function (t) {
         var ck = isMark(t.name) ? chk[t.name] : null;
+        // 同じ切板名が備考・サイズ違いで複数の行に分かれるときは、手配総数・残数・注文番号は最初の行だけ(K列を縦に足しても重複しないように。
+        // 残数は切板名全体の 手配総数 − 使う枚数 の合計。2026-11-30 ユーザー指摘「切板名が重複している場合がある」)
+        if (ck) { if (shownMark[t.name]) ck = null; else shownMark[t.name] = true; }
         sb.push({ kind: c[1] === 'GPL' ? 'sitem_gpl' : 'sitem', short: !!(ck && ck.diff < 0),
           vals: [t.size, t.name, t.n, t.note || null, ck ? ck.nos : null, null, t.u, t.u === null ? null : R2(t.u * t.n), null, null, ck ? ck.ord : null, ck ? ck.diff : null] });
       });
