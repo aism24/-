@@ -46,14 +46,17 @@
     nos.forEach(function (n) { var v = /^\d+$/.test(n) ? String(parseInt(n, 10)) : n; if (out.indexOf(v) < 0) out.push(v); });
     return out;
   }
-  // 注文書との照合: 符号ごとに {ord: 手配数, nos: 注文番号の末尾(_ でつなぐ), used: 使う枚数(リスト全体), diff: 残数}。注文書に無い符号は入れない
-  function checkMarks(products, marks) {
+  // 注文書との照合: 符号ごとに {ord: 手配数, nos: 注文番号の末尾(_ でつなぐ), used: 使う枚数(リスト全体), diff: 残数, who: 発注者}。注文書に無い符号は入れない
+  // 発注者 = 注文番号リスト.csv の作成者(GAS が工事番号 + 発注番号で引いた {注文番号の末尾: 作成者})。注文番号の順に、同じ人は1回だけ「_」でつなぐ(2026-11-30 ユーザー指示)
+  function checkMarks(products, marks, orderers) {
     var used = {}, out = {};
     if (!marks) return out;
     products.forEach(function (p) { p.items.forEach(function (it) { if (isMark(it.name) && it.n > 0) used[it.name] = (used[it.name] || 0) + it.n; }); });
     Object.keys(used).forEach(function (k) {
       var o = marks[k]; if (!o) return;
-      out[k] = { ord: o.n, nos: noZero(o.nos || []).join('_'), used: used[k], diff: o.n - used[k] };
+      var nos = noZero(o.nos || []), who = [];
+      nos.forEach(function (n) { var w = orderers && orderers[n]; if (w && who.indexOf(w) < 0) who.push(w); });
+      out[k] = { ord: o.n, nos: nos.join('_'), used: used[k], diff: o.n - used[k], who: who.join('_') };
     });
     return out;
   }
@@ -62,7 +65,7 @@
   // 戻り値: { rows:[{kind, vals, link}], breaks:[行番号(この行の後で改ページ)] }
   // orders: 注文書 {marks:{符号:{n, w, nos}}}(無ければ null。重量は形鋼だけ、照合はしない)
   function layout(head, products, multi, orders) {
-    var marks = orders && orders.marks || null, chk = checkMarks(products, marks);
+    var marks = orders && orders.marks || null, chk = checkMarks(products, marks, orders && orders.orderers || null);
     var rows = [
       { kind: 'title', vals: ['金物リスト'] },
       { kind: 'info', vals: ['工事番号', head.kojiNo] },
@@ -94,15 +97,15 @@
     cats.forEach(function (c) {
       var its = Object.keys(tot).map(function (k) { return tot[k]; }).filter(function (t) { return X.kindOf(t.size) === c[1]; }).sort(X.cmpItem);
       if (!its.length) return;
-      var sb = [{ kind: 'cat', vals: [c[0]] }, { kind: 'shead', vals: ['サイズ', '切板名（長さ）', '枚数（本数）', '備考', '注文番号', null, '単重（kg）', '重量（kg）', null, null, '手配総数', '残数'] }];
-      // E=注文番号の末尾 G=単重 H=単重×枚数 K=手配総数(注文書の合計) L=残数(手配総数 − リスト全体で使う枚数。不足はマイナスで赤。2026-11-26 見出しを「差し引き」→「残数」)
+      var sb = [{ kind: 'cat', vals: [c[0]] }, { kind: 'shead', vals: ['サイズ', '切板名（長さ）', '枚数（本数）', '備考', '注文番号', null, '単重（kg）', '重量（kg）', null, null, '手配総数', '残数', null, '発注者'] }];
+      // N=発注者(2026-11-30。M は空き) E=注文番号の末尾 G=単重 H=単重×枚数 K=手配総数(注文書の合計) L=残数(手配総数 − リスト全体で使う枚数。不足はマイナスで赤。2026-11-26 見出しを「差し引き」→「残数」)
       its.forEach(function (t) {
         var ck = isMark(t.name) ? chk[t.name] : null;
         // 同じ切板名が備考・サイズ違いで複数の行に分かれるときは、手配総数・残数・注文番号は最初の行だけ(K列を縦に足しても重複しないように。
         // 残数は切板名全体の 手配総数 − 使う枚数 の合計。2026-11-30 ユーザー指摘「切板名が重複している場合がある」)
         if (ck) { if (shownMark[t.name]) ck = null; else shownMark[t.name] = true; }
         sb.push({ kind: c[1] === 'GPL' ? 'sitem_gpl' : 'sitem', short: !!(ck && ck.diff < 0),
-          vals: [t.size, t.name, t.n, t.note || null, ck ? ck.nos : null, null, t.u, t.u === null ? null : R2(t.u * t.n), null, null, ck ? ck.ord : null, ck ? ck.diff : null] });
+          vals: [t.size, t.name, t.n, t.note || null, ck ? ck.nos : null, null, t.u, t.u === null ? null : R2(t.u * t.n), null, null, ck ? ck.ord : null, ck ? ck.diff : null, null, ck && ck.who ? ck.who : null] });
       });
       sblocks.push({ rows: sb, type: 'sum' });
     });
@@ -172,8 +175,8 @@
     }
   }
   var STYLED_COLS = { title: 5, info: 5, phead: 5, pval: 5, lhead: 5, item: 5, item_gpl: 5, sub: 5, shead: 4, sitem: 4, sitem_gpl: 4, stitle: 1, cat: 1 };
-  // 重量・注文書の列(2026-11-25): 製品の表は G・H、総まとめは E・G・H・K・L。枠は細線
-  var EXTRA_COLS = { lhead: [6, 7], item: [6, 7], item_gpl: [6, 7], sub: [6, 7], shead: [4, 6, 7, 10, 11], sitem: [4, 6, 7, 10, 11], sitem_gpl: [4, 6, 7, 10, 11] };
+  // 重量・注文書の列(2026-11-25): 製品の表は G・H、総まとめは E・G・H・K・L・N(発注者。2026-11-30)。枠は細線
+  var EXTRA_COLS = { lhead: [6, 7], item: [6, 7], item_gpl: [6, 7], sub: [6, 7], shead: [4, 6, 7, 10, 11, 13], sitem: [4, 6, 7, 10, 11, 13], sitem_gpl: [4, 6, 7, 10, 11, 13] };
   var RED = 'FFFF0000';
   var SHORT_FILL = 'FFFF00';   // 不足のセルの塗り(黄色。2026-11-27 ユーザー指示「赤テキストに加えてセルに黄色着色」)
   function styleExtra(cell, kind, red) {
@@ -201,13 +204,13 @@
         margins: { left: 0.748031496062992, right: 0.748031496062992, top: 0.984251968503937, bottom: 0.984251968503937, header: 0.511811023622047, footer: 0.511811023622047 },
         printTitlesRow: '1:4' }
     });
-    // E は総まとめの注文番号(「172_173」など)も入るので 9 → 14。F・I・J は空き。G・H = 重量、K・L = 手配総数・残数(2026-11-25)
-    ws.columns = [{ width: 20.625 }, { width: 20.625 }, { width: 20.625 }, { width: 20.625 }, { width: 14 }, { width: 2 }, { width: 10 }, { width: 10 }, { width: 2 }, { width: 2 }, { width: 9 }, { width: 9 }];
+    // E は総まとめの注文番号(「172_173」など)も入るので 9 → 14。F・I・J・M は空き(幅2 = Excel の表示 1.38)。G・H = 重量、K・L = 手配総数・残数(2026-11-25)、N = 発注者(2026-11-30)
+    ws.columns = [{ width: 20.625 }, { width: 20.625 }, { width: 20.625 }, { width: 20.625 }, { width: 14 }, { width: 2 }, { width: 10 }, { width: 10 }, { width: 2 }, { width: 2 }, { width: 9 }, { width: 9 }, { width: 2 }, { width: 12 }];
     lay.rows.forEach(function (r, i) {
       var row = ws.getRow(i + 1);
       if (HT[r.kind]) row.height = HT[r.kind];
       var n = STYLED_COLS[r.kind] || 0, ex = EXTRA_COLS[r.kind] || [];
-      for (var c = 0; c < 12; c++) {
+      for (var c = 0; c < 14; c++) {
         var cell = row.getCell(c + 1), v = r.vals[c];
         if (v !== undefined && v !== null && v !== '') {
           if (r.kind === 'pval' && c <= 1 && r.link) cell.value = { text: String(v), hyperlink: r.link };

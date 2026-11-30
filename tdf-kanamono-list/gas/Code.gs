@@ -6,11 +6,12 @@
  *         工事を選んで開始したとき: A〜C。Excelをダウンロードしたとき: A〜D(D=データシートの名前)
  *   MMdd_追番(例 1119_1) ダウンロードしたExcelと同じ内容。新しい10枚だけ残す(古いものから消す)
  * 注文書  GET orders&koji=26-16 … ドライブ「切板CSV工事別まとめ」の <工事番号>.csv を符号ごとに合計して返す(2026-11-25)。
+ *         同じフォルダの「注文番号リスト.csv」から、その工事の注文番号ごとの作成者(発注者)も返す(orderers。2026-11-30)。
  *         初回はドライブを読む許可が要る(Apps Script で checkOrders を1回実行して承認)
  * 利用記録は利用者に分からないようにする(アプリ側は結果を表示しない)。
  * デプロイ: ウェブアプリ / 次のユーザーとして実行=自分 / アクセスできるユーザー=全員
  */
-const CODE_VERSION = '2026-11-26a';
+const CODE_VERSION = '2026-11-30a';
 const ORDERS_FOLDER_ID = '1Pp68pZl9gki8WfOLmrV1L0UG6-hPjyER';   // ドライブ「切板CSV工事別まとめ」(短管リストと同じフォルダ)
 const SHEET_SETTING = '設定';
 const SHEET_RECORD = '記録';
@@ -140,7 +141,30 @@ function readOrders_(kojiNo) {
     if (last && o.nos.indexOf(last) < 0) o.nos.push(last);
   }
   Object.keys(marks).forEach(function (k) { marks[k].nos.sort(function (a, b) { return (parseFloat(a) - parseFloat(b)) || (a < b ? -1 : 1); }); });
-  return { koji: koji, name: f.getName(), updated: Utilities.formatDate(f.getLastUpdated(), TZ, 'yyyy/MM/dd HH:mm'), marks: marks };
+  return { koji: koji, name: f.getName(), updated: Utilities.formatDate(f.getLastUpdated(), TZ, 'yyyy/MM/dd HH:mm'), marks: marks, orderers: readOrderers_(koji) };
+}
+
+// 発注者(2026-11-30 ユーザー指示): 同じフォルダの「注文番号リスト.csv」(工事番号・発注番号・作成者)から、その工事の {注文番号の末尾(先頭の0を取る): 作成者}。
+// 同じ発注番号(14-2-001)が別の工事(25-14 と 26-14)にもあるので、工事番号で絞る。ファイルが無い・読めないときは空(Excel の発注者が空欄になるだけ)
+function readOrderers_(koji) {
+  try {
+    const it = DriveApp.getFolderById(ORDERS_FOLDER_ID).getFilesByName('注文番号リスト.csv');
+    if (!it.hasNext()) return {};
+    const rows = Utilities.parseCsv(readCsvText_(it.next()).replace(/^\uFEFF/, ''));
+    const head = (rows[0] || []).map(function (h) { return String(h).trim(); });
+    const iK = head.indexOf('工事番号'), iNo = head.indexOf('発注番号'), iW = head.indexOf('作成者');
+    if (iK < 0 || iNo < 0 || iW < 0) return {};
+    const out = {};
+    for (let r = 1; r < rows.length; r++) {
+      const v = rows[r];
+      if (String(v[iK] || '').normalize('NFKC').trim() !== koji) continue;
+      let last = String(v[iNo] || '').normalize('NFKC').trim().split('-').pop().trim();
+      if (/^\d+$/.test(last)) last = String(parseInt(last, 10));
+      const w = String(v[iW] || '').trim();
+      if (last && w && !out[last]) out[last] = w;
+    }
+    return out;
+  } catch (e) { return {}; }
 }
 
 // CSV の中身を読む。DriveApp で「アクセスが拒否されました」になる場合(2026-11-25、会社アカウントの GAS から個人アカウント所有の CSV)に備え、
