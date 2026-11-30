@@ -663,7 +663,8 @@
       var h = hlines.filter(function (h) { return t.y - h.y >= 3 && t.y - h.y <= 80 && h.x0 <= t.x + 50 && h.x1 >= t.x - 50; })
         .sort(function (a, b) { return (t.y - a.y) - (t.y - b.y); })[0];
       // 引出線が文字と同じ高さで、文字の書き始めから右へ伸びる形(2026-11-30、26-14 NM2B-03・04 の「[-150x75x6.5x10 ── L=255」。溝形鋼の「[-」だけ。柱の N1C-12 の山形鋼は変えない)
-      if (!h && /^\[-/.test(t.text)) h = hlines.filter(function (h) { return Math.abs(t.y - h.y) < 3 && Math.abs(h.x0 - t.x) < 5 && h.x1 - h.x0 > 300; })[0];
+      // 線が文字の書き始めから左へ伸びる形も(NM2B-06 B断面「L=154 ──[-150x75x6.5x10」)
+      if (!h && /^\[-/.test(t.text)) h = hlines.filter(function (h) { return Math.abs(t.y - h.y) < 3 && (Math.abs(h.x0 - t.x) < 5 || Math.abs(h.x1 - t.x) < 5) && h.x1 - h.x0 > 300; })[0];
       if (!h) return t;
       var best = null;
       [[h.x0, h.y], [h.x1, h.y]].forEach(function (e) {
@@ -2190,17 +2191,27 @@
             xs[Math.round(l[0] / 10)] = 1;
           });
           var n3 = Object.keys(xs).length;
-          if (n3 > it.n) { delete items[k]; add(it.size, tgt, n3, 'ALC下地'); }
+          if (n3 > it.n) {
+            delete items[k]; add(it.size, tgt, n3, 'ALC下地');
+            // 同じ断面(ALC下地)の板も場所の数にそろえる。今の枚数が足りないときだけ足す(2026-11-30、26-14 NM2B-06 N5: [-150 は平面図で4か所、ABR31 は旗の数の1枚 → 4。符号の付いた板だけ。EB3-RG-13 の符号の無い PL-6x100 は変えない)
+            Object.keys(secInfo).forEach(function (L1) {
+              var si = secInfo[L1]; if (si.title.sub !== 'ALC下地' || si.shapes.indexOf(it.size) < 0 || !flagsBySec[L1]) return;
+              Object.keys(si.plates).forEach(function (m) {
+                var pl = si.plates[m], cur = items[pl.size + '|' + m], want = n3 * pl.n;
+                if (/^[A-Z]/.test(m) && cur && cur.n < want) add(pl.size, m, want - cur.n, 'ALC下地');
+              });
+            });
+          }
         });
       }
-      // 断面図の形鋼の表記の右下(横900以内・下150以内)に「L=255」があり、まだ拾っていない形鋼(2026-11-30、26-14 NM2B-03・04 の a断面(ALC下地)
+      // 断面図の形鋼の表記の右下か左下(横900以内・下150以内)に「L=255」があり、まだ拾っていない形鋼(2026-11-30、26-14 NM2B-03・04 の a断面(ALC下地)
       // 「[-150x75x6.5x10 ── L=255」): 長さ = L、本数 = その断面の場所の数(旗の数。ALC下地 で平面図に同じ下地が並ぶときはその数。N10 5本・N13 3本)
       Object.keys(flagsBySec).forEach(function (L1) {
         var si = secInfo[L1]; if (!si) return;
         Array.from(new Set(si.shapes)).forEach(function (shp) {
           if (Object.keys(items).some(function (k) { return items[k].size === shp; })) return;
           var lb = T.filter(function (t) { return t.text === shp && (sectionOf(t, titles) || {}).letter === L1; })[0]; if (!lb) return;
-          var lq = T.filter(function (u) { return /^L=[0-9.]+$/.test(u.text) && u.x - lb.x > 0 && u.x - lb.x <= 900 && lb.y - u.y >= 0 && lb.y - u.y <= 150; })[0];
+          var lq = T.filter(function (u) { return /^L=[0-9.]+$/.test(u.text) && Math.abs(u.x - lb.x) <= 900 && u.x !== lb.x && lb.y - u.y >= 0 && lb.y - u.y <= 150; })[0];   // 表記の右下か左下(NM2B-06 は左下の L=154)
           if (!lq) return;
           var f = flagsBySec[L1], n = f.matched.length + f.unmatched, ap = si.title.sub === 'ALC下地' ? alcPlanOf(L1) : null;
           if (ap && ap.n > n) n = ap.n;
