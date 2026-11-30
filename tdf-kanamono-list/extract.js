@@ -2216,7 +2216,8 @@
         // 2026-11-27 ユーザー指示「メッキの切板は末尾に M」: 番号のあとに英字が1つ入るもの(26-14 N2G-22 の AGAR50AM)も
         if (typeof it.name === 'string' && /[0-9][A-Z]?M[A-Z]?$/.test(it.name)) mekki = true;
         var parts = [];
-        if (subs.size === 1 && Array.from(subs)[0]) parts.push(Array.from(subs)[0]);
+        // 備考が違う断面の同じ符号は1行のまま、空でない備考をまとめて書く(2026-11-30 ユーザー指示、26-14 NM2B-03 の N10: ABR24 = C断面(空欄)1 + a断面(ALC下地)5 → 6・ALC下地)
+        Array.from(subs).filter(Boolean).forEach(function (x) { parts.push(x); });
         if (mekki) parts.push('めっき');
         if (qmark) parts.push('図面の断面？？');
         if (it.ng && parts.indexOf('図面NG') < 0) parts.push('図面NG');   // 2026-11-30 N2G-22 の 2CG4 の L-150(い断面と同じ行)
