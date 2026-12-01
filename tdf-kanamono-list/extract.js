@@ -831,6 +831,12 @@
       // 板の表記がある断面の見出しのすぐ下(80以内)に符号が書かれていれば、表記の断面(2026-12-01、26-14 N2B-05 の「PL-12」の下、「E SEC」の右の ABG45・ABG46 を下の A・B断面にしていた)
       var sL = sectionOf({ x: lb.sx, y: lb.sy, text: '' }, titles);
       if (sL && sL !== s && lb.y <= sL.y && sL.y - lb.y < 80 && lb.sy > sL.y) s = sL;
+      // 符号が隣の断面の見出しに近くても、表記(引出線の元)が断面の図の中にあれば表記の断面(2026-12-01、26-14 N2B-13: A断面の「GPL-9 ── AB29」の AB29 を右の B断面にしていた)
+      // (表記と表記の断面の見出しが符号の同じ側、符号の断面の見出しが反対側にあるときだけ)
+      else if (sL && sL !== s && /^[A-Za-z]$/.test(sL.letter) && /^[A-Za-z]$/.test(s.letter) && Math.abs(lb.sy - lb.y) < 300) {
+        var sg = function (x) { return x > lb.x ? 1 : -1; };
+        if (sg(lb.sx) === sg((sL.x + sL.sx) / 2) && sg((s.x + s.sx) / 2) !== sg(lb.sx) && Math.abs(lb.x - lb.sx) < 600 && Math.abs(lb.x - (s.x + s.sx) / 2) > 1200) s = sL;
+      }
       var si = secInfo[s.letter];
       si.plates[lb.mark] = si.plates[lb.mark] || { size: lb.size, n: 0, mekki: false };
       si.plates[lb.mark].n += lb.cnt;
