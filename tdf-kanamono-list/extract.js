@@ -1843,7 +1843,36 @@
         });
         return n;
       }
+      // 「捨てPL-12 拡大図」の図(見出しの上2600・左1100・右1600)の中の板は、図から出る斜めの引出線(長さ1000以上)の先の図の製品のもの
+      // (2026-12-01、26-14 N2B-05: 拡大図が N8 と N9 の間に描かれ、ABR7・ABR8 を N8・N9 に1枚ずつ、ABR11・ABR12 を N10 にしていた)
+      if (!views.figTgt) {
+        views.figTgt = [];
+        T.forEach(function (t) {
+          if (!/^捨てPL.*拡大図$/.test(t.text)) return;
+          var bx = { x0: t.x - 1100, x1: t.x + 1600, y0: t.y - 100, y1: t.y + 2600 };
+          var inb = function (x, y) { return x > bx.x0 && x < bx.x1 && y > bx.y0 && y < bx.y1; };
+          var tg = [];
+          L.forEach(function (l) {
+            if (inb(l[0], l[1]) === inb(l[2], l[3]) || Math.abs(l[2] - l[0]) < 100 || Math.abs(l[3] - l[1]) < 100 || Math.hypot(l[2] - l[0], l[3] - l[1]) < 1000) return;
+            var o = inb(l[0], l[1]) ? { x: l[2], y: l[3] } : { x: l[0], y: l[1] };
+            var vv = views.filter(function (w) { return inView(w, o); });
+            if (vv.length === 1) tg.push(vv[0]);
+          });
+          // 一番多くの引出線が指す図(ほかの図より多いときだけ)
+          var cnt = new Map(); tg.forEach(function (w) { cnt.set(w, (cnt.get(w) || 0) + 1); });
+          var ks = Array.from(cnt.keys()).sort(function (a, b) { return cnt.get(b) - cnt.get(a); });
+          if (ks.length && (ks.length === 1 || cnt.get(ks[0]) > cnt.get(ks[1]))) views.figTgt.push({ bx: bx, v: ks[0], t: t });
+        });
+      }
+      // 2つの図の範囲に入る符号は、同じ符号が多く入っている図のもの(N2B-05 の ABR9 は ABR7・ABR8 の図の範囲にも入る)
+      var inFig = function (f, o) { return o.x > f.bx.x0 && o.x < f.bx.x1 && o.y > f.bx.y0 && o.y < f.bx.y1; };
+      var figOf = function (lb) {
+        var nSame = function (f) { return T.filter(function (u) { return u.text === lb.mark && inFig(f, u); }).length; };
+        return views.figTgt.filter(function (f) { return inFig(f, lb); }).sort(function (a, b) { return nSame(b) - nSame(a) || dist(a.t, lb) - dist(b.t, lb); })[0];
+      };
       elevLabels.forEach(function (lb) {
+        var fg = figOf(lb);
+        if (fg) { if (fg.v !== v) return; } else
         if ((!inView(v, lb) && !(lb.xbox && views.length === 1)) || (named && amb && named.used.has(lb))) return;
         var c = lb.cnt;
         if (lb.xbox) { var dn = detailCount(lb); if (dn >= 2) c = dn; }
