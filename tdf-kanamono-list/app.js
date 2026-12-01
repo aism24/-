@@ -174,10 +174,41 @@ document.addEventListener('keydown', e => {
   else if (e.key === 'ArrowRight') showManualPage(manualPage + 1);
   else if (e.key === 'Escape') closeManual();
 });
+// ---------- 学習済み図面(2026-12-01 ユーザー指示) ----------
+// スプレッドシートの「学習済み図面」シート(工事番号・工事名・部位・図番・ファイル数、最終行 = 合計学習済み図面総数)を GAS から読んで表で出す
+const escHtml = t => String(t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+async function openTrained() {
+  const body = $('trained-body');
+  body.textContent = '読み込み中…';
+  $('trained-overlay').classList.add('open');
+  $('trained-close').focus();
+  try {
+    const rows = (await apiGet('trained')).rows || [];
+    if (rows.length < 2) { body.textContent = '学習済み図面はまだありません。'; return; }
+    const head = rows[0], data = rows.slice(1);
+    const isTotal = r => /合計/.test(r[0]);
+    let h = '<table><thead><tr>' + head.map(c => '<th>' + escHtml(c) + '</th>').join('') + '</tr></thead><tbody>';
+    data.forEach(r => {
+      if (isTotal(r)) { h += '<tr class="total"><td colspan="' + (head.length - 1) + '">' + escHtml(r[0]) + '</td><td class="num">' + escHtml(r[head.length - 1]) + '枚</td></tr>'; return; }
+      h += '<tr>' + r.map((c, i) => '<td' + (i === head.length - 1 ? ' class="num"' : '') + '>' + escHtml(c) + '</td>').join('') + '</tr>';
+    });
+    body.innerHTML = h + '</tbody></table>';
+  } catch (e) {
+    body.textContent = '読み込めませんでした: ' + e.message;
+  }
+}
+function closeTrained() { $('trained-overlay').classList.remove('open'); }
+$('trained-btn').addEventListener('click', openTrained);
+$('trained-close').addEventListener('click', closeTrained);
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && $('trained-overlay').classList.contains('open')) closeTrained(); });
+
 // 「開始」を押したとき、説明書のボタンを起動画面のカードからヘッダーの「工場・工事の変更」の右へ移す(tdf-master-web と同じ FLIP:
 // 先に移動先へ置き、元の位置・大きさとの差を transform で戻してから外すと、縮みながら移って見える)。
 // 2回目以降(「工場・工事の変更」から開始し直したとき)は何もしない
 function moveManualButtonToHeader() {
+  // 学習済み図面のボタンも、ヘッダーの「工場・工事の変更」の右へ(説明書のボタンの右に来る)
+  const tb = $('trained-btn'), ch = $('btn-change');
+  if (tb && ch && !tb.classList.contains('trained-btn-header')) { tb.classList.remove('trained-btn'); tb.classList.add('trained-btn-header'); tb.textContent = '学習済み図面'; ch.insertAdjacentElement('afterend', tb); }
   const btn = $('manual-btn'), change = $('btn-change');
   if (!btn || !change || btn.classList.contains('manual-btn-header')) return;
   const first = btn.getBoundingClientRect();

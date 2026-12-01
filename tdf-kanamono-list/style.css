@@ -237,3 +237,16 @@ table.kl input.note-in { width: 160px; font-size: 13px; padding: 2px 4px; }
 .koji-opt.disabled { color: #999; cursor: not-allowed; }
 .koji-opt-text span { flex: 0 0 auto; }
 #koji-text { flex: 1 1 auto; min-width: 0; font-size: 14px; padding: 6px 8px; border: 1px solid #bbb; border-radius: 6px; }
+
+/* 学習済み図面(2026-12-01) */
+.trained-btn { display: block; width: 100%; margin-top: 8px; background: #e8f1ff; color: #123; border: 1px solid #9bb8e0; border-radius: 10px; padding: 8px 10px; font-size: 16px; font-weight: bold; cursor: pointer; }
+.trained-btn:hover { background: #d6e6ff; }
+.trained-btn-header { background: #fff; border: 1px solid #c5d3e8; border-radius: 6px; padding: 4px 10px; font-size: 13px; cursor: pointer; }
+.trained-btn-header:hover { background: #eaf2fe; }
+.dialog.trained { max-width: 900px; }
+.trained-body { max-height: 65vh; overflow: auto; }
+.trained-body table { border-collapse: collapse; width: 100%; font-size: 13px; }
+.trained-body th, .trained-body td { border: 1px solid #c8d0da; padding: 4px 8px; text-align: left; white-space: nowrap; }
+.trained-body th { background: #eef3f8; position: sticky; top: 0; }
+.trained-body td.num { text-align: right; }
+.trained-body tr.total td { font-weight: bold; background: #fff7d6; }

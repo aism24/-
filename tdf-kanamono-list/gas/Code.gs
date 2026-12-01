@@ -8,13 +8,16 @@
  * 注文書  GET orders&koji=26-16 … ドライブ「切板CSV工事別まとめ」の <工事番号>.csv を符号ごとに合計して返す(2026-11-25)。
  *         同じフォルダの「注文番号リスト.csv」から、その工事の注文番号ごとの作成者(発注者)も返す(orderers。2026-11-30)。
  *         初回はドライブを読む許可が要る(Apps Script で checkOrders を1回実行して承認)
+ * 学習済み図面  GET trained … 「学習済み図面」シート(A=工事番号 B=工事名 C=部位 D=図番 E=ファイル数、最終行=合計)をそのまま返す(2026-12-01)。
+ *         回帰テスト(非公開 test-tdf)に図面を足したら Claude がこのシートも更新する
  * 利用記録は利用者に分からないようにする(アプリ側は結果を表示しない)。
  * デプロイ: ウェブアプリ / 次のユーザーとして実行=自分 / アクセスできるユーザー=全員
  */
-const CODE_VERSION = '2026-11-30a';
+const CODE_VERSION = '2026-12-01a';
 const ORDERS_FOLDER_ID = '1Pp68pZl9gki8WfOLmrV1L0UG6-hPjyER';   // ドライブ「切板CSV工事別まとめ」(短管リストと同じフォルダ)
 const SHEET_SETTING = '設定';
 const SHEET_RECORD = '記録';
+const SHEET_TRAINED = '学習済み図面';
 const MAX_DATA_SHEETS = 10;
 const DATA_RE = /^\d{4}_\d+$/;
 const TZ = 'Asia/Tokyo';
@@ -27,6 +30,7 @@ function doGet(e) {
   const action = (e && e.parameter && e.parameter.action) || 'ping';
   try {
     if (action === 'settings') return json_(Object.assign({ status: 'success' }, readSettings_()));
+    if (action === 'trained') return json_({ status: 'success', version: CODE_VERSION, rows: readTrained_() });
     if (action === 'orders') return json_(Object.assign({ status: 'success', version: CODE_VERSION }, readOrders_(e.parameter.koji)));
     return json_({ status: 'success', version: CODE_VERSION });
   } catch (err) {
@@ -53,6 +57,15 @@ function doPost(e) {
   } catch (err) {
     return json_({ status: 'error', message: String(err && err.message || err) });
   }
+}
+
+// 学習済み図面シート → 表示用の文字の2次元配列(1行目は見出し、空の行は除く)
+function readTrained_() {
+  const sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(SHEET_TRAINED);
+  if (!sh) throw new Error('「' + SHEET_TRAINED + '」シートがありません');
+  const last = sh.getLastRow();
+  if (last < 1) return [];
+  return sh.getRange(1, 1, last, 5).getDisplayValues().filter(function (r) { return r.some(function (c) { return String(c).trim() !== ''; }); });
 }
 
 // 設定シート → {koji:[{no,name}], servers:[{name,path}]}
