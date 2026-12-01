@@ -133,6 +133,11 @@ button.btn.excel { background: #217346; border-color: #185a36; color: #fff; font
 table.t.zebra tbody tr:nth-child(odd) td { background: #fff; }
 table.t.zebra tbody tr:nth-child(even) td { background: #fff7cc; }
 dialog.dlg.wide { max-width: min(96vw, 1300px); width: min(96vw, 1300px); }
+dialog.dlg.trip { max-width: 96vw; width: max-content; } /* 変更か台数の追加かの確認: 行の途中で折り返さず、改行(\n)の位置だけで改行する(2026-12-01、ユーザー指示) */
+.dlg.trip .dlg-title, .dlg.trip .dlg-detail { white-space: pre; word-break: normal; overflow-x: auto; }
+.dlg.trip .dlg-title { font-size: min(16px, calc((96vw - 40px) / 24)); } /* 狭い画面(スマホ)でも、タイトルの各行が1行に収まる大きさにする */
+@media (max-width: 480px) { dialog.dlg.trip { padding: 16px; } }
+.dlg.trip p:focus { outline: none; }
 .dlg-row { display: flex; gap: 10px; align-items: center; margin-bottom: 10px; }
 .dlg-row input { font: inherit; padding: 5px 8px; border: 1px solid var(--line); border-radius: 6px; }
 .dlg-scroll { max-height: 50vh; overflow: auto; margin-bottom: 14px; }
