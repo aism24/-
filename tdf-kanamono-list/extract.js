@@ -417,7 +417,8 @@
     // 山括弧の符号(2026-11-27、26-14 N2G-01 の A断面の「GPL-9 <AG28>」、平面図の <AGSA1> など): 括弧を外して符号として読む
     // (「<TS190>」はサヤ管の長さの凡例(2G-01)で金物の符号ではない)
     var marks = texts.map(function (t) { var a = /^<([A-Z][A-Z0-9]*(?:-[A-Z0-9]+)*)>$/.exec(t.text); return a && !/^TS[0-9]/.test(a[1]) ? Object.assign({}, t, { text: a[1] }) : t; })
-      .filter(function (t) { return RE_MARK.test(t.text) && !RE_NOT_MARK.test(t.text) && !RE_PLATE.test(t.text); });
+      // 「EV-2」は平面図の EV の位置の四角の名前で、符号ではない(2026-12-01、26-16 EB3-3B-11)
+      .filter(function (t) { return RE_MARK.test(t.text) && !RE_NOT_MARK.test(t.text) && !RE_PLATE.test(t.text) && !/^EV-[0-9]+$/.test(t.text); });
     // 斜めの線で消した符号(中止)は、そば(1500以内)に代わりの符号(同じ符号 + 英字1文字)があれば使わない
     // (2026-12-01 ユーザー回答「ABE10 は斜め線が入っているので拾わなくて良い(中止になったもの)」、26-14 N2B-16 の c・d断面 → ABE10A)
     // 代わりの符号が1つだけ書いてあり、消した符号が2つあるときは、どちらも代わりの符号の板(ユーザー回答「マークは1つになっているが枚数は2枚」)
@@ -446,7 +447,8 @@
         pairs.filter(function (p) { return p.m === m; }).some(function (p) {
           var cur = bySz.get(p.s); if (!cur) return false;
           // 英字の頭が同じ符号どうしだけ(WB3-3G-12: 「EV-5」が MG225 の GPL-12 を取っていた)
-          var hd = function (t) { return (/^[A-Z]+/.exec(t) || [''])[0]; };
+          // 英字の頭2文字で比べる(2026-12-01、26-16 EB3-3B-11 の NBE13(GPL)と NBER26(PL)。頭の違う EV と MG などは今までどおり付け替えない)
+          var hd = function (t) { return (/^[A-Z]{1,2}/.exec(t) || [''])[0]; };
           if (hd(m.text) !== hd(cur.m.text)) return false;
           var alt = pairs.filter(function (q) { return q.m === cur.m && !taken.has(q.s); })[0];
           if (!alt) return false;
@@ -645,7 +647,10 @@
       // 見出しが図の下でも、断面図(見出しの上2000まで)が図の高さに重なれば(2026-11-27、26-14 N2G-22: 右の製品 2CG5K の右の c・d断面)
       // 「2階外装ファスナー先端要領図」の枠の中の a・b断面(見出しの下8000以内・横2500以内)は、図の右端にしない(2026-12-01、26-14 N2B-05: N10 の右の「下がり止め L=100 FB-9x25」が図の外になっていた)
       var inYoryo = function (s) { return T.some(function (u) { return /要領図$/.test(u.text) && Math.abs(u.x - s.x) < 2500 && u.y > s.y && u.y - s.y < 8000; }); };
-      titles.forEach(function (s) { if (/^[A-Za-z]$/.test(s.letter) && s.y + 2000 > v.yMin && s.y < v.yMax && s.x > v.xr && !inYoryo(s)) v.x1 = Math.min(v.x1, s.x - 1200); });
+      // 見出しが図の下で、その下の段の製品(表の行が見出しより下)の高さに入る断面は、下の段のもの(2026-12-01、26-16 EB3-3B-08: B792 の段の K断面で
+      // B900A の右端が縮み、B900A の旗 D とサヤ管が図の外になっていた)
+      var lowerRow = function (s) { return s.y < v.yMin && views.some(function (u) { return u !== v && u.labelY < v.labelY - 600 && s.y > u.labelTop && u.xr > v.x && u.x < v.xr; }); };   // 上下に重なる製品だけ(N2G-22 の左隣の製品は除く)
+      titles.forEach(function (s) { if (/^[A-Za-z]$/.test(s.letter) && s.y + 2000 > v.yMin && s.y < v.yMax && s.x > v.xr && !inYoryo(s) && !lowerRow(s)) v.x1 = Math.min(v.x1, s.x - 1200); });
       // すべての断面(DK・カタカナも)で決めた右端。名前だけの断面図(外装ALC下地)を探すときだけ使う
       v.x1s = v.x1;
       titles.forEach(function (s) { if (s.y > v.yMin && s.y < v.yMax && s.x > v.xr) v.x1s = Math.min(v.x1s, s.x - 1200); });
@@ -653,12 +658,22 @@
     // 上の段から順、同じ段(高さの差600以内)は左から
     views.sort(function (a, b) { return Math.abs(a.labelY - b.labelY) >= 600 ? b.labelY - a.labelY : a.x - b.x; });
     var inView = function (v, o) { return o.y > v.yMin && o.y < v.yMax && o.x > v.x0 && o.x < v.x1; };
+    // 図の範囲の上のほうに断面の見出しがあり、その記号の旗がほかの製品の図にだけあれば、この図の上の端は見出しの下まで(2026-12-01、26-16 EB3-3B-10:
+    // B35-3 の旗 E の E断面が TB587-7 の図の範囲の上端に描かれ、NBR75・NB126 を TB587-7 の板にしていた)
+    titles.forEach(function (s) {
+      views.forEach(function (v) {
+        if (!inView(v, s) || s.y < v.labelTop + 3000) return;
+        var fl = T.filter(function (t) { return t.text === s.letter && Math.hypot(t.x - s.x, t.y - s.y) > 50; });
+        if (fl.some(function (t) { return inView(v, t); })) return;
+        if (fl.some(function (t) { return views.some(function (u) { return u !== v && inView(u, t); }); })) v.yMax = Math.min(v.yMax, s.y - 50);
+      });
+    });
     var isLeft = function (o) { return views.some(function (v) { return inView(v, o); }); };
 
     // 断面の副題「(EV鉄骨取合)」
     // 「めっき範囲」は下の図の範囲を示す書き込みで、副題ではない(2026-11-24 ユーザー指摘、WA2-3G-06: A断面のすぐ下の「めっき範囲」は D断面の上の書き込み。MG124・MGR50 はめっき範囲ではない)
     titles.forEach(function (s) {
-      var sub = T.find(function (t) { return s.y - t.y > 60 && s.y - t.y < 320 && Math.abs(t.x - (s.x + s.sx) / 2) < 400 && !/^[A-Za-z]$/.test(t.text) && t.text !== 'SEC' && !/範囲$/.test(t.text); });
+      var sub = T.find(function (t) { return s.y - t.y > 60 && s.y - t.y < 320 && Math.abs(t.x - (s.x + s.sx) / 2) < 400 && !/^[A-Za-z]$/.test(t.text) && t.text !== 'SEC' && !/範囲$/.test(t.text) && !/^[0-9.]+$/.test(t.text); });   // 寸法の数字(「300」)は副題にしない(2026-12-01、26-16 EB3-3B-08 の D断面)
       s.sub = sub ? stripParen(sub.text) : '';
     });
 
@@ -1116,10 +1131,14 @@
       });
       if (!best) return;
       var tw = bh[3], tf = bh[4];
+      // 上下のフランジが同じ符号(26-16 EB3-3B-10 B断面の NBER21K・NBER22・NBER21K。2026-12-01 ユーザー回答「B断面は平面に書かず BH で板組」)は
+      // フランジ2枚。ほかの図(平面図の 2PL-12 = A断面)で拾っていても重ねて数える
+      var same = best[0].text === best[2].text;
       [[best[0], tf], [best[1], tw], [best[2], tf]].forEach(function (x, i) {
         var m = x[0].text;
-        if (i !== 1 && plateMarks.has(m)) return;
-        if (!si.plates[m]) si.plates[m] = { size: 'PL-' + x[1], n: 1, mekki: false };
+        if (same && i === 2) return;
+        if (i !== 1 && plateMarks.has(m) && !same) return;
+        if (!si.plates[m]) si.plates[m] = { size: 'PL-' + x[1], n: same && i === 0 ? 2 : 1, mekki: false };
       });
     });
 
@@ -1238,6 +1257,8 @@
       if (lt) len = parseFloat(lt.text.slice(2));
       // 図の中の「サヤ管 K11」(「菅」の字も)の書き込みのすぐ上か下の L=…(EA1-3B-03 は上、EA1-3G-05 は下の「L＝220」)
       else if ((lt = T.filter(function (w) { return /^L=[0-9.]+$/.test(w.text) && T.some(function (k) { return /^(サヤ管|さや管|サヤ菅)/.test(k.text) && k !== title && Math.abs(k.x - w.x) < 300 && Math.abs(w.y - k.y) > 0 && Math.abs(w.y - k.y) < 300; }); })[0])) len = parseFloat(lt.text.slice(2));
+      // 書き込みが1つの文字「サヤ菅 K11 L=220」(2026-12-01、26-16 EB3-3B-08)
+      else if ((lt = T.filter(function (w) { return /^(サヤ管|さや管|サヤ菅)\s*K?[0-9]*\s*L=[0-9.]+$/.test(w.text); })[0])) len = parseFloat(/L=([0-9.]+)$/.exec(lt.text)[1]);
       else { var ts = T.filter(function (w) { return /^<TS[0-9.]+>$/.test(w.text); }).map(function (w) { return parseFloat(w.text.slice(3)); }); if (ts.length && ts.every(function (x) { return x === ts[0]; })) len = ts[0]; }
       // 「L=」も凡例も無いとき(2026-11-30、26-14 NM2B-02〜04): 長さは立面図の管の絵で測る(下の views の中で。ユーザー指示「実際の立面図でさや管の長さを測る」)
       var measure = !len && !below;
@@ -1399,9 +1420,20 @@
       var flagsBySec = {};
       var looseFlags = [];   // 立面図の板に当たらなかった旗 {L1, fx}
       var flagHits = [];
+      var sideFlags = [], normalFlag = {};   // 平面図の横向きの旗(下で、同じ記号の普通の旗が図に無いときだけ数える)
       T.forEach(function (t) {
         if (!inView(v, t) || !RE_SECKEY.test(t.text) || !secInfo[t.text]) return;
-        var fx = flagLineX(t); if (fx === null) return;
+        var fx = flagLineX(t);
+        // 平面図に横向きに描かれた旗(2026-12-01 ユーザー回答「各1枚として拾ってよい」、26-16 EB3-3B-10 の C・D): 文字の下(95)の横線と、
+        // その端(文字の左右180)の縦線(126)・斜めの線(145)の三角。旗1つ(立面図の場所は決めない)として数える
+        // (普通の旗の縦線があるもの = ×で消した旗は除く。WA2-3G-06)
+        if (fx === null && Object.keys(secInfo[t.text].plates).length && !flagLines.some(function (q) { return q.x - t.x > 50 && q.x - t.x < 180 && q.y0 <= t.y + 20 && q.y1 >= t.y; })) {
+          var side = L.some(function (l) { return Math.abs(l[0] - l[2]) < 0.5 && Math.abs(Math.abs(l[1] - l[3]) - 126) < 2 && Math.abs(Math.abs(l[0] - t.x) - 180) < 3 && Math.abs(Math.min(l[1], l[3]) - (t.y - 95)) < 3; }) &&
+            L.some(function (l) { return Math.abs(l[1] - l[3]) < 0.5 && Math.abs(l[1] - (t.y - 95)) < 3 && Math.min(l[0], l[2]) <= t.x - 170 && Math.max(l[0], l[2]) >= t.x + 170; });
+          if (side) sideFlags.push(t.text);
+        }
+        if (fx === null) return;
+        normalFlag[t.text] = 1;
         // 梁の長さの外の旗(拡大図の旗)は数えない(2026-11-21、WB3-3G-12: EV の拡大図にも旗 G・H があり、2倍に数えていた)
         if (elev && (fx < elev.x0 - 500 || fx > elev.x1 + 500)) return;
         var si = secInfo[t.text];
@@ -1421,6 +1453,9 @@
         if (mul) { var fm = flagsBySec[t.text]; fm.mul = Math.max(fm.mul || 0, parseInt(mul.text.slice(1), 10)); fm.explicit = true; }
         looseFlags.push({ L1: t.text, fx: fx });
       });
+      // 横向きの旗は、同じ記号の普通の旗(梁の長さの外で数えないものも)が図に無いときだけ(WA2-3G-06 の F は普通の旗もあり、平面図の F は数えない)
+      var sideOnly = sideFlags.filter(function (L1) { return !normalFlag[L1] && !Object.keys(secInfo).some(function (k) { return secInfo[k].nested.indexOf(L1) >= 0; }); });   // 入れ子の断面(WA2-3G-06 の F)は親の断面の数で数え済み
+      sideOnly.forEach(function (L1) { flagsBySec[L1] = flagsBySec[L1] || { matched: [], unmatched: 0, side: true }; flagsBySec[L1].unmatched++; });
       // 並んだ旗(A・B)が左の同じ板を見たときは、左の旗はさらに左の、まだどの旗も見ていない板にする
       // (2026-11-24 ユーザー指摘「NG51 の枚数が違う」、EB3-RG-10: 旗 A の縦線が B の板(全せい)のすぐ右にあり、A の板(小梁の短い板)を飛ばしていた)
       (function () {
@@ -1989,7 +2024,14 @@
         if ((!inView(v, lb) && !(lb.xbox && views.length === 1)) || (named && amb && named.used.has(lb))) return;
         var c = lb.cnt;
         if (lb.xbox) { var dn = detailCount(lb); if (dn >= 2) c = dn * bhBoth(); }
-        add(lb.size, lb.mark, c, lb.note || '');
+        // 平面図の「2PL-12 / (上下FLG付)」の板は、同じ位置(左右400以内)の旗の断面の副題を備考に(2026-12-01 ユーザー回答「EV の取合いの板」、26-16 EB3-3B-11 の NBER23K・NBER25K = EV)
+        var nt = lb.note || '';
+        if (!nt && T.some(function (u) { return u.text === '(上下FLG付)' && Math.abs(u.x - lb.sx) < 300 && lb.sy - u.y > 0 && lb.sy - u.y < 300; })) {
+          var fl = T.filter(function (u) { return /^[A-Z]$/.test(u.text) && secInfo[u.text] && secInfo[u.text].title.sub && inView(v, u) && !sectionOf(u, titles) && Math.abs(u.x - lb.sx) < 400; })
+            .sort(function (a, b) { return Math.abs(a.x - lb.sx) - Math.abs(b.x - lb.sx); })[0];
+          if (fl) nt = secInfo[fl.text].title.sub;
+        }
+        add(lb.size, lb.mark, c, nt);
       });   // lb.note = 継手・マーク漏れ(2026-11-27)
 
       // FB: 表記の寸法の□(長さ×幅)を数える。梁が傾いていると□も傾くので、向きを問わず「長さLの平行な2本の線が幅Wだけ離れている」組を数える
@@ -2261,7 +2303,10 @@
               Object.keys(rows).forEach(function (k) { mx = Math.max(mx, rows[k]); });
               return mx >= 100;
             };
-            si.dims.forEach(function (len) {
+            // LGS下地の C で、この製品の図にその断面の旗が無ければ、平面図では数えない(2026-12-01、26-16 EB3-3B-08: B792 に旗の無い あ断面の 150 を C 150 と数え、
+            // い断面(300)を読んでいなかった)
+            var flv = flagsBySec[L1], noFlagHere = shape.charAt(0) === 'C' && si.title.sub === 'LGS下地' && !(flv && flv.matched.length + flv.unmatched);
+            if (!noFlagHere) si.dims.forEach(function (len) {
               if (shape.charAt(0) === '[' && secSz.indexOf(len) >= 0) return;
               // 同じ形鋼・同じ長さをほかの断面ですでに平面図で数えていれば、この断面も数え済み(WB1-3G-06 の さ・す の [-100x50x5x7.5 295)
               if (doneShape[shape + '@' + len]) { if (doneShape[shape + '@' + len + '#cnt']) doneShape[shape + '#plan' + L1] = 1; return; }
@@ -2851,6 +2896,17 @@
       });
       // 製品の行に「メッキ」と書いた製品(2026-11-30 ユーザー指示「全てメッキ」、26-14 NM2B-09): その図の金物はすべて備考に めっき
       // 「めっき範囲」の書き込みがある図面(一部だけめっき。N2G-19)は今のまま
+      // 「EV 保留」(2026-12-01 ユーザー指示、26-16 EB3-3B-08・10・11): 文字を横切る平行な横線2本(取り消しの二重線)があれば解除 = 今までどおり。
+      // 線が無い(保留のまま)「EV 保留」がこの図にあれば、備考 EV の行に「要確認(EV保留)」
+      var evHold = T.some(function (t) {
+        if (!/^EV\s*保留$/.test(t.text)) return false;
+        // 製品の表のすぐ下に書かれるので、表が一番近い図のもの
+        var dv = function (w) { return Math.hypot(t.x - Math.max(w.x, Math.min(w.xr || w.x, t.x)), t.y - w.labelY); };
+        if (views.slice().sort(function (a, b) { return dv(a) - dv(b); })[0] !== v) return false;
+        var st = L.filter(function (l) { return Math.abs(l[1] - l[3]) < 1 && l[1] - t.y > -250 && l[1] - t.y < 50 && Math.min(l[0], l[2]) < t.x + 50 && Math.max(l[0], l[2]) > t.x + 300; });
+        return !st.some(function (a) { return st.some(function (b) { return b !== a && Math.abs(Math.abs(a[1] - b[1]) - 50) < 15; }); });
+      });
+      if (evHold) Object.keys(items).forEach(function (k) { if (items[k].notes.some(function (n) { return /^EV(\||#|$)/.test(n); })) items[k].notes.push('要確認(EV保留)'); });
       var allMekki = !T.some(function (t) { return /めっき範囲/.test(t.text); }) && T.some(function (t) { return /^(メッキ|めっき)$/.test(t.text) && v.products.some(function (p) { return Math.abs(t.y - p.y) < 15 && t.x > p.x && t.x < (p.xr || p.x) + 1500; }); });
       var list = Object.keys(items).map(function (k) {
         var it = items[k];
@@ -2876,9 +2932,14 @@
       var onlyFor = {};   // 見出し → 製品名の一覧
       T.forEach(function (u) {
         var mm = /^[(（]?(.+?)梁?取付[)）]?$/.exec(u.text); if (!mm) return;
-        var who = v.products.filter(function (p) { return mm[1].trim() === p.name; }); if (!who.length) return;
+        // 「EB32-3TB587-4,5,6」= -4・-5・-6(2026-12-01、26-16 EB3-3B-10)
+        var nmA = mm[1].trim(), mL = /^(.*-)([0-9]+(?:[,、][0-9]+)+)$/.exec(nmA);
+        var nms = mL ? mL[2].split(/[,、]/).map(function (x) { return mL[1] + x; }) : [nmA];
+        var who = v.products.filter(function (p) { return nms.indexOf(p.name) >= 0; }); if (!who.length) return;
         var lab = T.filter(function (w) { return w !== u && u.y - w.y > 0 && u.y - w.y < 300 && Math.abs(w.x - u.x) < 1500 && !/取付/.test(w.text); })
-          .sort(function (a, b) { return (u.y - a.y) - (u.y - b.y); })[0];
+          .sort(function (a, b) { return (u.y - a.y) - (u.y - b.y); })[0]
+          // 下に無ければ上(300以内)も探す(2026-12-01、26-16 EB3-3B-11: 見出し LGS下地 が「(EB32-3B35-6梁取付)」の右上)
+          || T.filter(function (w) { return w !== u && w.y - u.y > 0 && w.y - u.y < 300 && Math.abs(w.x - u.x) < 1500 && !/取付/.test(w.text); }).sort(function (a, b) { return (a.y - u.y) - (b.y - u.y); })[0];
         if (!lab) return;
         var key = stripParen(lab.text);
         onlyFor[key] = (onlyFor[key] || []).concat(who.map(function (p) { return p.name; }));
