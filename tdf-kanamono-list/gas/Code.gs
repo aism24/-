@@ -8,12 +8,12 @@
  * 注文書  GET orders&koji=26-16 … ドライブ「切板CSV工事別まとめ」の <工事番号>.csv を符号ごとに合計して返す(2026-11-25)。
  *         同じフォルダの「注文番号リスト.csv」から、その工事の注文番号ごとの作成者(発注者)も返す(orderers。2026-11-30)。
  *         初回はドライブを読む許可が要る(Apps Script で checkOrders を1回実行して承認)
- * 学習済み図面  GET trained … 「学習済み図面」シート(A=工事番号 B=工事名 C=部位 D=図番 E=ファイル数、最終行=合計)をそのまま返す(2026-12-01)。
+ * 学習済み図面  GET trained … 「学習済み図面」シート(A=工事番号 B=工事名 C=部位 D=図番 E=ファイル数 F=学習日、最終行=合計)をそのまま返す(2026-12-01。F列は 2026-12-01b から)。
  *         回帰テスト(非公開 test-tdf)に図面を足したら Claude がこのシートも更新する
  * 利用記録は利用者に分からないようにする(アプリ側は結果を表示しない)。
  * デプロイ: ウェブアプリ / 次のユーザーとして実行=自分 / アクセスできるユーザー=全員
  */
-const CODE_VERSION = '2026-12-01a';
+const CODE_VERSION = '2026-12-01b';
 const ORDERS_FOLDER_ID = '1Pp68pZl9gki8WfOLmrV1L0UG6-hPjyER';   // ドライブ「切板CSV工事別まとめ」(短管リストと同じフォルダ)
 const SHEET_SETTING = '設定';
 const SHEET_RECORD = '記録';
@@ -65,7 +65,8 @@ function readTrained_() {
   if (!sh) throw new Error('「' + SHEET_TRAINED + '」シートがありません');
   const last = sh.getLastRow();
   if (last < 1) return [];
-  return sh.getRange(1, 1, last, 5).getDisplayValues().filter(function (r) { return r.some(function (c) { return String(c).trim() !== ''; }); });
+  // 見出しのある列まで読む(F=学習日。2026-12-01 ユーザー指示)。列が足されても読めるように最低5列
+  return sh.getRange(1, 1, last, Math.max(5, sh.getLastColumn())).getDisplayValues().filter(function (r) { return r.some(function (c) { return String(c).trim() !== ''; }); });
 }
 
 // 設定シート → {koji:[{no,name}], servers:[{name,path}]}

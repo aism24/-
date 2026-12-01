@@ -175,7 +175,7 @@ document.addEventListener('keydown', e => {
   else if (e.key === 'Escape') closeManual();
 });
 // ---------- 学習済み図面(2026-12-01 ユーザー指示) ----------
-// スプレッドシートの「学習済み図面」シート(工事番号・工事名・部位・図番・ファイル数、最終行 = 合計学習済み図面総数)を GAS から読んで表で出す
+// スプレッドシートの「学習済み図面」シート(工事番号・工事名・部位・図番・ファイル数・学習日、最終行 = 合計学習済み図面総数)を GAS から読んで表で出す
 const escHtml = t => String(t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 // 表示の段階(2026-12-01 ユーザー指示): 'koji' = 工事名ごと(最初)・'part' = 工事名|部位ごと(見出し「部位」)・'all' = 図番ごと(見出し「図番」、全部の行)。
 // 見出し「工事名」は工事名ごとに戻す(工事名ごとのときは何もしない)。部位・図番の欄が空のときはファイル数を合計する
@@ -185,19 +185,27 @@ function renderTrained() {
   if (!rows || rows.length < 2) { body.textContent = '学習済み図面はまだありません。'; return; }
   const head = rows[0], isTotal = r => /合計/.test(r[0]);
   const data = rows.slice(1).filter(r => !isTotal(r));
-  const nCol = head.length, iNum = nCol - 1;
-  const keyLen = trainedLevel === 'koji' ? 2 : trainedLevel === 'part' ? 3 : nCol - 1;   // 工事番号・工事名 / + 部位 / 全部
+  // 列は見出しで探す: ファイル数(無ければ最後の列)・学習日(F列。2026-12-01 ユーザー指示。まとめた行は一番遅い日)
+  const nCol = head.length, iDate = head.indexOf('学習日'), iNum = head.indexOf('ファイル数') >= 0 ? head.indexOf('ファイル数') : nCol - 1;
+  const keyLen = trainedLevel === 'koji' ? 2 : trainedLevel === 'part' ? 3 : iNum;   // 工事番号・工事名 / + 部位 / 全部
+  const num = v => Number(String(v).replace(/[^0-9.]/g, '')) || 0;
+  const dkey = v => (String(v).match(/[0-9]+/g) || []).map(x => x.padStart(4, '0')).join('');   // 2026/11/5 と 2026/11/20 を比べられるように
+  const later = (a, b) => (dkey(b) > dkey(a) ? b : a);
   const groups = [], at = new Map();
   data.forEach(r => {
     const k = r.slice(0, keyLen).join('\t');
-    if (!at.has(k)) { const g = r.slice(0, keyLen).concat(new Array(nCol - 1 - keyLen).fill('')).concat([0]); at.set(k, g); groups.push(g); }
-    at.get(k)[iNum] += Number(String(r[iNum]).replace(/[^0-9.]/g, '')) || 0;
+    if (!at.has(k)) { const g = head.map((_, c) => c < keyLen ? r[c] : c === iNum ? 0 : ''); at.set(k, g); groups.push(g); }
+    const g = at.get(k);
+    g[iNum] += num(r[iNum]);
+    if (iDate >= 0) g[iDate] = later(g[iDate], r[iDate] || '');
   });
-  const total = data.reduce((a, r) => a + (Number(String(r[iNum]).replace(/[^0-9.]/g, '')) || 0), 0);
+  const total = data.reduce((a, r) => a + num(r[iNum]), 0);
+  const lastDate = iDate >= 0 ? data.reduce((a, r) => later(a, r[iDate] || ''), '') : '';
   const lv = { '工事名': 'koji', '部位': 'part', '図番': 'all' };
   let h = '<table><thead><tr>' + head.map(c => lv[c] ? '<th class="lv' + (lv[c] === trainedLevel ? ' on' : '') + '" data-lv="' + lv[c] + '" title="クリックで切り替え">' + escHtml(c) + '</th>' : '<th>' + escHtml(c) + '</th>').join('') + '</tr></thead><tbody>';
   groups.forEach(g => { h += '<tr>' + g.map((c, i) => '<td' + (i === iNum ? ' class="num"' : '') + '>' + escHtml(c) + '</td>').join('') + '</tr>'; });
-  h += '<tr class="total"><td colspan="' + iNum + '">合計学習済み図面総数</td><td class="num">' + total + '枚</td></tr>';
+  h += '<tr class="total"><td colspan="' + iNum + '">合計学習済み図面総数</td><td class="num">' + total + '枚</td>' +
+    head.slice(iNum + 1).map((_, j) => '<td>' + (iNum + 1 + j === iDate ? escHtml(lastDate) : '') + '</td>').join('') + '</tr>';
   body.innerHTML = h + '</tbody></table>';
   body.scrollTop = 0;
   body.querySelectorAll('th.lv').forEach(th => th.addEventListener('click', () => { if (th.dataset.lv === trainedLevel) return; trainedLevel = th.dataset.lv; renderTrained(); }));

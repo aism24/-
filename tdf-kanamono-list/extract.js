@@ -933,7 +933,9 @@
           return;
         }
         if (mb[1] === 'BH' && !ms8.length) {
-          [['PL-' + mb[2], 1], ['PL-' + mb[3], 2]].forEach(function (x) {
+          // ウェブとフランジは別の行(2026-12-01 ユーザー指示、N2B-34): ウェブ = PL-厚x(成 − フランジ厚x2)、フランジ = PL-厚x幅(BH-100x100x9x9 → PL-9x82 1枚・PL-9x100 2枚)
+          var mhb = /^BH-([0-9.]+)x([0-9.]+)x/.exec(t.text), hH = parseFloat(mhb[1]), hB = parseFloat(mhb[2]), tf = parseFloat(mb[3]);
+          [['PL-' + mb[2] + 'x' + Math.round((hH - 2 * tf) * 10) / 10, 1], ['PL-' + mb[3] + 'x' + hB, 2]].forEach(function (x) {
             var key = '#' + x[0]; si8.plates[key] = si8.plates[key] || { size: x[0], n: 0, mekki: false, note: 'ALC下地・マーク漏れ', btbh: true }; si8.plates[key].n += x[1];
           });
         }
