@@ -2450,6 +2450,54 @@
           });
         });
       });
+      // 「L-125×75×7 拡大図」「デッキ受けFB-6×65 拡大図」(2026-12-01 ユーザー回答「L-125 は拾う。備考 デッキ受け」「左側拡大図 = L-125(324・384.5)、右側拡大図 = FB-6x65(430.7・425.5)」、26-14 N2B-05 N8・N9):
+      // 拡大図の部材は平面図に実寸で描かれている。山形鋼 = 同じ長さの平行な3本の線(間 = 辺の長さ と 辺 − 板厚)、平鋼 = 幅の長方形(長辺 = 長さ)。
+      // 長さは、山形鋼は拡大図(見出しの左3500・右3500・上2600)に書いた数字、平鋼は図面のどこかに書いた数字と同じもの。1か所1本、備考 デッキ受け
+      var gotZ = {};
+      T.forEach(function (tt) {
+        var mL = /^(L-([0-9.]+)[x×]([0-9.]+)[x×]([0-9.]+))\s*拡大図$/.exec(tt.text), mF = /^デッキ受け(FB-([0-9.]+)[x×]([0-9.]+))\s*拡大図$/.exec(tt.text);
+        if (!mL && !mF) return;
+        var segs = L.map(function (l) { return { l: l, n: Math.hypot(l[2] - l[0], l[3] - l[1]), mx: (l[0] + l[2]) / 2, my: (l[1] + l[3]) / 2 }; })
+          .filter(function (o) { return o.n > 100 && inView(v, { x: o.mx, y: o.my }) && !sectionOf({ x: o.mx, y: o.my, text: '' }, titles); });
+        var par = function (a, b) { var c = Math.abs(((a.l[2] - a.l[0]) * (b.l[3] - b.l[1]) - (a.l[3] - a.l[1]) * (b.l[2] - b.l[0])) / (a.n * b.n)); return c < 0.01; };
+        var gap = function (a, b) { return Math.abs(((b.mx - a.l[0]) * (a.l[3] - a.l[1]) - (b.my - a.l[1]) * (a.l[2] - a.l[0])) / a.n); };
+        var near = function (a, b) { return Math.hypot(a.mx - b.mx, a.my - b.my) < 150; };
+        if (mL) {
+          var shp = mL[1].replace(/×/g, 'x'), leg = parseFloat(mL[3]), tk = parseFloat(mL[4]);
+          var nums = T.filter(function (u) { return /^[0-9]+(\.[0-9]+)?$/.test(u.text) && parseFloat(u.text) > leg && Math.abs(u.x - tt.x) < 3500 && u.y - tt.y > -200 && u.y - tt.y < 2600; }).map(function (u) { return parseFloat(u.text); });
+          nums.forEach(function (n) {
+            if (gotZ[shp + '@' + n]) return; gotZ[shp + '@' + n] = 1;
+            var ls = segs.filter(function (o) { return Math.abs(o.n - n) < 0.3; }), used = new Set(), c = 0;
+            ls.forEach(function (a) {
+              if (used.has(a)) return;
+              var b1 = ls.find(function (b) { return b !== a && !used.has(b) && par(a, b) && near(a, b) && Math.abs(gap(a, b) - leg) < 1; });
+              var b2 = b1 && ls.find(function (b) { return b !== a && b !== b1 && !used.has(b) && par(a, b) && near(a, b) && Math.abs(gap(a, b) - (leg - tk)) < 1; });
+              if (b1 && b2) { used.add(a); used.add(b1); used.add(b2); c++; }
+            });
+            if (c) add(shp, n, c, 'デッキ受け');
+          });
+        } else {
+          var fb = mF[1].replace(/×/g, 'x'), w = parseFloat(mF[3]);
+          // 引出線の先(見出しのそば(1000以内)から出る長さ1000以上の線の、もう一方の端)の近く(800以内)の長方形だけ
+          var ends = [];
+          L.forEach(function (l) {
+            if (Math.hypot(l[2] - l[0], l[3] - l[1]) < 1000) return;
+            [[0, 2], [2, 0]].forEach(function (ix) { if (Math.hypot(l[ix[0]] - tt.x, l[ix[0] + 1] - tt.y) < 1000) ends.push({ x: l[ix[1]], y: l[ix[1] + 1] }); });
+          });
+          var plateLens = {};
+          T.forEach(function (u) { var q = /^G?PL-[0-9.]+x([0-9.]+)/.exec(u.text); if (q) plateLens[parseFloat(q[1])] = 1; });
+          var numSet = {}; T.forEach(function (u) { if (/^[0-9]+\.?[0-9]*$/.test(u.text)) numSet[parseFloat(u.text)] = 1; });
+          var done = [];
+          segs.forEach(function (a) {
+            var n = Math.round(a.n * 10) / 10;
+            if (!numSet[n] || plateLens[n] || !ends.some(function (e) { return Math.hypot(e.x - a.mx, e.y - a.my) < 800; })) return;
+            var b = segs.find(function (o) { return o !== a && Math.abs(o.n - a.n) < 0.3 && par(a, o) && Math.abs(gap(a, o) - w) < 1 && Math.hypot(a.mx - o.mx, a.my - o.my) < w + 5; });
+            if (!b || done.some(function (d) { return Math.hypot(d.x - (a.mx + b.mx) / 2, d.y - (a.my + b.my) / 2) < 5; })) return;
+            done.push({ x: (a.mx + b.mx) / 2, y: (a.my + b.my) / 2 });
+            add(fb, n, 1, 'デッキ受け');
+          });
+        }
+      });
       // 「捨てPL-12x120x300芯」(末尾に「芯」。2026-11-30 ユーザー確認、26-14 N2B-07): そば(1500以内)に詳細図「下フランジ上端取付」(ウェブの両側に板)があれば
       // 表記1つ = 2枚、無ければ1枚。サイズ = 「芯」と「捨て」を外した板、切板名なし、備考 捨てPL
       T.forEach(function (t) {
