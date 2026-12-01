@@ -403,7 +403,7 @@
     }
     // 頭に言葉の付いた板(2026-11-27 ユーザー指示「頭の言葉を外して PL-9 などで拾う」、26-14 の梁: リブPL-9・返しPL-6・サイドPL-28・カバーPL-9・Cov.PL-9・捨てPL-12x120)
     var sizes = texts.map(function (t) { if (/^G\.PL-/.test(t.text)) return Object.assign({}, t, { text: 'GPL-' + t.text.slice(5), pre: 'G.', orig: t });   // 「G.PL-9」= GPL-9(N2G-22 目隠しルーバー <AGA30M>)
-      var a = /^(リブ|返し|サイド|カバー|Cov\.|捨て)((?:[0-9]+)?G?PL-.+)$/.exec(t.text); return a && RE_PLATE.test(a[2]) ? Object.assign({}, t, { text: a[2], pre: a[1], orig: t }) : t; })
+      var a = /^(リブ|返し|サイド|カバー|Cov\.|捨て|ファスナー)((?:[0-9]+)?G?PL-.+)$/.exec(t.text); return a && RE_PLATE.test(a[2]) ? Object.assign({}, t, { text: a[2], pre: a[1], orig: t }) : t; })
       .filter(function (t) { return RE_PLATE.test(t.text); }).map(function (s) { return { t: s, h: leader(s) }; });
     // 「PL-12x120」のすぐ横(同じ高さ・600以内)の「L=129.8」は長さ(N2G-13 の 捨てPL-12x120 <AGAR45>)
     function withLen(t) {
@@ -546,7 +546,8 @@
   function extract(buf, fileName) {
     var P = parse(buf), T = P.texts, L = P.lines;
     // サイズの表記の全角の「×」を「x」にそろえる(2026-11-30、26-14 NM2B-02〜05: 「GPL-12×95×140」「PL-6×110×163」「P-60.5φ×3.2」を板・管として読めていなかった)
-    T.forEach(function (t) { if (/^(G\.?PL|PL|FB|P|L|C|\[|H|BH|BT|2PL|2L|リブPL)-?[0-9.]+φ?×[0-9.]/.test(t.text)) t.text = t.text.replace(/×/g, 'x'); });
+    // 「ファスナーPL-16×350」「捨てPL-12×…」も(2026-12-01、26-14 N2B-13・15・31: ABER8・ABER3・ABER15・ABER6 が漏れていた)
+    T.forEach(function (t) { if (/^(G\.?PL|PL|FB|P|L|C|\[|H|BH|BT|2PL|2L|リブPL|ファスナーPL|捨てPL)-?[0-9.]+φ?×[0-9.]/.test(t.text)) t.text = t.text.replace(/×/g, 'x'); });
     var info = titleInfo(T);
     var titles = sectionTitles(T);
     var pr = productRows(T, L);
@@ -2257,13 +2258,20 @@
             xs[Math.round(l[0] / 10)] = 1;
           });
           var n3 = Object.keys(xs).length;
+          // 1か所に同じ形鋼が上下2本(断面図に「[-150… L=161 @600(上端合せ)」と「(下端合せ)」の表記が2つ)なら 場所の数 × 表記の数(2026-12-01、26-14 N2B-11・14)
+          var nLb = 1;
+          Object.keys(secInfo).forEach(function (L1) { var si = secInfo[L1]; if (si.title.sub === 'ALC下地' && flagsBySec[L1]) nLb = Math.max(nLb, si.shapes.filter(function (x) { return x === it.size; }).length); });
+          var nPl = n3;
+          n3 *= nLb;
           if (n3 > it.n) {
             delete items[k]; add(it.size, tgt, n3, 'ALC下地');
             // 同じ断面(ALC下地)の板も場所の数にそろえる。今の枚数が足りないときだけ足す(2026-11-30、26-14 NM2B-06 N5: [-150 は平面図で4か所、ABR31 は旗の数の1枚 → 4。符号の付いた板だけ。EB3-RG-13 の符号の無い PL-6x100 は変えない)
             Object.keys(secInfo).forEach(function (L1) {
               var si = secInfo[L1]; if (si.title.sub !== 'ALC下地' || si.shapes.indexOf(it.size) < 0 || !flagsBySec[L1]) return;
               Object.keys(si.plates).forEach(function (m) {
-                var pl = si.plates[m], cur = items[pl.size + '|' + m], want = n3 * pl.n;
+                // 目標 = ALC下地 の場所の数 × 枚数 + ほかの断面(補剛材 A・B・C)の同じ符号の 旗の数 × 枚数(2026-12-01、26-14 N2B-11: ABR15 = A・B・C 各1 + ALC下地 6か所 = 9)
+                var pl = si.plates[m], cur = items[pl.size + '|' + m], want = nPl * pl.n;
+                Object.keys(secInfo).forEach(function (L2) { var s2 = secInfo[L2]; if (L2 === L1 || !s2.plates[m] || !flagsBySec[L2]) return; want += (flagsBySec[L2].matched.length + flagsBySec[L2].unmatched) * s2.plates[m].n; });
                 if (/^[A-Z]/.test(m) && cur && cur.n < want) add(pl.size, m, want - cur.n, 'ALC下地');
               });
             });
