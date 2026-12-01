@@ -2116,7 +2116,7 @@
         Array.from(new Set(si.shapes)).forEach(function (shape) {
           if (doneShape[shape]) return;
           // 副題「デッキ受け」の断面の山形鋼は、下の「平面図に上から見た形」で読む(2026-12-01、26-14 N2B-03 N3: ここで立面図の横線 545・267・300 を拾い、平面図の6か所を読んでいなかった)
-          if (shape.charAt(0) === 'L' && si.title.sub === 'デッキ受け' && !Object.keys(secInfo).some(function (q) { return secInfo[q].title.sub === '三方枠'; }) && deckPlan(shape).length) return;
+          if (shape.charAt(0) === 'L' && /デッキ受/.test(si.title.sub || '') && !Object.keys(secInfo).some(function (q) { return secInfo[q].title.sub === '三方枠'; }) && deckPlan(shape).length) return;
           if (shape.charAt(0) === 'L' && elev && flagsBySec[L1] && !doneShapeAngles[L1]) {
             doneShape[shape] = 1;
             // 山形鋼: 立面図の梁の中で、同じ高さに3本以上並ぶ水平の線
@@ -2479,11 +2479,18 @@
       // 1か所 = 山形鋼1本(切板名 = 長さ)、備考 デッキ受け。断面の中の符号付きの平鋼(FB-6x100 ABDK1)は か所の数。三方枠の図面・ほかの読み方で拾えた山形鋼は除く
       Object.keys(secInfo).forEach(function (k) {
         var si = secInfo[k];
-        if (si.title.sub !== 'デッキ受け' || Object.keys(secInfo).some(function (q) { return secInfo[q].title.sub === '三方枠'; })) return;
+        // 副題「敷居受・はね出しデッキ受」も(2026-12-01、26-14 N2B-16 の e・f断面 L-75x75x6 L=354 + FB-6x100 <ABDK3>: 平面図4か所)
+        if (!/デッキ受/.test(si.title.sub || '') || Object.keys(secInfo).some(function (q) { return secInfo[q].title.sub === '三方枠'; })) return;
         si.shapes.forEach(function (shp) {
-          var ma = /^L-([0-9.]+)x([0-9.]+)x([0-9.]+)$/.exec(shp); if (!ma || doneShape[shp] || Object.keys(items).some(function (q) { return items[q].size === shp; })) return;
+          var ma = /^L-([0-9.]+)x([0-9.]+)x([0-9.]+)$/.exec(shp); if (!ma || doneShape[shp]) return;
           var found = deckPlan(shp);
           if (!found.length) return;
+          // ほかの読み方で同じ山形鋼を拾っていれば、長さがすべて平面図の長さと同じときだけ置き換える(2026-12-01、26-14 N2B-16: 表記のそばの「L=354」で1本だけ拾っていた。平面図は4か所)
+          var prev = Object.keys(items).filter(function (q) { return items[q].size === shp; });
+          if (prev.length) {
+            if (!prev.every(function (q) { return found.some(function (f) { return Math.abs(f.len - items[q].name) < 0.15; }); })) return;
+            prev.forEach(function (q) { delete items[q]; });
+          }
           found.forEach(function (f) { add(shp, f.len, 1, 'デッキ受け'); });
           doneShape[shp] = 1;
           T.filter(function (t) { return /^FB-[0-9.]+x[0-9.]+$/.test(t.text) && (sectionOf(t, titles) || {}).letter === k; }).forEach(function (t) {
@@ -2572,6 +2579,32 @@
           var other = T.some(function (u) { return u.lay === gen && u.text !== ma[1] && RE_MARK.test(u.text) && !RE_PLATE.test(u.text) && Math.abs(u.y - t.y) < 250 && Math.abs(t.x - u.x) > 0 && Math.abs(t.x - u.x) < 800; });
           if (!other) return;
           Object.keys(items).forEach(function (k) { if (items[k].name === ma[1] && items[k].notes.indexOf('切板マーク？？') < 0) items[k].notes.push('切板マーク？？'); });
+        });
+      })();
+      // 敷居受材(2026-12-01 ユーザー回答「EBS150 敷居受材 [-150 は拾ってください。溶接取付部材です」、26-14 N2B-16):
+      // 断面図の「EBS150 / [-150×75×6.5×10 / 敷居受材」の部材名(EBS150)を平面図で探し、そば(上下400以内)の同じ長さの平行な3本の線(間 = ウェブの厚さ と フランジの幅)
+      // = 1本(切板名 = 線の長さ 1600)、備考 敷居受材。ほかの読み方で拾った同じ溝形鋼(断面図の寸法 100 など)は消す
+      (function () {
+        var doneM = {};
+        T.forEach(function (lb) {
+          var mc = /^\[-([0-9.]+)[x×]([0-9.]+)[x×]([0-9.]+)[x×]([0-9.]+)$/.exec(lb.text); if (!mc || !sectionOf(lb, titles)) return;
+          if (!T.some(function (u) { return u.text === '敷居受材' && Math.abs(u.y - lb.y) < 300 && Math.abs(u.x - lb.x) < 900; })) return;
+          var nm = T.filter(function (u) { return /^[A-Z]+[0-9]+$/.test(u.text) && u.y - lb.y > 0 && u.y - lb.y < 700 && Math.abs(u.x - lb.x) < 900; }).sort(function (a, b) { return dist(a, lb) - dist(b, lb); })[0];
+          if (!nm || doneM[nm.text]) return; doneM[nm.text] = 1;
+          var shp = lb.text.replace(/×/g, 'x'), tw = parseFloat(mc[3]), fw = parseFloat(mc[2]);
+          var cnt = 0, len = 0;
+          T.forEach(function (u) {
+            if (u.text !== nm.text || !inView(v, u) || sectionOf(u, titles)) return;
+            var hs = hlines.filter(function (h) { return Math.abs(h.y - u.y) < 400 && h.x0 < u.x + 300 && h.x1 > u.x && h.x1 - h.x0 > 300; });
+            var tri = hs.filter(function (a) {
+              var same = function (d) { return hs.some(function (b) { return b !== a && Math.abs(b.x0 - a.x0) < 1 && Math.abs(b.x1 - a.x1) < 1 && Math.abs(Math.abs(b.y - a.y) - d) < 1; }); };
+              return same(fw) && (same(tw) || same(fw - tw));
+            });
+            if (tri.length) { cnt++; len = Math.round((tri[0].x1 - tri[0].x0) * 10) / 10; }
+          });
+          if (!cnt) return;
+          Object.keys(items).forEach(function (q) { if (items[q].size === shp) delete items[q]; });
+          add(shp, len, cnt, '敷居受材');
         });
       })();
       // 「捨てPL-12x120x300芯」(末尾に「芯」。2026-11-30 ユーザー確認、26-14 N2B-07): そば(1500以内)に詳細図「下フランジ上端取付」(ウェブの両側に板)があれば
