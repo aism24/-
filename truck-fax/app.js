@@ -1492,13 +1492,15 @@
    *  運送業者ごと差し替える変更も、単純な台数の追加もあるため、自動では決めない。戻り値: '変更' | '新規'(閉じたときも新規=今まで通り) */
   function askChangeOrAdd(recs) {
     return new Promise(function (resolve) {
-      var lines = recs.slice(0, 8).map(function (r) {
-        return '・' + [r.手配業者, '積' + (r.積日 || ''), '卸' + (r.卸日 || ''), r.行先, r.運送業者, r.車種, r.車番, r.氏名].filter(Boolean).join(' ');
+      // 1件を4行で見せる(手配業者/積日・卸日/卸地/運送業者・車種・車番・氏名)。行の途中では折り返さない(2026-12-01、ユーザー指示)
+      var blocks = recs.slice(0, 8).map(function (r) {
+        return ['手配業者：' + (r.手配業者 || ''), '積日：' + (r.積日 || '') + '　卸日：' + (r.卸日 || ''), '卸地：' + (r.行先 || ''),
+          [r.運送業者, r.車種, r.車番, r.氏名].filter(Boolean).join('　')].join('\n');
       });
-      if (recs.length > 8) lines.push('ほか ' + (recs.length - 8) + '件');
-      var dlg = h('dialog', { class: 'dlg' },
-        h('p', { class: 'dlg-title', text: '同じ手配業者・積日・卸日の記録があります。このFAXは変更ですか、台数の追加ですか?' }),
-        h('p', { class: 'dlg-detail', text: '取込一覧の記録:\n' + lines.join('\n') }),
+      if (recs.length > 8) blocks.push('ほか ' + (recs.length - 8) + '件');
+      var dlg = h('dialog', { class: 'dlg trip' },
+        h('p', { class: 'dlg-title', text: '同じ手配業者・積日・卸日の記録があります。\nこのFAXは変更ですか、台数の追加ですか？' }),
+        h('p', { class: 'dlg-detail', text: '取込一覧の記録\n' + blocks.join('\n\n') }),
         h('div', { class: 'dlg-btns' },
           h('button', { class: 'btn', type: 'button', text: '台数の追加(新規)', onclick: function () { dlg.close('新規'); } }),
           h('button', { class: 'btn primary', type: 'button', text: '変更', onclick: function () { dlg.close('変更'); } })));
