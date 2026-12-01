@@ -942,6 +942,8 @@
         if (!/^G?PL-[0-9.]+$/.test(t.text) || isLeft(t) || usedL(t)) return;
         var s9 = sectionOf(t, titles); if (!s9 || s9.sub !== 'ALC下地') return;
         if (!T.some(function (u) { return /^B[TH]-/.test(u.text) && sectionOf(u, titles) === s9; })) return;   // BT・BH のある断面だけ
+        // 符号の無い BH のある断面では、組にならない PL-9 は BH の板を指しているので数えない(2026-12-01 ユーザー指摘「マーク漏れは BH。1か所 = ウェブ1・フランジ2」、N2B-34 10→6枚)
+        if (T.some(function (u) { return /^BH-/.test(u.text) && sectionOf(u, titles) === s9; })) return;
         var si9 = secInfo[s9.letter], key = '#' + t.text;
         si9.plates[key] = si9.plates[key] || { size: t.text, n: 0, mekki: false, note: 'ALC下地・マーク漏れ', btbh: true }; si9.plates[key].n += 1;
       });
@@ -1936,6 +1938,20 @@
         });
         return n;
       }
+      // ×印の箱(同じ中心で向きが逆の対角線2本)= 上から見た板。{x, y, w, h}(2026-12-01、26-14 N2B-03・35)
+      if (!views.xBoxes) {
+        var dg = L.filter(function (l) { return Math.abs(l[2] - l[0]) > 20 && Math.abs(l[3] - l[1]) > 20; }), usedD = new Set();
+        views.xBoxes = [];
+        dg.forEach(function (a, i) {
+          if (usedD.has(i)) return;
+          var ax = (a[0] + a[2]) / 2, ay = (a[1] + a[3]) / 2, aw = Math.abs(a[2] - a[0]), ah = Math.abs(a[3] - a[1]);
+          for (var j = i + 1; j < dg.length; j++) {
+            var c = dg[j]; if (usedD.has(j)) continue;
+            if (Math.abs((c[0] + c[2]) / 2 - ax) < 1 && Math.abs((c[1] + c[3]) / 2 - ay) < 1 && Math.abs(Math.abs(c[2] - c[0]) - aw) < 1 && Math.abs(Math.abs(c[3] - c[1]) - ah) < 1 &&
+                (a[2] - a[0]) * (a[3] - a[1]) * (c[2] - c[0]) * (c[3] - c[1]) < 0) { usedD.add(i); usedD.add(j); views.xBoxes.push({ x: ax, y: ay, w: aw, h: ah }); break; }
+          }
+        });
+      }
       // 「捨てPL-12 拡大図」の図(見出しの上2600・左1100・右1600)の中の板は、図から出る斜めの引出線(長さ1000以上)の先の図の製品のもの
       // (2026-12-01、26-14 N2B-05: 拡大図が N8 と N9 の間に描かれ、ABR7・ABR8 を N8・N9 に1枚ずつ、ABR11・ABR12 を N10 にしていた)
       if (!views.figTgt) {
@@ -2678,13 +2694,8 @@
           add(t.text, '', n, fbt ? '捨てPL・FB対応' : '捨てPL');
         });
       });
-      // ブレースの「綴りPL-9×φ65」と赤字の符号(左右1100以内・上400以内。左右反対の図(N2B-20)もある。2026-12-01 ユーザー回答「拾います」、26-14 N2B-19・20・21 の AB38): 表記1つ = 1枚、サイズ PL-9xφ65
-      T.forEach(function (t) {
-        var mt = /^綴り(PL-[0-9.]+)[x×](φ[0-9.]+)$/.exec(t.text); if (!mt || !inView(v, t)) return;
-        var mk = T.filter(function (u) { return RE_MARK.test(u.text) && !RE_NOT_MARK.test(u.text) && !RE_PLATE.test(u.text) && u.y - t.y > -50 && u.y - t.y < 400 && Math.abs(u.x - t.x) < 1100; })
-          .sort(function (a, b) { return dist(a, t) - dist(b, t); })[0];
-        add(mt[1] + 'x' + mt[2], mk ? mk.text : '', 1, mk ? '' : 'マーク漏れ');
-      });
+      // ブレースの「綴りPL-9×φ65」(AB38)は拾わない(2026-12-01 ユーザー指示「2H75 は加工時は取付けないので拾わない。その綴りPL-9も拾わない」、26-14 N2B-19〜24。
+      // 同じ日の午前は拾っていた)
       // 山括弧の符号「<AB30>」のすぐ横(高さの差250以内・左右800以内)に別の赤字の符号(AB34)があるもの(2026-12-01 ユーザー回答「<AB30> が重複しているもの。そのまま抽出して備考欄に 切板マーク？？」、
       // 26-14 N2B-15・19・20・21 のブレースのガセット GPL-9)
       (function () {
@@ -2693,7 +2704,12 @@
           var ma = /^<([A-Z][A-Z0-9]*)>$/.exec(t.text); if (!ma || !inView(v, t)) return;
           var other = T.some(function (u) { return u.lay === gen && u.text !== ma[1] && RE_MARK.test(u.text) && !RE_PLATE.test(u.text) && Math.abs(u.y - t.y) < 250 && Math.abs(t.x - u.x) > 0 && Math.abs(t.x - u.x) < 800; });
           if (!other) return;
-          Object.keys(items).forEach(function (k) { if (items[k].name === ma[1] && items[k].notes.indexOf('図面NG(符号重複)') < 0) items[k].notes.push('図面NG(符号重複)'); });
+          var szA = '';
+          Object.keys(items).forEach(function (k) { if (items[k].name === ma[1]) { szA = items[k].size; if (items[k].notes.indexOf('図面NG(符号重複)') < 0) items[k].notes.push('図面NG(符号重複)'); } });
+          // 横の赤字の符号(AB34)も同じサイズで1枚(2026-12-01 ユーザー指摘「AB34 漏れ」、N2B-15・19〜24)
+          var o2 = T.filter(function (u) { return u.lay === gen && u.text !== ma[1] && RE_MARK.test(u.text) && !RE_PLATE.test(u.text) && Math.abs(u.y - t.y) < 250 && Math.abs(t.x - u.x) > 0 && Math.abs(t.x - u.x) < 800; })
+            .sort(function (a, b) { return dist(a, t) - dist(b, t); })[0];
+          if (szA && !Object.keys(items).some(function (k) { return items[k].name === o2.text; })) add(szA, o2.text, 1, '');
         });
       })();
       // 敷居受材(2026-12-01 ユーザー回答「EBS150 敷居受材 [-150 は拾ってください。溶接取付部材です」、26-14 N2B-16):
@@ -2728,7 +2744,27 @@
         if (f.v !== v) return;
         var ps = T.filter(function (u) { return RE_PLATE.test(u.text) && u.x > f.bx.x0 && u.x < f.bx.x1 && u.y > f.bx.y0 && u.y < f.bx.y1 &&
           !T.some(function (w) { return RE_MARK.test(w.text) && !RE_NOT_MARK.test(w.text) && !RE_PLATE.test(w.text) && dist(w, u) < 420; }); });
-        ps.forEach(function (u) { add(plateSize(u.text), '', plateCount(u.text), '捨てPL'); });
+        // 板の形(2026-12-01 ユーザー指摘「捨てPL のマーク漏れ(形状は2種類)」): 図の中の ×印の箱(上から見た板)を表記と組にし、
+        // 箱の辺を図の寸法の数字(縮尺 S=1/15 の図なので線の長さ ÷ 倍率)で読んで PL-厚x120x116.2。読めなければ今までどおり厚さだけ
+        var nums = T.filter(function (w) { return /^[0-9]+(\.[0-9]+)?$/.test(w.text) && inFig(f, w); }).map(function (w) { return parseFloat(w.text); });
+        var bxs = views.xBoxes.filter(function (b) { return inFig(f, b); });
+        // 倍率 = すべての箱の2辺が図の数字で読める値(N2B-35 は 2)。N3 の 63.5 と 30 のような偶然の組を避ける
+        var hit = function (x) { return nums.filter(function (q) { return Math.abs(x - q) < 0.15; })[0]; };
+        var kOf = function (bs) {
+          var ks = []; bs.forEach(function (b) { nums.forEach(function (q) { ks.push(b.h / q, b.w / q); }); });
+          return ks.filter(function (k) { return k >= 0.5 && k <= 4 && bs.every(function (b) { return hit(b.h / k) !== undefined && hit(b.w / k) !== undefined; }); })
+            .sort(function (a, b) { return Math.abs(a - Math.round(a)) - Math.abs(b - Math.round(b)); })[0];
+        };
+        var dimOf = function (b, k) { return k ? [hit(b.h / k), hit(b.w / k)] : null; };
+        // 表記ごとに一番近い箱(図の右の製品の平面図の箱は遠い)。2つの表記が同じ箱になるときは読まない
+        var near = ps.map(function (u) { return bxs.slice().sort(function (a, b) { return dist(a, u) - dist(b, u); })[0]; });
+        var uniq = near.every(function (b, i) { return b && near.indexOf(b) === i; }), kF = uniq && near.length ? kOf(near) : 0;
+        ps.forEach(function (u, i) {
+          var d = uniq && plateCount(u.text) === 1 ? dimOf(near[i], kF) : null;
+          var sz = plateSize(u.text);
+          if (d && /^PL-[0-9.]+$/.test(sz)) sz += 'x' + d[0] + 'x' + d[1];
+          add(sz, '', plateCount(u.text), d ? '捨てPL・マーク漏れ' : '捨てPL');
+        });
       });
       // 「AB74Mを切断流用願います。」と、そば(1500以内)の「109.5切」は、その符号の板の備考(2026-12-01 ユーザー回答「備考に入れます」、26-14 N2B-27)
       T.forEach(function (t) {
@@ -2770,6 +2806,16 @@
           if (it && it.n < nj * pl.n) it.n = nj * pl.n;
         });
       });
+      // 形鋼の表記の右(800以内・高さの差300以内)に「FB対応」があれば、長さの欄を「FB対応」にする(2026-12-01 ユーザー指示、26-14 N2B-13 の C-100×50×20×3.2(199))
+      T.forEach(function (t) {
+        var tx = t.text.replace(/×/g, 'x'); if (!(RE_SHAPE.test(tx) || RE_CHAN.test(tx)) || !(inView(v, t) || sectionOf(t, titles))) return;
+        if (!T.some(function (u) { return u.text === 'FB対応' && u.x > t.x && u.x - t.x < 800 && Math.abs(u.y - t.y) < 300; })) return;
+        var sz = t.text.replace(/×/g, 'x');
+        Object.keys(items).forEach(function (k) {
+          var it = items[k]; if (it.size !== sz || typeof it.name !== 'number') return;
+          delete items[k]; add(it.size, 'FB対応', it.n, undefined); it.notes.forEach(function (n) { items[it.size + '|FB対応'].notes.push(n); });
+        });
+      });
       // 「捨てPL-12x120x300芯」(末尾に「芯」。2026-11-30 ユーザー確認、26-14 N2B-07): そば(1500以内)に詳細図「下フランジ上端取付」(ウェブの両側に板)があれば
       // 表記1つ = 2枚、無ければ1枚。サイズ = 「芯」と「捨て」を外した板、切板名なし、備考 捨てPL
       T.forEach(function (t) {
@@ -2777,7 +2823,11 @@
         if (!ms || !inView(v, t)) return;
         // 表記の左下(下100〜300・左700以内)に符号があれば切板名(2026-12-01、26-14 N2B-03 の ABR4。N2B-07・05・06 は符号なし)
         var mk4 = T.filter(function (u) { return RE_MARK.test(u.text) && !RE_NOT_MARK.test(u.text) && !RE_PLATE.test(u.text) && t.y - u.y > 100 && t.y - u.y < 300 && t.x - u.x >= 0 && t.x - u.x < 700; })[0];
-        add(ms[1], mk4 ? mk4.text : '', T.some(function (u) { return u.text === '下フランジ上端取付' && dist(u, t) < 1500; }) ? 2 : 1, '捨てPL');
+        // 枚数 = 図の中の ×印の箱(上から見た板。幅x長さ = 表記の 120x300)の数(2026-12-01 ユーザー指摘「ABR4 は1か所に付き両側に2枚。2か所なら4枚」、N2B-03 N3 = 2か所x両側 = 4、
+        // N4 = 片側2か所 = 2)。箱が無ければ 詳細図「下フランジ上端取付」があれば2枚・無ければ1枚。符号が無ければ 捨てPL・マーク漏れ(2026-12-01 ユーザー指示、N2B-04〜07)
+        var dm4 = /x([0-9.]+)x([0-9.]+)$/.exec(ms[1]), pw = parseFloat(dm4[1]), pl = parseFloat(dm4[2]);
+        var nb = views.xBoxes.filter(function (b) { return inView(v, b) && ((Math.abs(b.w - pw) < 2 && Math.abs(b.h - pl) < 2) || (Math.abs(b.w - pl) < 2 && Math.abs(b.h - pw) < 2)); }).length;
+        add(ms[1], mk4 ? mk4.text : '', nb || (T.some(function (u) { return u.text === '下フランジ上端取付' && dist(u, t) < 1500; }) ? 2 : 1), mk4 ? '捨てPL' : '捨てPL・マーク漏れ');
       });
       // 製品の行に「メッキ」と書いた製品(2026-11-30 ユーザー指示「全てメッキ」、26-14 NM2B-09): その図の金物はすべて備考に めっき
       // 「めっき範囲」の書き込みがある図面(一部だけめっき。N2G-19)は今のまま
