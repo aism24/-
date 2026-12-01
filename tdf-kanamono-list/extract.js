@@ -2698,6 +2698,24 @@
       });
       // ブレースの「綴りPL-9×φ65」(AB38)は拾わない(2026-12-01 ユーザー指示「2H75 は加工時は取付けないので拾わない。その綴りPL-9も拾わない」、26-14 N2B-19〜24。
       // 同じ日の午前は拾っていた)
+      // ただしブレースそのものが製品の図(製品のサイズが 2L-。26-14 N2B-36 の 2V11)は拾う(2026-12-01 ユーザー指示「綴りPL必要」):
+      // 表記1つ = 1枚、サイズ PL-12xφ65、切板名 = そばの赤字の符号(左右1100以内・上400以内。N2B-36 は A-V11)。符号が無ければ マーク漏れ
+      if (v.products.some(function (p) { return /^2L-/.test(p.main || p.size || ''); })) T.forEach(function (t) {
+        var mt = /^綴り(PL-[0-9.]+)[x×](φ[0-9.]+)$/.exec(t.text); if (!mt || !inView(v, t)) return;
+        var mk = T.filter(function (u) { return RE_MARK.test(u.text) && !RE_NOT_MARK.test(u.text) && !RE_PLATE.test(u.text) && u.y - t.y > -50 && u.y - t.y < 400 && Math.abs(u.x - t.x) < 1100; })
+          .sort(function (a, b) { return dist(a, t) - dist(b, t); })[0];
+        // 枚数 = 立面図の、短い辺が板厚(12)・長い辺 40〜200 の長方形(綴りPL を横から見た形)の数(2026-12-01 ユーザー指示「PL-12 を探して立面図より判断」。
+        // N2B-36 は各製品 12x70 が1つ)。見つからなければ表記1つ = 1枚
+        var tk = parseFloat(mt[1].replace(/^PL-/, '')), ln = function (l) { return Math.hypot(l[2] - l[0], l[3] - l[1]); };
+        var at = function (q, x, y) { return (Math.abs(q[0] - x) < 0.5 && Math.abs(q[1] - y) < 0.5) || (Math.abs(q[2] - x) < 0.5 && Math.abs(q[3] - y) < 0.5); };
+        var nr = 0;
+        L.forEach(function (a) {
+          if (Math.abs(ln(a) - tk) > 0.3 || !inView(v, { x: (a[0] + a[2]) / 2, y: (a[1] + a[3]) / 2 }) || sectionOf({ x: (a[0] + a[2]) / 2, y: (a[1] + a[3]) / 2 }, titles)) return;
+          var sides = L.filter(function (l) { var d = ln(l); return d > 40 && d < 200 && (at(l, a[0], a[1]) || at(l, a[2], a[3])); });
+          if (sides.length >= 2 && Math.abs(ln(sides[0]) - ln(sides[1])) < 0.5) nr++;
+        });
+        add(mt[1] + 'x' + mt[2], mk ? mk.text : '', Math.round(nr / 2) || 1, mk ? '' : 'マーク漏れ');
+      });
       // 山括弧の符号「<AB30>」のすぐ横(高さの差250以内・左右800以内)に別の赤字の符号(AB34)があるもの(2026-12-01 ユーザー回答「<AB30> が重複しているもの。そのまま抽出して備考欄に 切板マーク？？」、
       // 26-14 N2B-15・19・20・21 のブレースのガセット GPL-9)
       (function () {
