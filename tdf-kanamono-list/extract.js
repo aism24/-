@@ -2732,6 +2732,20 @@
           });
         });
       })();
+      // 敷居受材(EBS150)の取付の断面(断面図に「EBS150面」。c・d断面の GPL-6 <ABE10A>)の板は、立面図の EBS150 の継手(EP100 の書き込み)の場所の数
+      // (2026-12-01 ユーザー回答「d断面も立面図から解析して2か所の2枚」、26-14 N2B-16: N2 は旗 d が1つでも継手は 1995・3595 の2か所)
+      Object.keys(secInfo).forEach(function (k) {
+        var si = secInfo[k], fl = flagsBySec[k]; if (!fl || !(fl.matched.length + fl.unmatched)) return;
+        if (!T.some(function (u) { return /^[A-Z]+[0-9]+面$/.test(u.text) && (sectionOf(u, titles) || {}).letter === k; })) return;
+        var xs = {};
+        T.forEach(function (u) { if (/^E?S?P[0-9]+$/.test(u.text) && inView(v, u) && !sectionOf(u, titles)) xs[Math.round(u.x / 300)] = 1; });
+        var nj = Object.keys(xs).length; if (nj < 2) return;
+        Object.keys(si.plates).forEach(function (m) {
+          if (!/^[A-Z]/.test(m)) return;
+          var pl = si.plates[m], it = items[pl.size + '|' + m];
+          if (it && it.n < nj * pl.n) it.n = nj * pl.n;
+        });
+      });
       // 「捨てPL-12x120x300芯」(末尾に「芯」。2026-11-30 ユーザー確認、26-14 N2B-07): そば(1500以内)に詳細図「下フランジ上端取付」(ウェブの両側に板)があれば
       // 表記1つ = 2枚、無ければ1枚。サイズ = 「芯」と「捨て」を外した板、切板名なし、備考 捨てPL
       T.forEach(function (t) {
