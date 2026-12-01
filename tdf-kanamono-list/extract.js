@@ -2716,6 +2716,22 @@
           if (cut && items[k].notes.indexOf(cut.text) < 0) items[k].notes.push(cut.text);
         });
       });
+      // 形鋼の表記のすぐ右下(下50〜250・右300〜900)の赤字の符号は、その形鋼の切板名(2026-12-01 ユーザー回答「ABR23 はこの C の符号」、26-14 N2B-25 a断面
+      // 「C-100×50×20×3.2 / 梁下端取付 / ABR23」)。長さは備考に「L=124」で残す(重さは注文書の符号の重さ)
+      (function () {
+        var gen = P.layers.indexOf('GEN') + 1;
+        T.forEach(function (t) {
+          if (!(RE_SHAPE.test(t.text) || RE_CHAN.test(t.text)) || !sectionOf(t, titles)) return;
+          var mk = T.filter(function (u) { return u.lay === gen && RE_MARK.test(u.text) && !RE_NOT_MARK.test(u.text) && !RE_PLATE.test(u.text) && t.y - u.y > 50 && t.y - u.y < 250 && u.x - t.x > 300 && u.x - t.x < 900; })[0];
+          if (!mk || labels.some(function (lb) { return lb.mark === mk.text; })) return;
+          Object.keys(items).forEach(function (k) {
+            var it = items[k]; if (it.size !== t.text || typeof it.name !== 'number') return;
+            delete items[k];
+            add(it.size, mk.text, it.n, undefined);
+            var nw = items[it.size + '|' + mk.text]; it.notes.forEach(function (n) { nw.notes.push(n); }); nw.notes.push('L=' + it.name);
+          });
+        });
+      })();
       // 「捨てPL-12x120x300芯」(末尾に「芯」。2026-11-30 ユーザー確認、26-14 N2B-07): そば(1500以内)に詳細図「下フランジ上端取付」(ウェブの両側に板)があれば
       // 表記1つ = 2枚、無ければ1枚。サイズ = 「芯」と「捨て」を外した板、切板名なし、備考 捨てPL
       T.forEach(function (t) {
