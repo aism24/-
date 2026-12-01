@@ -24,7 +24,8 @@
     if (m) return +m[1] * +m[2] * 7.85e-3;   // 平鋼・幅の決まった板(厚さ×幅)
     return null;
   }
-  var isMark = function (name) { return typeof name === 'string' && /[A-Za-z]/.test(name); };
+  // 長さの欄の「FB対応」(2026-12-01 N2B-13 の C-100)は符号ではない。「MGR156切断流用」は今までどおり符号
+  var isMark = function (name) { return typeof name === 'string' && /[A-Za-z]/.test(name) && name !== 'FB対応'; };
   // 1枚(1本)の重量(kg)。分からないもの(支給品・スリーブ・フック・ピースなど)は null
   //   符号のある切板 = 注文書のネット重量(1枚当り)。注文書に無ければ、PL-厚x幅x長さ が書いてあるときだけ計算
   //   形鋼・平鋼 = 単位質量 × 長さ(切板名の欄の数字)

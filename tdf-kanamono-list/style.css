@@ -250,3 +250,7 @@ table.kl input.note-in { width: 160px; font-size: 13px; padding: 2px 4px; }
 .trained-body tr.total td { font-weight: bold; background: #fff7d6; }
 .trained-body th.lv { cursor: pointer; color: #1a5fb4; text-decoration: underline; }   /* 見出しのクリックで段階を切り替え */
 .trained-body th.lv.on { background: #ffd1e8; color: #222; text-decoration: none; }
+/* 学習済み図面のポップアップの一番上の注意書き: 赤の太字・黄色の背景がゆっくり点滅(2026-12-01 ユーザー指示) */
+.trained-warn { color: #d00000; font-weight: bold; text-align: center; padding: 6px 10px; margin: -4px 0 10px; border-radius: 4px; animation: trained-blink 2.4s ease-in-out infinite; }
+@keyframes trained-blink { 0%, 100% { background: #ffeb3b; } 50% { background: #fffbe0; } }
+@media (prefers-reduced-motion: reduce) { .trained-warn { animation: none; background: #ffeb3b; } }
