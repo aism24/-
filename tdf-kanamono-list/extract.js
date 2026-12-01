@@ -2504,6 +2504,22 @@
           });
         }
       });
+      // 断面図の「捨てPL / PL-12x100x100 梁芯取付」(符号なし。2026-12-01 ユーザー回答「4枚・備考 捨てPL・FB対応」、26-14 N2B-13 N3 の d断面(間仕切り下地)):
+      // 数 = 同じ断面の形鋼(C-100)の本数(無ければ旗の数)、切板名なし、備考 捨てPL(そば(右800以内)に赤字「FB対応」があれば 捨てPL・FB対応)
+      Object.keys(secInfo).forEach(function (k) {
+        var si = secInfo[k], fl = flagsBySec[k]; if (!fl || !(fl.matched.length + fl.unmatched)) return;
+        T.forEach(function (t) {
+          if (!/^PL-[0-9.]+x[0-9.]+x[0-9.]+$/.test(t.text) || (sectionOf(t, titles) || {}).letter !== k) return;
+          if (!T.some(function (u) { return u.text === '捨てPL' && u.y - t.y > 100 && u.y - t.y < 300 && Math.abs(u.x - t.x) < 400; })) return;
+          if (T.some(function (u) { return RE_MARK.test(u.text) && !RE_NOT_MARK.test(u.text) && !RE_PLATE.test(u.text) && dist(u, t) < 420; })) return;
+          if (items[t.text + '|']) return;
+          var n = 0;
+          si.shapes.forEach(function (sh) { Object.keys(items).forEach(function (q) { if (items[q].size === sh) n += items[q].n; }); });
+          if (!n) n = fl.matched.length + fl.unmatched;
+          var fbt = T.some(function (u) { return u.text === 'FB対応' && u.x > t.x && u.x - t.x < 800 && Math.abs(u.y - t.y) < 300; });
+          add(t.text, '', n, fbt ? '捨てPL・FB対応' : '捨てPL');
+        });
+      });
       // 「捨てPL-12x120x300芯」(末尾に「芯」。2026-11-30 ユーザー確認、26-14 N2B-07): そば(1500以内)に詳細図「下フランジ上端取付」(ウェブの両側に板)があれば
       // 表記1つ = 2枚、無ければ1枚。サイズ = 「芯」と「捨て」を外した板、切板名なし、備考 捨てPL
       T.forEach(function (t) {
