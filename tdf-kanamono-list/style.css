@@ -239,10 +239,8 @@ table.kl input.note-in { width: 160px; font-size: 13px; padding: 2px 4px; }
 #koji-text { flex: 1 1 auto; min-width: 0; font-size: 14px; padding: 6px 8px; border: 1px solid #bbb; border-radius: 6px; }
 
 /* 学習済み図面(2026-12-01) */
-.trained-btn { display: block; width: 100%; margin-top: 8px; background: #e8f1ff; color: #123; border: 1px solid #9bb8e0; border-radius: 10px; padding: 8px 10px; font-size: 16px; font-weight: bold; cursor: pointer; }
-.trained-btn:hover { background: #d6e6ff; }
-.trained-btn-header { background: #fff; border: 1px solid #c5d3e8; border-radius: 6px; padding: 4px 10px; font-size: 13px; cursor: pointer; }
-.trained-btn-header:hover { background: #eaf2fe; }
+.big-btn.trained { border-style: solid; border-color: #ff6fb5; background: #ffd1e8; color: #222; }   /* 取込の行の一番右・ピンク(2026-12-01 ユーザー指示) */
+.big-btn.trained:hover { background: #ffb8dc; }
 .dialog.trained { max-width: 900px; }
 .trained-body { max-height: 65vh; overflow: auto; }
 .trained-body table { border-collapse: collapse; width: 100%; font-size: 13px; }

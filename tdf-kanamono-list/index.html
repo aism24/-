@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>製品別金物リスト(tdf)</title>
-<link rel="stylesheet" href="style.css?v=20261127b">
+<link rel="stylesheet" href="style.css?v=20261201a">
 </head>
 <body>
 
@@ -16,8 +16,6 @@
     <div class="logo-row"><img class="side-icon" src="assets/jissun-icon.png" width="48" height="48" alt=""><div class="logo-frame"><div class="logo-inner"><img class="header-logo" src="assets/logo.svg" alt="正光ロゴ"><span class="company-name">株式会社　正光&nbsp;</span></div></div><img class="side-icon side-icon-flip" src="assets/jissun-icon.png" width="48" height="48" alt=""></div>
     <!-- アプリ説明書(2026-11-24 ユーザー指示)。「開始」を押すとヘッダーの「工場・工事の変更」の右へ移る(tdf-master-web と同じ仕組み) -->
     <button type="button" id="manual-btn" class="manual-btn">📖 金物リストアプリ説明書</button>
-    <!-- 学習済み図面(回帰テストの図面の一覧。スプレッドシートの「学習済み図面」シート。2026-12-01 ユーザー指示) -->
-    <button type="button" id="trained-btn" class="trained-btn">📚 学習済み図面</button>
     <h2>工場と工事名を選択してください</h2>
     <div id="factory-field">
       <label>作成する工場</label>
@@ -64,6 +62,8 @@
     <div id="import-bar">
       <span id="server-btns"></span>
       <button type="button" class="big-btn files" id="btn-files">② ファイル選択<span class="btn-sub">（何度でも可能）</span></button>
+      <!-- 学習済み図面(回帰テストの図面の一覧。スプレッドシートの「学習済み図面」シート。2026-12-01 ユーザー指示: 一番右・4等分・ピンク) -->
+      <button type="button" class="big-btn trained" id="trained-btn">学習済み図面</button>
     </div>
     <div id="repick-row"><button type="button" class="link-btn" id="repick-root" style="display:none">選んだサーバーの「①進行中工事」を選び直す</button></div>
     <div id="tdf-list"></div>
@@ -133,7 +133,7 @@
 
 <script src="extract.js?v=20261130f"></script>
 <script src="excel.js?v=20261130c"></script>
-<script src="app.js?v=20261127d"></script>
+<script src="app.js?v=20261201a"></script>
 <script src="to-launcher.js?v=20261120i" data-target="header h1" data-mode="beforePrev"></script>
 </body>
 </html>
