@@ -1977,11 +1977,30 @@
         var n = T.filter(function (u) { return u.text === st.text && inView(v, u) && !sectionOf(u, titles); }).length;
         if (n && !items[st.text + '|']) add(st.text, '', n, '間仕切用捨てPL');
       });
+      // デッキ受けの山形鋼を平面図で上から見た形(同じ長さの縦線3本。間隔 = 板厚 と 辺の長さ)で、そば(横100以内)に同じ長さの数字があるもの(下の「デッキ受け」の読み方で使う)
+      function deckPlan(shp) {
+        var ma = /^L-([0-9.]+)x([0-9.]+)x([0-9.]+)$/.exec(shp); if (!ma) return [];
+        var leg = parseFloat(ma[1]), tk = parseFloat(ma[3]);
+        var vs = L.filter(function (l) { return Math.abs(l[0] - l[2]) < 0.5 && Math.abs(l[1] - l[3]) > 100 && inView(v, { x: l[0], y: (l[1] + l[3]) / 2 }) && !sectionOf({ x: l[0], y: (l[1] + l[3]) / 2, text: '' }, titles); });
+        var same = function (a, dx) { return vs.some(function (b) { return Math.abs(b[0] - a[0] - dx) < 0.5 && Math.abs(Math.min(b[1], b[3]) - Math.min(a[1], a[3])) < 0.5 && Math.abs(Math.max(b[1], b[3]) - Math.max(a[1], a[3])) < 0.5; }); };
+        var found = [];
+        vs.forEach(function (a) {
+          if (!same(a, leg) || !(same(a, tk) || same(a, leg - tk))) return;
+          var len = Math.round(Math.abs(a[1] - a[3]) * 10) / 10;
+          var ym = (a[1] + a[3]) / 2;
+          if (!T.some(function (t) { return /^[0-9]+(\.[0-9]+)?$/.test(t.text) && Math.abs(parseFloat(t.text) - len) < 0.15 && Math.abs(t.x - a[0]) < 100 && Math.abs(t.y - ym) < Math.abs(a[1] - a[3]) / 2; })) return;
+          if (found.some(function (f) { return Math.abs(f.x - a[0]) < leg + 1 && Math.abs(f.y - ym) < 1; })) return;
+          found.push({ x: a[0], y: ym, len: len });
+        });
+        return found;
+      }
       Object.keys(secInfo).forEach(function (L1) {
         var si = secInfo[L1];
         if (!si.shapes.length || si.joint) return;
         Array.from(new Set(si.shapes)).forEach(function (shape) {
           if (doneShape[shape]) return;
+          // 副題「デッキ受け」の断面の山形鋼は、下の「平面図に上から見た形」で読む(2026-12-01、26-14 N2B-03 N3: ここで立面図の横線 545・267・300 を拾い、平面図の6か所を読んでいなかった)
+          if (shape.charAt(0) === 'L' && si.title.sub === 'デッキ受け' && !Object.keys(secInfo).some(function (q) { return secInfo[q].title.sub === '三方枠'; }) && deckPlan(shape).length) return;
           if (shape.charAt(0) === 'L' && elev && flagsBySec[L1] && !doneShapeAngles[L1]) {
             doneShape[shape] = 1;
             // 山形鋼: 立面図の梁の中で、同じ高さに3本以上並ぶ水平の線
@@ -2347,18 +2366,7 @@
         if (si.title.sub !== 'デッキ受け' || Object.keys(secInfo).some(function (q) { return secInfo[q].title.sub === '三方枠'; })) return;
         si.shapes.forEach(function (shp) {
           var ma = /^L-([0-9.]+)x([0-9.]+)x([0-9.]+)$/.exec(shp); if (!ma || doneShape[shp] || Object.keys(items).some(function (q) { return items[q].size === shp; })) return;
-          var leg = parseFloat(ma[1]), tk = parseFloat(ma[3]);
-          var vs = L.filter(function (l) { return Math.abs(l[0] - l[2]) < 0.5 && Math.abs(l[1] - l[3]) > 100 && inView(v, { x: l[0], y: (l[1] + l[3]) / 2 }) && !sectionOf({ x: l[0], y: (l[1] + l[3]) / 2, text: '' }, titles); });
-          var same = function (a, dx) { return vs.some(function (b) { return Math.abs(b[0] - a[0] - dx) < 0.5 && Math.abs(Math.min(b[1], b[3]) - Math.min(a[1], a[3])) < 0.5 && Math.abs(Math.max(b[1], b[3]) - Math.max(a[1], a[3])) < 0.5; }); };
-          var found = [];
-          vs.forEach(function (a) {
-            if (!same(a, leg) || !(same(a, tk) || same(a, leg - tk))) return;
-            var len = Math.round(Math.abs(a[1] - a[3]) * 10) / 10;
-            var ym = (a[1] + a[3]) / 2;
-            if (!T.some(function (t) { return /^[0-9]+(\.[0-9]+)?$/.test(t.text) && Math.abs(parseFloat(t.text) - len) < 0.15 && Math.abs(t.x - a[0]) < 100 && Math.abs(t.y - ym) < Math.abs(a[1] - a[3]) / 2; })) return;
-            if (found.some(function (f) { return Math.abs(f.x - a[0]) < leg + 1 && Math.abs(f.y - ym) < 1; })) return;
-            found.push({ x: a[0], y: ym, len: len });
-          });
+          var found = deckPlan(shp);
           if (!found.length) return;
           found.forEach(function (f) { add(shp, f.len, 1, 'デッキ受け'); });
           doneShape[shp] = 1;
