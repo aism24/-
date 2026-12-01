@@ -248,3 +248,5 @@ table.kl input.note-in { width: 160px; font-size: 13px; padding: 2px 4px; }
 .trained-body th { background: #eef3f8; position: sticky; top: 0; }
 .trained-body td.num { text-align: right; }
 .trained-body tr.total td { font-weight: bold; background: #fff7d6; }
+.trained-body th.lv { cursor: pointer; color: #1a5fb4; text-decoration: underline; }   /* 見出しのクリックで段階を切り替え */
+.trained-body th.lv.on { background: #ffd1e8; color: #222; text-decoration: none; }
