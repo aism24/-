@@ -395,6 +395,22 @@
     return { kind: k, reason: '' };
   }
 
+  /** 「新規」と判定したFAXで、取込一覧に「手配業者・積日・卸日」がすべて同じ記録(中止・変更前を除く)があれば、その記録を返す(2026-12-01、ユーザー指示)。
+   *  運送業者ごと差し替える変更と、単純な台数の追加の両方があるため、自動では決めず、変更か新規(台数の追加)かを画面で選ばせる。
+   *  積日・卸日のどちらかが違えば(またはFAXの行の積日・卸日が空欄なら)対象外=今まで通り。 */
+  function sameTripRecords(res, records) {
+    var rows = (res && res.rows) || [], out = [];
+    (records || []).forEach(function (rec) {
+      if (!isActiveRec(rec) || out.indexOf(rec) >= 0) return;
+      var hit = rows.some(function (r) {
+        var dk = dateKey(r.積日), dd = dateKey(r.卸日);
+        return dk && dd && sameCo(rec.手配業者, r.業者) && dateKey(rec.積日) === dk && dateKey(rec.卸日) === dd;
+      });
+      if (hit) out.push(rec);
+    });
+    return out;
+  }
+
   function recFields(rec) { var o = {}; CHECK_FIELDS.forEach(function (f) { o[f] = rec[f] == null ? '' : String(rec[f]); }); return o; }
   function recToRow(rec) {
     return { 工事番号: rec.工事番号 || '', 現場名: rec.現場名 || '', 業者: rec.手配業者 || '', 積日: rec.積日 || '', 卸日: rec.卸日 || '', 行先: rec.行先 || '', 着時間: rec.着時間 || '',
@@ -677,7 +693,7 @@
   return {
     alreadyImported: alreadyImported, sortImportRows: sortImportRows, pairBeforeAfter: pairBeforeAfter, dateKey: dateKey, sortPairs: sortPairs, senderRank: senderRank,
     closingOf: closingOf, rowClosing: rowClosing, closingNeighbor: closingNeighbor, CLOSING_MONTH_ORDER: CLOSING_MONTH_ORDER,
-    fmtType: fmtType, canonCarrier: canonCarrier, diffPart: diffPart, guessKind: guessKind, buildChangePlan: buildChangePlan, setPick: setPick, fieldDiffers: fieldDiffers, recFields: recFields, recToRow: recToRow, ROW_FIELDS: ROW_FIELDS, normDate: normDate, normTime: normTime, plateKey: plateKey, fmtPlate: fmtPlate,
+    fmtType: fmtType, canonCarrier: canonCarrier, diffPart: diffPart, guessKind: guessKind, sameTripRecords: sameTripRecords, buildChangePlan: buildChangePlan, setPick: setPick, fieldDiffers: fieldDiffers, recFields: recFields, recToRow: recToRow, ROW_FIELDS: ROW_FIELDS, normDate: normDate, normTime: normTime, plateKey: plateKey, fmtPlate: fmtPlate,
     nameKey: nameKey, phoneDigits: phoneDigits, fmtPhone: fmtPhone, importKey: importKey,
     buildDestMap: buildDestMap, suggestProject: suggestProject, projectName: projectName, sanitizeOcr: sanitizeOcr, evaluateBatch: evaluateBatch, resolveRow: resolveRow, mergeOps: mergeOps
   };
