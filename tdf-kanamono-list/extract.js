@@ -2078,23 +2078,26 @@
         var n = T.filter(function (u) { return u.text === st.text && inView(v, u) && !sectionOf(u, titles) && Math.abs(u.x - v.x) < 20000; }).length;
         if (n && !items[st.text + '|']) add(st.text, '', n, '間仕切用捨てPL');
       });
-      // 間仕切用捨てPL の場所の数(2026-12-01、26-14 N2B-16・21: 平面図の寸法線「間仕切用捨てPL ── 1625 700 740 700 1065」に縦線が端を付けている所 = 4か所。
-      // N2B-21 は 390.5・500×4 で5か所)。その断面の旗がこの図にあれば、符号付きの板(ABR21)は 場所の数 × 枚数(旗の数で拾った分と置き換える)
-      Object.keys(secInfo).forEach(function (k) {
-        var si = secInfo[k], fl = flagsBySec[k];
-        if (si.title.sub !== '間仕切用捨てPL' || !fl || !(fl.matched.length + fl.unmatched)) return;
-        var lt = T.filter(function (u) { return u.text === '間仕切用捨てPL' && inView(v, u) && !sectionOf(u, titles); })[0]; if (!lt) return;
-        // 寸法線は区切りごとの線に分かれているので、同じ高さの横線をつないだ範囲で見る
-        var h0 = hlines.filter(function (l) { return lt.y - l.y >= 0 && lt.y - l.y < 150 && l.x0 < lt.x + 1000 && l.x1 > lt.x; }).sort(function (a, b) { return (lt.y - a.y) - (lt.y - b.y); })[0]; if (!h0) return;
+      // 平面図の寸法線「<副題> ── 寸法…」に縦線が端を付けている所の数(場所の数。寸法線は区切りごとの線に分かれているので、同じ高さの横線をつないだ範囲で見る)
+      function placesOf(sub) {
+        var lt = T.filter(function (u) { return u.text === sub && inView(v, u) && !sectionOf(u, titles); })[0]; if (!lt) return 0;
+        var h0 = hlines.filter(function (l) { return lt.y - l.y >= 0 && lt.y - l.y < 150 && l.x0 < lt.x + 1000 && l.x1 > lt.x; }).sort(function (a, b) { return (lt.y - a.y) - (lt.y - b.y); })[0]; if (!h0) return 0;
         var hs = hlines.filter(function (l) { return Math.abs(l.y - h0.y) < 1 && inView(v, { x: (l.x0 + l.x1) / 2, y: l.y }); });
         var h = { y: h0.y, x0: Math.min.apply(null, hs.map(function (l) { return l.x0; })), x1: Math.max.apply(null, hs.map(function (l) { return l.x1; })) };
-        if (h.x1 - h.x0 < 1000) return;
+        if (h.x1 - h.x0 < 1000) return 0;
         var xs = {};
         L.forEach(function (l) {
           if (Math.abs(l[0] - l[2]) > 0.5 || Math.abs(l[1] - l[3]) < 100) return;
           [[l[0], l[1]], [l[2], l[3]]].forEach(function (e) { if (Math.abs(e[1] - h.y) < 2 && e[0] > h.x0 + 10 && e[0] < h.x1 - 10) xs[Math.round(e[0])] = 1; });
         });
-        var np = Object.keys(xs).length; if (np < 2) return;
+        return Object.keys(xs).length;
+      }
+      // 間仕切用捨てPL の場所の数(2026-12-01、26-14 N2B-16・21: 平面図の寸法線「間仕切用捨てPL ── 1625 700 740 700 1065」に縦線が端を付けている所 = 4か所。
+      // N2B-21 は 390.5・500×4 で5か所)。その断面の旗がこの図にあれば、符号付きの板(ABR21)は 場所の数 × 枚数(旗の数で拾った分と置き換える)
+      Object.keys(secInfo).forEach(function (k) {
+        var si = secInfo[k], fl = flagsBySec[k];
+        if (si.title.sub !== '間仕切用捨てPL' || !fl || !(fl.matched.length + fl.unmatched)) return;
+        var np = placesOf('間仕切用捨てPL'); if (np < 2) return;
         // 断面の板の表記に符号が組になっていないときは、表記の下(100〜350・左600〜右200)の符号(26-14 N2B-16 N1・N2B-21 N6 の a断面「PL-12×50×100 (下フランジ上端取付) / ABR21」)
         if (!Object.keys(si.plates).some(function (m) { return /^[A-Z]/.test(m); })) {
           var st = T.find(function (u) { return /^PL-[0-9.]+x[0-9.]+x[0-9.]+$/.test(u.text) && (sectionOf(u, titles) || {}).letter === k; });
@@ -2112,6 +2115,20 @@
         });
         var un = items[Object.keys(items).filter(function (q) { return items[q].name === '' && items[q].notes.indexOf('間仕切用捨てPL') >= 0; })[0]];
         if (un && !Object.keys(si.plates).some(function (m) { return /^[A-Z]/.test(m); })) un.n = np;
+      });
+      // 旗が1つの断面で、平面図の寸法線「<副題>」の場所が2か所以上あれば、その断面の符号付きの板を場所の数にする(2026-12-01 ユーザー回答「平面図の場所の数で数えてよい」、
+      // 26-14 N2B-26 ALC下地・N2B-27 タラップ取合・冷媒管用GPL・N2B-29 冷媒管用GPL・N2B-34 ALC下地)。旗の数で拾った分(旗1 × 枚数)のままの板だけ足す
+      Object.keys(secInfo).forEach(function (k) {
+        var si = secInfo[k], fl = flagsBySec[k], sub = si.title.sub;
+        if (['タラップ取合', '冷媒管用GPL', 'ALC下地'].indexOf(sub) < 0 || !fl || fl.matched.length + fl.unmatched !== 1) return;
+        // ALC下地 は形鋼([-・C-・L-)の無い断面だけ(形鋼のある ALC下地 は上の読み方で場所の数にしている。EB3-RG-16・WA1-3G-06 など)
+        if (sub === 'ALC下地' && si.shapes.some(function (x) { return /^(\[|C|L)-/.test(x); })) return;
+        var np = placesOf(sub); if (np < 2) return;
+        Object.keys(si.plates).forEach(function (m) {
+          if (!/^[A-Z]/.test(m)) return;
+          var pl = si.plates[m], it = items[pl.size + '|' + m];
+          if (it && it.n === pl.n) it.n = np * pl.n;
+        });
       });
       // デッキ受けの山形鋼を平面図で上から見た形(同じ長さの縦線3本。間隔 = 板厚 と 辺の長さ)で、そば(横100以内)に同じ長さの数字があるもの(下の「デッキ受け」の読み方で使う)
       function deckPlan(shp) {
