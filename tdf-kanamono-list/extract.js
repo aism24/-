@@ -423,6 +423,26 @@
     sizes.forEach(function (s) { marks.forEach(function (m) { var d = dSeg(center(m), s.h, s.t); if (d < 420) pairs.push({ s: s, m: m, d: d }); }); });
     pairs.sort(function (a, b) { return a.d - b.d; });
     var us = new Set(), um = new Set(), out = [];
+    // 近い順に組にすると相手の無くなる符号があるときは、組を1つ付け替えて組を増やす(2026-12-01、26-14 N2B-03 N3: ABG11K が「PL-16x200」と組になり ABG6 が漏れていた。
+    // ABG6 = PL-16x200・ABG11K = PL-16x545)。付け替えるのは、取られた表記の相手の符号が、まだ空いている別の表記(420以内)と組になれるときだけ
+    (function () {
+      var bySz = new Map(), taken = new Set(), tm = new Set();
+      pairs.forEach(function (p) { if (taken.has(p.s) || tm.has(p.m)) return; taken.add(p.s); tm.add(p.m); bySz.set(p.s, p); });
+      var fix = [];
+      marks.forEach(function (m) {
+        if (tm.has(m)) return;
+        pairs.filter(function (p) { return p.m === m; }).some(function (p) {
+          var cur = bySz.get(p.s); if (!cur) return false;
+          // 英字の頭が同じ符号どうしだけ(WB3-3G-12: 「EV-5」が MG225 の GPL-12 を取っていた)
+          var hd = function (t) { return (/^[A-Z]+/.exec(t) || [''])[0]; };
+          if (hd(m.text) !== hd(cur.m.text)) return false;
+          var alt = pairs.filter(function (q) { return q.m === cur.m && !taken.has(q.s); })[0];
+          if (!alt) return false;
+          bySz.set(p.s, p); bySz.set(alt.s, alt); taken.add(alt.s); tm.add(m); fix.push(p, alt); return true;
+        });
+      });
+      if (fix.length) { var keep = pairs.filter(function (p) { return bySz.get(p.s) === p; }); pairs.length = 0; keep.forEach(function (p) { pairs.push(p); }); }
+    })();
     pairs.forEach(function (p) {
       if (us.has(p.s) || um.has(p.m)) return;
       us.add(p.s); um.add(p.m);
