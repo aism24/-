@@ -178,6 +178,8 @@
   // 重量・注文書の列(2026-11-25): 製品の表は G・H、総まとめは E・G・H・K・L・N(発注者。2026-11-30)。枠は細線
   var EXTRA_COLS = { lhead: [6, 7], item: [6, 7], item_gpl: [6, 7], sub: [6, 7], shead: [4, 6, 7, 10, 11, 13], sitem: [4, 6, 7, 10, 11, 13], sitem_gpl: [4, 6, 7, 10, 11, 13] };
   var RED = 'FFFF0000';
+  // 特記コメント(2026-12-01 ユーザー決定): 図面NG(…)・マーク漏れ・要確認(…)
+  function isSpecial(t) { return /^図面NG/.test(t) || t === 'マーク漏れ' || /^要確認/.test(t); }
   var SHORT_FILL = 'FFFF00';   // 不足のセルの塗り(黄色。2026-11-27 ユーザー指示「赤テキストに加えてセルに黄色着色」)
   function styleExtra(cell, kind, red) {
     var box = { left: THIN, right: THIN, top: THIN, bottom: THIN };
@@ -221,6 +223,15 @@
         else cell.font = font();
         // 注文書より使う枚数が多い符号は、製品の表の枚数を赤に(2026-11-25 ユーザー指示)
         if (r.short && c === 2 && (r.kind === 'item' || r.kind === 'item_gpl')) { cell.font = Object.assign({}, cell.font, { color: { argb: RED } }); cell.fill = fill(SHORT_FILL); }
+        // 特記コメント(図面NG(…)・マーク漏れ・要確認(…))の入った備考(2026-12-01 ユーザー指示): セルを赤く塗り、特記の部分だけ白の太字。通常の備考(副題・めっき など)は黒のまま
+        if (c === 3 && typeof v === 'string' && /^(item|item_gpl|sitem|sitem_gpl)$/.test(r.kind) && v.split('・').some(isSpecial)) {
+          var base = cell.font || font();
+          cell.value = { richText: v.split('・').map(function (t, i) {
+            var f = isSpecial(t) ? Object.assign({}, base, { bold: true, color: { argb: 'FFFFFFFF' } }) : Object.assign({}, base, { color: { argb: 'FF000000' } });
+            return { text: (i ? '・' : '') + t, font: f };
+          }) };
+          cell.fill = fill('FF0000');
+        }
       }
     });
     ws.mergeCells('B2:D2'); ws.mergeCells('B3:D3');

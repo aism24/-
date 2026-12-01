@@ -721,7 +721,7 @@
         var seen = function (name, size) { return labels.some(function (lb) { return lb.mark === name && lb.size === size && (Math.abs(lb.sx - ut.x) >= 1 || Math.abs(lb.sy - ut.y) >= 1); }); };
         var mineSeen = seen(a[1], mine.size), otherSeen = seen(other[0].mark, other[0].size);
         if (mineSeen === otherSeen) return;
-        if (mineSeen) other[0].note = '図面の符号？？'; else mine.note = '図面の符号？？';
+        if (mineSeen) other[0].note = '図面NG(符号2つ)'; else mine.note = '図面NG(符号2つ)';
         labels.push(mine);
       });
       // 袖壁取合の板(2026-11-27、26-14 N2G-22 の <AGASD1>・<AGASD2>): 近くに表記の無い符号で、「PL-12x200x190 袖壁取合」の最後の数字(190)と
@@ -1600,7 +1600,7 @@
             if (!(m in marks)) marks[m] = { size: p.size, n: p.n, notes: [] };
             else if (p.n < marks[m].n) marks[m].n = p.n;
             var nt0 = p.note || si.title.sub || '';
-            if (p.noHole) nt0 = (nt0 ? nt0 + '・' : '') + '孔確認';
+            if (p.noHole) nt0 = (nt0 ? nt0 + '・' : '') + '要確認(孔)';
             marks[m].notes.push(nt0 + (p.mekki ? '|めっき' : '') + (qmark ? '#Q' : ''));
           });
         });
@@ -1703,7 +1703,7 @@
           // 立面図の外の別の小さな図の上に旗があれば、旗の数だけ(図面NG にしない)(2026-11-27 ユーザー指示、26-14 N2G-13: 小梁の取り付きの図の上の旗 L・M・a)
           var nOut = T.filter(function (u) { return u.text === L1 && !titles.some(function (x) { return x.letter === L1 && Math.abs(x.y - u.y) < 10 && Math.abs(x.x - u.x) < 10; }) && flagLineX(u) !== null; }).length;
           if (nOut) { addSecPlatesOnce([L1], nOut); return; }
-          Object.keys(si.plates).forEach(function (m) { var pl = si.plates[m]; add(pl.size, m, pl.n, '図面NG'); });
+          Object.keys(si.plates).forEach(function (m) { var pl = si.plates[m]; add(pl.size, m, pl.n, '図面NG(旗なし)'); });
         });
       }
       // 跳ね出しの山形鋼(2G-01 の DK2・DK3・DK4 の L-65x65x6。2026-11-19 ユーザー説明):
@@ -1846,11 +1846,11 @@
             if (T.some(function (u) { return u.text === 'L=' + ln && T.some(function (w) { return (RE_SHAPE.test(w.text) || RE_CHAN.test(w.text)) && dist(w, u) < 600; }); })) return;   // 形鋼の「L=354」(上と同じ。26-14 N2B-16 N2)
             byLen[ln] = (byLen[ln] || 0) + 1;
           });
-          var lens2 = Object.keys(byLen), note2 = lens2.length > 1 ? 'サヤ管長さ再確認' : 'サヤ管';
+          var lens2 = Object.keys(byLen), note2 = lens2.length > 1 ? 'サヤ管・要確認(長さ)' : 'サヤ管';
           lens2.forEach(function (ln) { add(saya.size, parseFloat(ln), byLen[ln], note2); sayaCounted = true; });
           nSaya = 0; others = {};
         }
-        var multi = Object.keys(others).length > 0, sNote = multi ? 'サヤ管長さ再確認' : 'サヤ管';
+        var multi = Object.keys(others).length > 0, sNote = multi ? 'サヤ管・要確認(長さ)' : 'サヤ管';
         if (nSaya) { add(saya.size, saya.len, nSaya, sNote); sayaCounted = true; }
         Object.keys(others).forEach(function (ln) { add(saya.size, parseFloat(ln), others[ln], sNote); });
       }
@@ -2693,7 +2693,7 @@
           var ma = /^<([A-Z][A-Z0-9]*)>$/.exec(t.text); if (!ma || !inView(v, t)) return;
           var other = T.some(function (u) { return u.lay === gen && u.text !== ma[1] && RE_MARK.test(u.text) && !RE_PLATE.test(u.text) && Math.abs(u.y - t.y) < 250 && Math.abs(t.x - u.x) > 0 && Math.abs(t.x - u.x) < 800; });
           if (!other) return;
-          Object.keys(items).forEach(function (k) { if (items[k].name === ma[1] && items[k].notes.indexOf('切板マーク？？') < 0) items[k].notes.push('切板マーク？？'); });
+          Object.keys(items).forEach(function (k) { if (items[k].name === ma[1] && items[k].notes.indexOf('図面NG(符号重複)') < 0) items[k].notes.push('図面NG(符号重複)'); });
         });
       })();
       // 敷居受材(2026-12-01 ユーザー回答「EBS150 敷居受材 [-150 は拾ってください。溶接取付部材です」、26-14 N2B-16):
@@ -2794,9 +2794,13 @@
         // 備考が違う断面の同じ符号は1行のまま、空でない備考をまとめて書く(2026-11-30 ユーザー指示、26-14 NM2B-03 の N10: ABR24 = C断面(空欄)1 + a断面(ALC下地)5 → 6・ALC下地)
         Array.from(subs).filter(Boolean).forEach(function (x) { parts.push(x); });
         if (mekki) parts.push('めっき');
-        if (qmark) parts.push('図面の断面？？');
-        if (it.ng && parts.indexOf('図面NG') < 0) parts.push('図面NG');   // 2026-11-30 N2G-22 の 2CG4 の L-150(い断面と同じ行)
-        return { size: it.size, name: it.name, n: it.n, note: parts.join('・') };
+        if (qmark) parts.push('図面NG(断面記号)');
+        if (it.ng) parts.push('図面NG(本数)');   // 2026-11-30 N2G-22 の 2CG4 の L-150(い断面と同じ行)
+        // 特記コメントは決まった言葉で備考の最後(2026-12-01 ユーザー決定): 通常の備考(副題・めっき など)→ 図面NG(…)→ マーク漏れ → 要確認(…)
+        var toks = []; parts.join('・').split('・').forEach(function (x) { if (x && toks.indexOf(x) < 0) toks.push(x); });
+        var rank = function (x) { return /^図面NG/.test(x) ? 1 : x === 'マーク漏れ' ? 2 : /^要確認/.test(x) ? 3 : 0; };
+        toks = toks.map(function (x, i) { return { x: x, i: i }; }).sort(function (a, b) { return rank(a.x) - rank(b.x) || a.i - b.i; }).map(function (o) { return o.x; });
+        return { size: it.size, name: it.name, n: it.n, note: toks.join('・') };
       });
       // 「(EA12-3TB888-2梁取付)」の書き込みのすぐ下の見出し(LGS下地)の金物は、その製品だけに付ける(2026-11-20 ユーザー指示、EA1-3B-03: -2 だけ LGS下地あり)
       var onlyFor = {};   // 見出し → 製品名の一覧
