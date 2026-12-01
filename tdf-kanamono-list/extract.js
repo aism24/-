@@ -2520,6 +2520,24 @@
           add(t.text, '', n, fbt ? '捨てPL・FB対応' : '捨てPL');
         });
       });
+      // ブレースの「綴りPL-9×φ65」と赤字の符号(左右1100以内・上400以内。左右反対の図(N2B-20)もある。2026-12-01 ユーザー回答「拾います」、26-14 N2B-19・20・21 の AB38): 表記1つ = 1枚、サイズ PL-9xφ65
+      T.forEach(function (t) {
+        var mt = /^綴り(PL-[0-9.]+)[x×](φ[0-9.]+)$/.exec(t.text); if (!mt || !inView(v, t)) return;
+        var mk = T.filter(function (u) { return RE_MARK.test(u.text) && !RE_NOT_MARK.test(u.text) && !RE_PLATE.test(u.text) && u.y - t.y > -50 && u.y - t.y < 400 && Math.abs(u.x - t.x) < 1100; })
+          .sort(function (a, b) { return dist(a, t) - dist(b, t); })[0];
+        add(mt[1] + 'x' + mt[2], mk ? mk.text : '', 1, mk ? '' : 'マーク漏れ');
+      });
+      // 山括弧の符号「<AB30>」のすぐ横(高さの差250以内・左右800以内)に別の赤字の符号(AB34)があるもの(2026-12-01 ユーザー回答「<AB30> が重複しているもの。そのまま抽出して備考欄に 切板マーク？？」、
+      // 26-14 N2B-15・19・20・21 のブレースのガセット GPL-9)
+      (function () {
+        var gen = P.layers.indexOf('GEN') + 1;
+        T.forEach(function (t) {
+          var ma = /^<([A-Z][A-Z0-9]*)>$/.exec(t.text); if (!ma || !inView(v, t)) return;
+          var other = T.some(function (u) { return u.lay === gen && u.text !== ma[1] && RE_MARK.test(u.text) && !RE_PLATE.test(u.text) && Math.abs(u.y - t.y) < 250 && Math.abs(t.x - u.x) > 0 && Math.abs(t.x - u.x) < 800; });
+          if (!other) return;
+          Object.keys(items).forEach(function (k) { if (items[k].name === ma[1] && items[k].notes.indexOf('切板マーク？？') < 0) items[k].notes.push('切板マーク？？'); });
+        });
+      })();
       // 「捨てPL-12x120x300芯」(末尾に「芯」。2026-11-30 ユーザー確認、26-14 N2B-07): そば(1500以内)に詳細図「下フランジ上端取付」(ウェブの両側に板)があれば
       // 表記1つ = 2枚、無ければ1枚。サイズ = 「芯」と「捨て」を外した板、切板名なし、備考 捨てPL
       T.forEach(function (t) {
