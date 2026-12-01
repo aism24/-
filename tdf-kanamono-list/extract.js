@@ -621,7 +621,9 @@
       v.x1 = i < row.length - 1 ? (v.xr + row[i + 1].x) / 2 : Infinity;
       // 図の右端は英字1文字の断面(A SEC など)で決める(DK・カタカナの断面は2026-11-19に追加したもので、図の範囲は今までどおり)
       // 見出しが図の下でも、断面図(見出しの上2000まで)が図の高さに重なれば(2026-11-27、26-14 N2G-22: 右の製品 2CG5K の右の c・d断面)
-      titles.forEach(function (s) { if (/^[A-Za-z]$/.test(s.letter) && s.y + 2000 > v.yMin && s.y < v.yMax && s.x > v.xr) v.x1 = Math.min(v.x1, s.x - 1200); });
+      // 「2階外装ファスナー先端要領図」の枠の中の a・b断面(見出しの下8000以内・横2500以内)は、図の右端にしない(2026-12-01、26-14 N2B-05: N10 の右の「下がり止め L=100 FB-9x25」が図の外になっていた)
+      var inYoryo = function (s) { return T.some(function (u) { return /要領図$/.test(u.text) && Math.abs(u.x - s.x) < 2500 && u.y > s.y && u.y - s.y < 8000; }); };
+      titles.forEach(function (s) { if (/^[A-Za-z]$/.test(s.letter) && s.y + 2000 > v.yMin && s.y < v.yMax && s.x > v.xr && !inYoryo(s)) v.x1 = Math.min(v.x1, s.x - 1200); });
       // すべての断面(DK・カタカナも)で決めた右端。名前だけの断面図(外装ALC下地)を探すときだけ使う
       v.x1s = v.x1;
       titles.forEach(function (s) { if (s.y > v.yMin && s.y < v.yMax && s.x > v.xr) v.x1s = Math.min(v.x1s, s.x - 1200); });
