@@ -418,6 +418,18 @@
     // (「<TS190>」はサヤ管の長さの凡例(2G-01)で金物の符号ではない)
     var marks = texts.map(function (t) { var a = /^<([A-Z][A-Z0-9]*(?:-[A-Z0-9]+)*)>$/.exec(t.text); return a && !/^TS[0-9]/.test(a[1]) ? Object.assign({}, t, { text: a[1] }) : t; })
       .filter(function (t) { return RE_MARK.test(t.text) && !RE_NOT_MARK.test(t.text) && !RE_PLATE.test(t.text); });
+    // 斜めの線で消した符号(中止)は、そば(1500以内)に代わりの符号(同じ符号 + 英字1文字)があれば使わない
+    // (2026-12-01 ユーザー回答「ABE10 は斜め線が入っているので拾わなくて良い(中止になったもの)」、26-14 N2B-16 の c・d断面 → ABE10A)
+    // 代わりの符号が1つだけ書いてあり、消した符号が2つあるときは、どちらも代わりの符号の板(ユーザー回答「マークは1つになっているが枚数は2枚」)
+    if (allLines) marks = marks.map(function (m) {
+      var cx = m.x + 18 * m.text.length;
+      var struck = allLines.some(function (l) {
+        var n = Math.hypot(l[2] - l[0], l[3] - l[1]); if (n < 200 || n > 700 || Math.abs(l[2] - l[0]) < 100 || Math.abs(l[3] - l[1]) < 50) return false;
+        return Math.abs((l[0] + l[2]) / 2 - cx) < 150 && Math.abs((l[1] + l[3]) / 2 - m.y) < 80;
+      });
+      var rep = struck && marks.filter(function (o) { return o.text.length === m.text.length + 1 && o.text.indexOf(m.text) === 0 && /[A-Z]$/.test(o.text) && dist(o, m) < 1500; })[0];
+      return rep ? Object.assign({}, m, { text: rep.text }) : m;
+    });
     var mekkis = texts.filter(function (t) { return /めっき/.test(t.text); });
     var pairs = [];
     sizes.forEach(function (s) { marks.forEach(function (m) { var d = dSeg(center(m), s.h, s.t); if (d < 420) pairs.push({ s: s, m: m, d: d }); }); });
