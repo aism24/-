@@ -177,22 +177,40 @@ document.addEventListener('keydown', e => {
 // ---------- 学習済み図面(2026-12-01 ユーザー指示) ----------
 // スプレッドシートの「学習済み図面」シート(工事番号・工事名・部位・図番・ファイル数、最終行 = 合計学習済み図面総数)を GAS から読んで表で出す
 const escHtml = t => String(t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+// 表示の段階(2026-12-01 ユーザー指示): 'koji' = 工事名ごと(最初)・'part' = 工事名|部位ごと(見出し「部位」)・'all' = 図番ごと(見出し「図番」、全部の行)。
+// 見出し「工事名」は工事名ごとに戻す(工事名ごとのときは何もしない)。部位・図番の欄が空のときはファイル数を合計する
+let trainedRows = null, trainedLevel = 'koji';
+function renderTrained() {
+  const body = $('trained-body'), rows = trainedRows;
+  if (!rows || rows.length < 2) { body.textContent = '学習済み図面はまだありません。'; return; }
+  const head = rows[0], isTotal = r => /合計/.test(r[0]);
+  const data = rows.slice(1).filter(r => !isTotal(r));
+  const nCol = head.length, iNum = nCol - 1;
+  const keyLen = trainedLevel === 'koji' ? 2 : trainedLevel === 'part' ? 3 : nCol - 1;   // 工事番号・工事名 / + 部位 / 全部
+  const groups = [], at = new Map();
+  data.forEach(r => {
+    const k = r.slice(0, keyLen).join('\t');
+    if (!at.has(k)) { const g = r.slice(0, keyLen).concat(new Array(nCol - 1 - keyLen).fill('')).concat([0]); at.set(k, g); groups.push(g); }
+    at.get(k)[iNum] += Number(String(r[iNum]).replace(/[^0-9.]/g, '')) || 0;
+  });
+  const total = data.reduce((a, r) => a + (Number(String(r[iNum]).replace(/[^0-9.]/g, '')) || 0), 0);
+  const lv = { '工事名': 'koji', '部位': 'part', '図番': 'all' };
+  let h = '<table><thead><tr>' + head.map(c => lv[c] ? '<th class="lv' + (lv[c] === trainedLevel ? ' on' : '') + '" data-lv="' + lv[c] + '" title="クリックで切り替え">' + escHtml(c) + '</th>' : '<th>' + escHtml(c) + '</th>').join('') + '</tr></thead><tbody>';
+  groups.forEach(g => { h += '<tr>' + g.map((c, i) => '<td' + (i === iNum ? ' class="num"' : '') + '>' + escHtml(c) + '</td>').join('') + '</tr>'; });
+  h += '<tr class="total"><td colspan="' + iNum + '">合計学習済み図面総数</td><td class="num">' + total + '枚</td></tr>';
+  body.innerHTML = h + '</tbody></table>';
+  body.scrollTop = 0;
+  body.querySelectorAll('th.lv').forEach(th => th.addEventListener('click', () => { if (th.dataset.lv === trainedLevel) return; trainedLevel = th.dataset.lv; renderTrained(); }));
+}
 async function openTrained() {
   const body = $('trained-body');
   body.textContent = '読み込み中…';
   $('trained-overlay').classList.add('open');
   $('trained-close').focus();
+  trainedLevel = 'koji';
   try {
-    const rows = (await apiGet('trained')).rows || [];
-    if (rows.length < 2) { body.textContent = '学習済み図面はまだありません。'; return; }
-    const head = rows[0], data = rows.slice(1);
-    const isTotal = r => /合計/.test(r[0]);
-    let h = '<table><thead><tr>' + head.map(c => '<th>' + escHtml(c) + '</th>').join('') + '</tr></thead><tbody>';
-    data.forEach(r => {
-      if (isTotal(r)) { h += '<tr class="total"><td colspan="' + (head.length - 1) + '">' + escHtml(r[0]) + '</td><td class="num">' + escHtml(r[head.length - 1]) + '枚</td></tr>'; return; }
-      h += '<tr>' + r.map((c, i) => '<td' + (i === head.length - 1 ? ' class="num"' : '') + '>' + escHtml(c) + '</td>').join('') + '</tr>';
-    });
-    body.innerHTML = h + '</tbody></table>';
+    trainedRows = (await apiGet('trained')).rows || [];
+    renderTrained();
   } catch (e) {
     body.textContent = '読み込めませんでした: ' + e.message;
   }
