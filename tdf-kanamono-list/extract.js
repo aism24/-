@@ -516,6 +516,24 @@
       us.add(sz); um.add(m);
       out.push({ size: withLen(sz.t), cnt: cntOf(sz.t), mark: m.text, x: m.x, y: m.y, sx: sz.t.x, sy: sz.t.y, mekki: false });
     });
+    // まだ組にならない引出線の無い表記と符号: 同じ高さ(差100以内)で、表記の左(符号の右端から表記の書き始めまで)か右(表記の右端から符号まで)の
+    // 600以内に空いている符号が1つだけあれば組にする(2026-12-01、26-14 N2B-05 の A・B・C断面「ABGR26K ── PL-16」「PL-12 ── ABG37」: 間が 410〜480)
+    sizes.forEach(function (sz) {
+      if (us.has(sz) || sz.h) return;
+      var sx1 = sz.t.x + 36 * sz.t.text.length / 2 * 2;
+      var cs = marks.filter(function (k) {
+        if (um.has(k) || Math.abs(k.y - sz.t.y) >= 100) return false;
+        var kx1 = k.x + 36 * k.text.length / 2 * 2;
+        var gl = sz.t.x - kx1, gr = k.x - sx1;
+        return (gl >= 0 && gl < 600) || (gr >= 0 && gr < 600);
+      });
+      if (cs.length !== 1) return;
+      var m = cs[0];
+      // その符号に、ほかにも空いている表記が同じ条件で当たるときは決めない
+      if (sizes.some(function (o) { if (o === sz || us.has(o) || o.h || Math.abs(m.y - o.t.y) >= 100) return false; var ox1 = o.t.x + 36 * o.t.text.length, mx1 = m.x + 36 * m.text.length; return (o.t.x - mx1 >= 0 && o.t.x - mx1 < 600) || (m.x - ox1 >= 0 && m.x - ox1 < 600); })) return;
+      us.add(sz); um.add(m);
+      out.push({ size: withLen(sz.t), cnt: cntOf(sz.t), mark: m.text, x: m.x, y: m.y, sx: sz.t.x, sy: sz.t.y, mekki: false });
+    });
     // 文字と同じ高さの引出線(文字の書き始めから右へ)の右端から斜めの線が2本以上出ていれば、その本数を枚数にする
     // (2026-11-27 ユーザー指摘「AGAR34 は8枚。2か所から引っ張ってる」、26-14 N2G-09 の A・B・D・E断面「PL-9x200x140.5」)。表記に枚数(2PL-9)があるものは数えない
     if (allLines) out.forEach(function (o) {
