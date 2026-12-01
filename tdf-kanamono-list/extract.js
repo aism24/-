@@ -528,6 +528,16 @@
       us.add(sz); um.add(m);
       out.push({ size: withLen(sz.t), cnt: cntOf(sz.t), mark: m.text, x: m.x, y: m.y, sx: sz.t.x, sy: sz.t.y, mekki: false });
     });
+    // まだ組にならない引出線のある表記: 符号が引出線の上(100〜350)・線の範囲に1つだけあれば組にする(2026-12-01、26-14 N2B-27 a断面「PL-25×100×124 ────」の上の ABZ7M)
+    sizes.forEach(function (sz) {
+      if (us.has(sz)) return;
+      var h = sz.h || hlines.filter(function (l) { return Math.abs(l.y - sz.t.y) < 30 && Math.abs(l.x0 - sz.t.x) < 30 && l.x1 - l.x0 > 300; })[0];
+      if (!h) return;
+      var cs = marks.filter(function (k) { return !um.has(k) && k.y - h.y > 100 && k.y - h.y < 350 && k.x >= h.x0 && k.x <= h.x1; });
+      if (cs.length !== 1) return;
+      var m = cs[0]; us.add(sz); um.add(m);
+      out.push({ size: withLen(sz.t), cnt: cntOf(sz.t), mark: m.text, x: m.x, y: m.y, sx: sz.t.x, sy: sz.t.y, mekki: false });
+    });
     // まだ組にならない引出線の無い表記と符号: 同じ高さ(差100以内)で、表記の左(符号の右端から表記の書き始めまで)か右(表記の右端から符号まで)の
     // 600以内に空いている符号が1つだけあれば組にする(2026-12-01、26-14 N2B-05 の A・B・C断面「ABGR26K ── PL-16」「PL-12 ── ABG37」: 間が 410〜480)
     sizes.forEach(function (sz) {
@@ -2653,6 +2663,16 @@
         var ps = T.filter(function (u) { return RE_PLATE.test(u.text) && u.x > f.bx.x0 && u.x < f.bx.x1 && u.y > f.bx.y0 && u.y < f.bx.y1 &&
           !T.some(function (w) { return RE_MARK.test(w.text) && !RE_NOT_MARK.test(w.text) && !RE_PLATE.test(w.text) && dist(w, u) < 420; }); });
         ps.forEach(function (u) { add(plateSize(u.text), '', plateCount(u.text), '捨てPL'); });
+      });
+      // 「AB74Mを切断流用願います。」と、そば(1500以内)の「109.5切」は、その符号の板の備考(2026-12-01 ユーザー回答「備考に入れます」、26-14 N2B-27)
+      T.forEach(function (t) {
+        var mr = /^([A-Z][A-Z0-9]*)を切断流用願います。?$/.exec(t.text); if (!mr) return;
+        var cut = T.filter(function (u) { return /^[0-9.]+切$/.test(u.text) && dist(u, t) < 1500; })[0];
+        Object.keys(items).forEach(function (k) {
+          if (items[k].name !== mr[1]) return;
+          if (items[k].notes.indexOf(t.text) < 0) items[k].notes.push(t.text);
+          if (cut && items[k].notes.indexOf(cut.text) < 0) items[k].notes.push(cut.text);
+        });
       });
       // 「捨てPL-12x120x300芯」(末尾に「芯」。2026-11-30 ユーザー確認、26-14 N2B-07): そば(1500以内)に詳細図「下フランジ上端取付」(ウェブの両側に板)があれば
       // 表記1つ = 2枚、無ければ1枚。サイズ = 「芯」と「捨て」を外した板、切板名なし、備考 捨てPL
