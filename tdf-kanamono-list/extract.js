@@ -2310,9 +2310,18 @@
       // 詳細図 = 見出し「※A」(右に「DET」)の上 2200・左 1600・右 1800 以内の符号。サイズ = 符号の横(同じ高さ・800以内。右側の符号は表記から約700)の板の表記
       // 数 = その製品の図の「※A参照」の数 × 詳細図の中の符号の数、備考 ファスナーリブ。詳細図の符号はほかの読み方で拾ったものを消してから入れる
       var detTtl = T.filter(function (t) { return /^※[A-Z]$/.test(t.text) && T.some(function (u) { return u.text === 'DET' && Math.abs(u.y - t.y) < 20 && u.x > t.x && u.x - t.x < 400; }); });
-      var detRefs = T.filter(function (t) { return inView(v, t) && /^※[A-Z]参照$/.test(t.text); });
+      // 見出しが「1 DET」で、左(800以内)に赤字「※A参照」が書いてある詳細図は ※A DET(2026-12-01 ユーザー回答「※A参照とあるので A の場合」、26-14 N2B-05 N10)
+      var detAlias = [];
+      T.forEach(function (t) {
+        if (!/^[0-9]+$/.test(t.text) || !T.some(function (u) { return u.text === 'DET' && Math.abs(u.y - t.y) < 20 && u.x > t.x && u.x - t.x < 400; })) return;
+        var r = T.filter(function (u) { return /^※[A-Z]参照$/.test(u.text) && Math.abs(u.y - t.y) < 100 && u.x < t.x && t.x - u.x < 800; })[0];
+        if (r && !detTtl.some(function (d) { return d.text === r.text.slice(0, 2); })) { detTtl.push({ x: t.x, y: t.y, text: r.text.slice(0, 2) }); detAlias.push(r); }
+      });
+      var detRefs = T.filter(function (t) { return inView(v, t) && /^※[A-Z]参照$/.test(t.text) && detAlias.indexOf(t) < 0; });
       if (detTtl.length && detRefs.length) {
-        var detIn = function (dt) { return T.filter(function (u) { return RE_MARK.test(u.text) && !RE_NOT_MARK.test(u.text) && !RE_PLATE.test(u.text) && u.y > dt.y && u.y - dt.y < 2200 && u.x > dt.x - 1600 && u.x < dt.x + 1800; }); };
+        var detWin = function (dt, u) { return RE_MARK.test(u.text) && !RE_NOT_MARK.test(u.text) && !RE_PLATE.test(u.text) && u.y > dt.y && u.y - dt.y < 2200 && u.x > dt.x - 1600 && u.x < dt.x + 1800; };
+        // 2つの詳細図の範囲に入る符号は、近い方の見出しの詳細図のもの(2026-12-01、26-14 N2B-05: ABGR37K が ※A と ※B の両方の範囲に入っていた)
+        var detIn = function (dt) { return T.filter(function (u) { return detWin(dt, u) && !detTtl.some(function (d2) { return d2 !== dt && detWin(d2, u) && dist(d2, u) < dist(dt, u); }); }); };
         var detNames = new Set();
         detTtl.forEach(function (dt) { detIn(dt).forEach(function (u) { detNames.add(u.text); }); });
         Object.keys(items).forEach(function (k) { if (detNames.has(items[k].name)) delete items[k]; });
@@ -2321,6 +2330,11 @@
           if (!nRef) return;
           detIn(dt).forEach(function (u) {
             var sz = T.filter(function (w) { return RE_PLATE.test(w.text) && Math.abs(w.y - u.y) < 80 && Math.abs(w.x - u.x) < 800; }).sort(function (a, b) { return Math.abs(a.x - u.x) - Math.abs(b.x - u.x); })[0];
+            // 同じ高さに板の表記が無い符号は、すぐ上(350以内・横500以内)の、横に符号の無い板の表記(2026-12-01、26-14 N2B-03・05 の ABGR6K: 「PL-16 手前側」の下に書いてある)
+            if (!sz) sz = T.filter(function (w) {
+              return RE_PLATE.test(w.text) && w.y - u.y > 80 && w.y - u.y < 350 && Math.abs(w.x - u.x) < 500 &&
+                !detIn(dt).some(function (o) { return o !== u && Math.abs(o.y - w.y) < 80 && Math.abs(o.x - w.x) < 800; });
+            }).sort(function (a, b) { return dist(a, u) - dist(b, u); })[0];
             if (sz) add(plateSize(sz.text), u.text, nRef * plateCount(sz.text), 'ファスナーリブ');
           });
         });
