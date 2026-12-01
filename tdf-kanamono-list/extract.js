@@ -1900,6 +1900,30 @@
       }
       // 拡大図の板(引出線の先が✕の入った箱)は、立面図・平面図にある同じ形で小さい箱(縮尺違い。対角線と同じ高さの縦の辺つき)の数を枚数にする
       // (2026-11-27 ユーザー指摘「AGAR5K は1製品6枚。2つを引っ張っている。拡大は1か所だが合計3か所ある」、26-14 N2G-11)
+      // 拡大図の補強リブ(26-14 N2B-34 の BG600 側の取付詳細 <ABAR2K>)は、平面図で BH(BH-100x100x9x9)が大梁のウエブと同面にならなければ梁の両側に付くので ×2
+      // (2026-12-01 ユーザー説明「BH-100 が 2CB600 のウエブと同面にならない = BH100 範囲に補強リブが必要。ほとんどは BH の片側がウエブと同じ位置で2枚」)。
+      // BH = 平面図の幅の横線4本(フランジの外面・内面 × 2)、ウエブ = 500以上の横線2本(大梁のウエブの厚さの間)。BH のどの面もウエブの面(差1以内)に来なければ両側
+      function bhBoth() {
+        var bt = T.map(function (t) { return /^BH-([0-9.]+)x([0-9.]+)x([0-9.]+)x([0-9.]+)$/.exec(t.text); }).filter(Boolean)[0]; if (!bt) return 1;
+        var H = +bt[1], B = +bt[2], tf = +bt[4];
+        var hs = hlines.filter(function (h) { return inView(v, { x: (h.x0 + h.x1) / 2, y: h.y }); });
+        var longs = hs.filter(function (h) { return h.x1 - h.x0 >= 500; });
+        var groups = [];
+        hs.forEach(function (a) {
+          if (Math.abs(a.x1 - a.x0 - B) > 0.6) return;
+          var at = function (dy) { return hs.some(function (b) { return Math.abs(b.x0 - a.x0) < 0.6 && Math.abs(b.x1 - a.x1) < 0.6 && Math.abs(b.y - a.y - dy) < 0.6; }); };
+          if (at(tf) && at(H - tf) && at(H) && !groups.some(function (g) { return Math.abs(g.x0 - a.x0) < 1 && Math.abs(g.y - a.y) < 1; })) groups.push({ x0: a.x0, x1: a.x1, y: a.y });
+        });
+        if (!groups.length) return 1;
+        var both = groups.every(function (g) {
+          // 大梁のウエブ = BH を横切る長い横線のうち、BH の高さの中にあり、間が20以下の2本
+          var ws = longs.filter(function (h) { return h.x0 < g.x1 && h.x1 > g.x0 && h.y > g.y && h.y < g.y + H; });
+          var pair = ws.some(function (a) { return ws.some(function (b) { return b !== a && Math.abs(b.y - a.y) > 3 && Math.abs(b.y - a.y) <= 20; }); });
+          if (!pair) return false;
+          return ![g.y, g.y + tf, g.y + H - tf, g.y + H].some(function (fy) { return ws.some(function (h) { return Math.abs(h.y - fy) < 1; }); });
+        });
+        return both ? 2 : 1;
+      }
       function detailCount(lb) {
         var w = lb.xbox.w, hh = lb.xbox.h, n = 0;
         L.forEach(function (l) {
@@ -1946,7 +1970,7 @@
         if (fg) { if (fg.v !== v) return; } else
         if ((!inView(v, lb) && !(lb.xbox && views.length === 1)) || (named && amb && named.used.has(lb))) return;
         var c = lb.cnt;
-        if (lb.xbox) { var dn = detailCount(lb); if (dn >= 2) c = dn; }
+        if (lb.xbox) { var dn = detailCount(lb); if (dn >= 2) c = dn * bhBoth(); }
         add(lb.size, lb.mark, c, lb.note || '');
       });   // lb.note = 継手・マーク漏れ(2026-11-27)
 
