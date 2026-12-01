@@ -2532,16 +2532,27 @@
         var r = T.filter(function (u) { return /^※[A-Z]参照$/.test(u.text) && Math.abs(u.y - t.y) < 100 && u.x < t.x && t.x - u.x < 800; })[0];
         if (r && !detTtl.some(function (d) { return d.text === r.text.slice(0, 2); })) { detTtl.push({ x: t.x, y: t.y, text: r.text.slice(0, 2) }); detAlias.push(r); }
       });
+      // 見出しが「1 DET」(番号だけ)で、立面図にも同じ番号「1」だけを書いた詳細図(2026-12-01 ユーザー回答「どちらも 1 DET で枚数を拾う」、26-14 N2B-06 N11・N12):
+      // 数 = その製品の図の「1」(見出しと同じレイヤ。すぐ下(250以内)に ※A参照 があるものは除く)の数 × 詳細図の中の符号の数。符号の無い 1 DET(N2B-03・07)は何もしない
+      T.forEach(function (t) {
+        if (!/^[0-9]+$/.test(t.text) || !T.some(function (u) { return u.text === 'DET' && Math.abs(u.y - t.y) < 20 && u.x > t.x && u.x - t.x < 400; })) return;
+        if (detTtl.some(function (d) { return Math.abs(d.x - t.x) < 1 && Math.abs(d.y - t.y) < 1; })) return;
+        detTtl.push({ x: t.x, y: t.y, text: t.text, digit: t.text, lay: t.lay });
+      });
       var detRefs = T.filter(function (t) { return inView(v, t) && /^※[A-Z]参照$/.test(t.text) && detAlias.indexOf(t) < 0; });
       if (detTtl.length) {
-        var detWin = function (dt, u) { return RE_MARK.test(u.text) && !RE_NOT_MARK.test(u.text) && !RE_PLATE.test(u.text) && u.y > dt.y && u.y - dt.y < 2200 && u.x > dt.x - 1600 && u.x < dt.x + 1800; };
+        var detWin = function (dt, u) { return RE_MARK.test(u.text) && !RE_NOT_MARK.test(u.text) && !RE_PLATE.test(u.text) && u.y > dt.y && u.y - dt.y < 2500 && u.x > dt.x - 1600 && u.x < dt.x + 1800; };
         // 2つの詳細図の範囲に入る符号は、近い方の見出しの詳細図のもの(2026-12-01、26-14 N2B-05: ABGR37K が ※A と ※B の両方の範囲に入っていた)
         var detIn = function (dt) { return T.filter(function (u) { return detWin(dt, u) && !detTtl.some(function (d2) { return d2 !== dt && detWin(d2, u) && dist(d2, u) < dist(dt, u); }); }); };
         var detNames = new Set();
         detTtl.forEach(function (dt) { detIn(dt).forEach(function (u) { detNames.add(u.text); }); });
         Object.keys(items).forEach(function (k) { if (detNames.has(items[k].name)) delete items[k]; });
         detTtl.forEach(function (dt) {
-          var nRef = detRefs.filter(function (r) { return r.text === dt.text + '参照'; }).length;
+          var nRef = dt.digit ? T.filter(function (r) {
+            return r.text === dt.digit && r.lay === dt.lay && inView(v, r) && !(Math.abs(r.x - dt.x) < 1 && Math.abs(r.y - dt.y) < 1) &&
+              !T.some(function (u) { return u.text === 'DET' && Math.abs(u.y - r.y) < 20 && u.x > r.x && u.x - r.x < 400; }) &&
+              !T.some(function (u) { return /^※[A-Z]参照$/.test(u.text) && r.y - u.y > 0 && r.y - u.y < 250 && Math.abs(u.x - r.x) < 300; });
+          }).length : detRefs.filter(function (r) { return r.text === dt.text + '参照'; }).length;
           if (!nRef) return;
           detIn(dt).forEach(function (u) {
             var sz = T.filter(function (w) { return RE_PLATE.test(w.text) && Math.abs(w.y - u.y) < 80 && Math.abs(w.x - u.x) < 800; }).sort(function (a, b) { return Math.abs(a.x - u.x) - Math.abs(b.x - u.x); })[0];
