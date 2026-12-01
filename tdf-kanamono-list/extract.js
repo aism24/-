@@ -824,6 +824,9 @@
       }
       // 符号が断面の範囲(見出しから横1900)の外でも、板の表記が範囲の中ならその断面(2026-11-27、26-14 N2G-13 F断面の <AGR11>)
       var s = sectionOf({ x: lb.x, y: lb.y, text: lb.mark }, titles) || sectionOf({ x: lb.sx, y: lb.sy, text: '' }, titles) || sectionOfFar(lb); if (!s) return;
+      // 板の表記がある断面の見出しのすぐ下(80以内)に符号が書かれていれば、表記の断面(2026-12-01、26-14 N2B-05 の「PL-12」の下、「E SEC」の右の ABG45・ABG46 を下の A・B断面にしていた)
+      var sL = sectionOf({ x: lb.sx, y: lb.sy, text: '' }, titles);
+      if (sL && sL !== s && lb.y <= sL.y && sL.y - lb.y < 80 && lb.sy > sL.y) s = sL;
       var si = secInfo[s.letter];
       si.plates[lb.mark] = si.plates[lb.mark] || { size: lb.size, n: 0, mekki: false };
       si.plates[lb.mark].n += lb.cnt;
