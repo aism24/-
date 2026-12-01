@@ -2373,7 +2373,9 @@
       T.forEach(function (t) {
         var ms = /^捨て(G?PL-[0-9.]+x[0-9.]+x[0-9.]+)芯$/.exec(t.text);
         if (!ms || !inView(v, t)) return;
-        add(ms[1], '', T.some(function (u) { return u.text === '下フランジ上端取付' && dist(u, t) < 1500; }) ? 2 : 1, '捨てPL');
+        // 表記の左下(下100〜300・左700以内)に符号があれば切板名(2026-12-01、26-14 N2B-03 の ABR4。N2B-07・05・06 は符号なし)
+        var mk4 = T.filter(function (u) { return RE_MARK.test(u.text) && !RE_NOT_MARK.test(u.text) && !RE_PLATE.test(u.text) && t.y - u.y > 100 && t.y - u.y < 300 && t.x - u.x >= 0 && t.x - u.x < 700; })[0];
+        add(ms[1], mk4 ? mk4.text : '', T.some(function (u) { return u.text === '下フランジ上端取付' && dist(u, t) < 1500; }) ? 2 : 1, '捨てPL');
       });
       // 製品の行に「メッキ」と書いた製品(2026-11-30 ユーザー指示「全てメッキ」、26-14 NM2B-09): その図の金物はすべて備考に めっき
       // 「めっき範囲」の書き込みがある図面(一部だけめっき。N2G-19)は今のまま
