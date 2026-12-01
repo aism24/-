@@ -206,9 +206,6 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape' && $('trained
 // 先に移動先へ置き、元の位置・大きさとの差を transform で戻してから外すと、縮みながら移って見える)。
 // 2回目以降(「工場・工事の変更」から開始し直したとき)は何もしない
 function moveManualButtonToHeader() {
-  // 学習済み図面のボタンも、ヘッダーの「工場・工事の変更」の右へ(説明書のボタンの右に来る)
-  const tb = $('trained-btn'), ch = $('btn-change');
-  if (tb && ch && !tb.classList.contains('trained-btn-header')) { tb.classList.remove('trained-btn'); tb.classList.add('trained-btn-header'); tb.textContent = '学習済み図面'; ch.insertAdjacentElement('afterend', tb); }
   const btn = $('manual-btn'), change = $('btn-change');
   if (!btn || !change || btn.classList.contains('manual-btn-header')) return;
   const first = btn.getBoundingClientRect();
