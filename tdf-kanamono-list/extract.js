@@ -511,7 +511,7 @@
       if (us.has(sz) || sz.h) return;
       var h = hlines.filter(function (l) { return Math.abs(l.y - sz.t.y) < 2 && Math.abs(l.x0 - sz.t.x) < 2 && l.x1 - l.x0 > 300; })[0];
       if (!h) return;
-      var cs = marks.filter(function (k) { return !um.has(k) && Math.abs(k.y - h.y) < 60 && k.x >= h.x1 - 50 && k.x - h.x1 < 500; });
+      var cs = marks.filter(function (k) { return !um.has(k) && Math.abs(k.y - h.y) < 100 && k.x >= h.x1 - 50 && k.x - h.x1 < 500; });   // 60 → 100(2026-12-01、26-14 N2B-34「PL-9×110×100 ──── ABAR1K」は65上)
       if (cs.length !== 1) return;
       var m = cs[0]; us.add(sz); um.add(m);
       out.push({ size: withLen(sz.t), cnt: cntOf(sz.t), mark: m.text, x: m.x, y: m.y, sx: sz.t.x, sy: sz.t.y, mekki: false });
@@ -917,6 +917,35 @@
       si6.plates[key] = { size: plateSize(t.text), n: plateCount(t.text), mekki: false, note: 'ALC下地・マーク漏れ' };
       si6.plateT.add(thickOf(plateSize(t.text)));
     });
+    // ALC下地 の断面の BT・BH(山括弧の無い図面。2026-12-01 ユーザー回答、26-14 N2B-34 a断面):
+    //  - 「BT-100x100x9x9 / L=150」の下(450以内・横900以内)の符号(ABAR6K・ABAR7)= 各1枚(サイズ PL-板厚)。場所の数は下の読み方
+    //  - 符号の無い「BH-100x100x9x9」= ウェブ1・フランジ2、符号と組にならない「PL-9」= 表記1つ1枚。どれも切板名空欄・備考 ALC下地・マーク漏れ
+    if (!T.some(function (u) { return /^<[A-Z][A-Z0-9]*>$/.test(u.text) && !/^<TS[0-9]/.test(u.text); })) (function () {
+      var usedL = function (u) { return labels.some(function (lb) { return (Math.abs(lb.sx - u.x) < 1 && Math.abs(lb.sy - u.y) < 1) || (Math.abs(lb.x - u.x) < 1 && Math.abs(lb.y - u.y) < 1); }); };
+      T.forEach(function (t) {
+        var mb = /^(BT|BH)-[0-9.]+x[0-9.]+x([0-9.]+)x([0-9.]+)$/.exec(t.text); if (!mb || isLeft(t)) return;
+        var s8 = sectionOf(t, titles); if (!s8 || s8.sub !== 'ALC下地') return;
+        var si8 = secInfo[s8.letter];
+        var ms8 = T.filter(function (u) { return RE_MARK.test(u.text) && !RE_NOT_MARK.test(u.text) && !RE_PLATE.test(u.text) && t.y - u.y > 0 && t.y - u.y < 450 && Math.abs(u.x - t.x) < 900 && !usedL(u); });
+        if (mb[1] === 'BT' && ms8.length) {
+          ms8.slice(0, 2).forEach(function (u) { if (!si8.plates[u.text]) si8.plates[u.text] = { size: 'PL-' + mb[2], n: 1, mekki: false }; });
+          si8.plateT.add(parseFloat(mb[2]));
+          return;
+        }
+        if (mb[1] === 'BH' && !ms8.length) {
+          [['PL-' + mb[2], 1], ['PL-' + mb[3], 2]].forEach(function (x) {
+            var key = '#' + x[0]; si8.plates[key] = si8.plates[key] || { size: x[0], n: 0, mekki: false, note: 'ALC下地・マーク漏れ', btbh: true }; si8.plates[key].n += x[1];
+          });
+        }
+      });
+      T.forEach(function (t) {
+        if (!/^G?PL-[0-9.]+$/.test(t.text) || isLeft(t) || usedL(t)) return;
+        var s9 = sectionOf(t, titles); if (!s9 || s9.sub !== 'ALC下地') return;
+        if (!T.some(function (u) { return /^B[TH]-/.test(u.text) && sectionOf(u, titles) === s9; })) return;   // BT・BH のある断面だけ
+        var si9 = secInfo[s9.letter], key = '#' + t.text;
+        si9.plates[key] = si9.plates[key] || { size: t.text, n: 0, mekki: false, note: 'ALC下地・マーク漏れ', btbh: true }; si9.plates[key].n += 1;
+      });
+    })();
     // 符号が1つも書かれていない図面(2026-11-30 ユーザー指示「NM2B-09 はマーク未記載 = マーク漏れ」、26-14 NM2B-09 の a断面 止水PL・b断面 目隠しルーバー):
     // 断面図の板の表記を、切板名空欄・備考「副題・マーク漏れ」で拾う。枚数 = 表記の数 × 場所の数。
     // 表記が1つで幅・長さが無く、断面の寸法(100以上の数字)が2つだけなら、それを幅・長さにする(a断面「PL-6」と 250・250 → PL-6x250x250、ユーザー確認 1枚)
@@ -2137,8 +2166,10 @@
         if (sub === 'ALC下地' && si.shapes.some(function (x) { return /^(\[|C|L)-/.test(x); })) return;
         var np = placesOf(sub); if (np < 2) return;
         Object.keys(si.plates).forEach(function (m) {
-          if (!/^[A-Z]/.test(m)) return;
-          var pl = si.plates[m], it = items[pl.size + '|' + m];
+          var nm = m.charAt(0) === '#' ? '' : m;   // 「#サイズ」= 符号の無い板(マーク漏れ)
+          if (nm && !/^[A-Z]/.test(nm)) return;
+          var pl = si.plates[m], it = items[pl.size + '|' + nm];
+          if (!nm && !pl.btbh) return;   // 符号の無い板は BT・BH の断面のものだけ(N2G-11 の PL-9x100 は変えない)
           if (it && it.n === pl.n) it.n = np * pl.n;
         });
       });
