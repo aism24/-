@@ -219,6 +219,13 @@
       var g = L.guessKind(res, recs); // 「再」の印が無い変更の再送は「変更」、当てはまる記録が無い「変更」は「新規」と、取込一覧から判断する
       if (g.rows) res.rows = g.rows; // 取消線の読み誤りを直した行
       if (g.reason) card.warnings = card.warnings.concat([g.reason + '違うときは「このFAXは」で選び直してください。']);
+      if (g.kind === '新規') { // 手配業者・積日・卸日がすべて同じ記録があれば、変更か台数の追加かを選ばせる(2026-12-01、ユーザー指示)
+        var trip = L.sameTripRecords(res, recs);
+        if (trip.length && await askChangeOrAdd(trip) === '変更') {
+          g.kind = '変更';
+          card.warnings = card.warnings.concat(['同じ手配業者・積日・卸日の記録があり、「変更」を選んだため、変更のFAXとして扱います。違うときは「このFAXは」で選び直してください。']);
+        }
+      }
       if (g.kind !== '新規') await enterKind(card, g.kind);
       else enterNormal(card);
       card.status = 'ready';
@@ -1479,6 +1486,26 @@
     dlg.addEventListener('close', function () { dlg.remove(); });
     document.body.appendChild(dlg);
     dlg.showModal();
+  }
+
+  /** 手配業者・積日・卸日がすべて同じ記録があるFAXで、変更か台数の追加(新規)かを選ばせる(2026-12-01、ユーザー指示)。
+   *  運送業者ごと差し替える変更も、単純な台数の追加もあるため、自動では決めない。戻り値: '変更' | '新規'(閉じたときも新規=今まで通り) */
+  function askChangeOrAdd(recs) {
+    return new Promise(function (resolve) {
+      var lines = recs.slice(0, 8).map(function (r) {
+        return '・' + [r.手配業者, '積' + (r.積日 || ''), '卸' + (r.卸日 || ''), r.行先, r.運送業者, r.車種, r.車番, r.氏名].filter(Boolean).join(' ');
+      });
+      if (recs.length > 8) lines.push('ほか ' + (recs.length - 8) + '件');
+      var dlg = h('dialog', { class: 'dlg' },
+        h('p', { class: 'dlg-title', text: '同じ手配業者・積日・卸日の記録があります。このFAXは変更ですか、台数の追加ですか?' }),
+        h('p', { class: 'dlg-detail', text: '取込一覧の記録:\n' + lines.join('\n') }),
+        h('div', { class: 'dlg-btns' },
+          h('button', { class: 'btn', type: 'button', text: '台数の追加(新規)', onclick: function () { dlg.close('新規'); } }),
+          h('button', { class: 'btn primary', type: 'button', text: '変更', onclick: function () { dlg.close('変更'); } })));
+      dlg.addEventListener('close', function () { var v = dlg.returnValue; dlg.remove(); resolve(v === '変更' ? '変更' : '新規'); });
+      document.body.appendChild(dlg);
+      dlg.showModal();
+    });
   }
 
   /** 画面中央のポップアップで確認する(ブラウザ標準の確認ダイアログは使わない)。OKならtrue */
