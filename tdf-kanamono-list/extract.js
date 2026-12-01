@@ -1785,7 +1785,10 @@
             if (!ends.some(function (e) { return Math.abs(e.a - a.a) < 1 || Math.abs(e.b - a.b) < 1; })) return;
             if (!vl.some(function (b2) { return Math.abs(b2.p - a.p - saya.od) < 0.6 && Math.abs(b2.a - a.a) < 0.6 && Math.abs(b2.b - a.b) < 0.6; })) return;
             var k = a.p.toFixed(1) + ',' + a.a.toFixed(1); if (seenO[k]) return; seenO[k] = 1;
-            var ln = Math.round((a.b - a.a) * 10) / 10; others[ln] = (others[ln] || 0) + 1;
+            var ln = Math.round((a.b - a.a) * 10) / 10;
+            // 形鋼の表記のそば(600以内)に同じ長さの「L=354」があれば、その形鋼の線でサヤ管ではない(2026-12-01、26-14 N2B-16 N2: L-75x75x6 L=354 を 354 のサヤ管にしていた)
+            if (T.some(function (u) { return u.text === 'L=' + ln && T.some(function (w) { return (RE_SHAPE.test(w.text) || RE_CHAN.test(w.text)) && dist(w, u) < 600; }); })) return;
+            others[ln] = (others[ln] || 0) + 1;
           });
         }
         // 長さの書き込みが無い図面: 立面図の管の絵で長さを測る(2026-11-30、26-14 NM2B-02〜04。ユーザー指示)。
@@ -1800,7 +1803,9 @@
           var byLen = {};
           sl2.forEach(function (a) {
             if (!sl2.some(function (b2) { var dx = b2.lo[0] - a.lo[0]; return Math.abs(b2.n - a.n) < 0.6 && Math.abs(b2.lo[1] - a.lo[1]) < 3 && Math.abs((b2.hi[0] - a.hi[0]) - dx) < 0.6 && gaps2.some(function (g) { return Math.abs(dx - g) < 0.6; }); })) return;
-            var ln = Math.round(a.n * 10) / 10; byLen[ln] = (byLen[ln] || 0) + 1;
+            var ln = Math.round(a.n * 10) / 10;
+            if (T.some(function (u) { return u.text === 'L=' + ln && T.some(function (w) { return (RE_SHAPE.test(w.text) || RE_CHAN.test(w.text)) && dist(w, u) < 600; }); })) return;   // 形鋼の「L=354」(上と同じ。26-14 N2B-16 N2)
+            byLen[ln] = (byLen[ln] || 0) + 1;
           });
           var lens2 = Object.keys(byLen), note2 = lens2.length > 1 ? 'サヤ管長さ再確認' : 'サヤ管';
           lens2.forEach(function (ln) { add(saya.size, parseFloat(ln), byLen[ln], note2); sayaCounted = true; });
