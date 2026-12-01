@@ -1731,6 +1731,31 @@
         secInfo[L1].nested.forEach(function (N) { addSecPlatesOnce([N], cnt, parentNoPl && Object.keys(secInfo[N].plates).some(function (m) { return m; })); addNested(N, cnt, depth + 1); });
       }
       Object.keys(secInfo).forEach(function (L1) { if (secCount[L1]) addNested(L1, secCount[L1], 0); });
+      // ササラ受け(2026-12-02 ユーザー確認、26-16 EB3-3B-13): 旗は1つだけで、平面図にササラの取り付きの GPL(断面の GPL の板厚だけ離れた平行な縦線2本)が
+      // 4か所描かれている。その断面の板 = 平面図の場所の数 × 断面図の枚数(B・C断面 GPL 1・リブ 2、D断面 GPL 1・リブ 1 → GPL 4・リブ 8 / 4)。
+      // 今までは旗のない板が断面を引き継いだ分と平面図で数え直した分が重なり(リブ 10)、または平面図で数えられず1か所分(GPL 1)だった
+      // 立面図の梁が短く(3000以下。26-16 EB32-3BB29-63 は 2804)elev が無いときは、梁成だけ離れた長さ2000以上の横線の組を梁の上端にする
+      var sasaraTop = elev ? elev.top : (function () {
+        if (!depth) return null;
+        var hs = hlines.filter(function (h) { return inView(v, { x: (h.x0 + h.x1) / 2, y: h.y }) && h.x1 - h.x0 > 2000; });
+        for (var i = 0; i < hs.length; i++) for (var j = 0; j < hs.length; j++) if (Math.abs(hs[i].y - hs[j].y - depth) < 1.5 && Math.min(hs[i].x1, hs[j].x1) - Math.max(hs[i].x0, hs[j].x0) > 2000) return hs[i].y;
+        return null;
+      })();
+      if (sasaraTop !== null) Object.keys(flagsBySec).forEach(function (L1) {
+        var si = secInfo[L1]; if (!si || !/ササラ受/.test(si.title.sub || '')) return;
+        if (Object.keys(flagsBySec).some(function (L2) { return L2 !== L1 && secInfo[L2] && /ササラ受/.test(secInfo[L2].title.sub || ''); })) return;   // この図のササラ受けの断面が1種類のときだけ
+        var gs = Object.keys(si.plates).filter(function (m) { return m && /^GPL-/.test(si.plates[m].size); }); if (gs.length !== 1) return;
+        var tt = thickOf(si.plates[gs[0]].size);
+        var pv = vlines.filter(function (l) { return l.y0 > sasaraTop + 300 && inView(v, { x: l.x, y: (l.y0 + l.y1) / 2 }); });
+        var xs = [];
+        pv.forEach(function (a) { pv.forEach(function (b) {
+          if (Math.abs(b.x - a.x - tt) > 0.3 || Math.abs(a.y0 - b.y0) > 0.5 || Math.abs(a.y1 - b.y1) > 0.5) return;
+          if (!xs.some(function (x) { return Math.abs(x - a.x) < 2; })) xs.push(a.x);
+        }); });
+        var lf = looseFlags.filter(function (q) { return q.L1 === L1; })[0];
+        if (xs.length < 2 || !lf || !xs.some(function (x) { return Math.abs(x - lf.fx) <= 300; })) return;
+        Object.keys(si.plates).forEach(function (m) { var p = si.plates[m], it = items[p.size + '|' + m]; if (it) it.n = xs.length * p.n; });
+      });
       // 旗がどこにも無い断面(2026-11-24 ユーザー指示、EB3-RG-10: D断面の NG53・NGR28 は立面図に D の旗が無い=図面間違い)。
       // 製品が1つの図面だけ、断面図の板を1回ずつ入れて備考「図面NG」。中止の断面(板なし)・ほかの断面の中の断面は除く
       if (views.length === 1) {
