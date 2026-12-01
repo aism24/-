@@ -1892,6 +1892,8 @@
           var cnt = new Map(); tg.forEach(function (w) { cnt.set(w, (cnt.get(w) || 0) + 1); });
           var ks = Array.from(cnt.keys()).sort(function (a, b) { return cnt.get(b) - cnt.get(a); });
           if (ks.length && (ks.length === 1 || cnt.get(ks[0]) > cnt.get(ks[1]))) views.figTgt.push({ bx: bx, v: ks[0], t: t });
+          // 長い引出線が無いときは、見出しのある図(26-14 N2B-35 の N2・N3: 拡大図が製品の図の中に描かれている)
+          else if (!ks.length) { var own = views.filter(function (w) { return inView(w, t); }); if (own.length === 1) views.figTgt.push({ bx: bx, v: own[0], t: t }); }
         });
       }
       // 2つの図の範囲に入る符号は、同じ符号が多く入っている図のもの(N2B-05 の ABR9 は ABR7・ABR8 の図の範囲にも入る)
@@ -2323,7 +2325,7 @@
         var left = false;
         if (!lq) { lq = T.find(function (u) { return /^L=[0-9.]+$/.test(u.text) && t.y - u.y > 30 && t.y - u.y < 150 && t.x - u.x > 0 && t.x - u.x < 600; }); left = !!lq; }
         // 「L=110」が表記の右下(引出線の下・右へ600以内)に書かれた形(2026-11-30 ユーザー指摘「デッキ受け(長さが違うので注意)が漏れている」、26-14 N2B-01 の「FB-6x65 / L=110」「FB-6x65 / L=210」): 備考 デッキ受け
-        if (!lq) { lq = T.find(function (u) { return /^L=[0-9.]+$/.test(u.text) && t.y - u.y > 30 && t.y - u.y < 150 && u.x - t.x > 0 && u.x - t.x < 600; }); left = !!lq; }
+        if (!lq) { lq = T.find(function (u) { return /^L=[0-9.]+$/.test(u.text) && t.y - u.y > 30 && t.y - u.y < 180 && u.x - t.x > 0 && u.x - t.x < 600; }); left = !!lq; }   // 150 → 180(2026-12-01、26-14 N2B-35 N2「FB-6x65 / L=205」は160下)
         // 「L=100」が表記の左(同じ高さ・600以内)で、その上(100〜400)に「下がり止め」があるもの(2026-11-30 ユーザー確認、26-14 N2B-07 の立面図「下がり止め / L=100 ── FB-9x25」):
         // 表記1つ = 1本、切板名 = 長さ、備考 下がり止め
         var sag = false;
@@ -2644,6 +2646,14 @@
           add(shp, len, cnt, '敷居受材');
         });
       })();
+      // 「捨てPL-12 拡大図 / 下フランジ上端取付」の図の中の符号の無い板の表記(2026-12-01 ユーザー回答「PL-12・1製品2枚・備考 捨てPL」、26-14 N2B-35):
+      // 表記1つ = 1枚、切板名なし、備考 捨てPL。図は引出線の先の製品のもの(符号の付いた拡大図 N2B-05 は上の読み方)
+      (views.figTgt || []).forEach(function (f) {
+        if (f.v !== v) return;
+        var ps = T.filter(function (u) { return RE_PLATE.test(u.text) && u.x > f.bx.x0 && u.x < f.bx.x1 && u.y > f.bx.y0 && u.y < f.bx.y1 &&
+          !T.some(function (w) { return RE_MARK.test(w.text) && !RE_NOT_MARK.test(w.text) && !RE_PLATE.test(w.text) && dist(w, u) < 420; }); });
+        ps.forEach(function (u) { add(plateSize(u.text), '', plateCount(u.text), '捨てPL'); });
+      });
       // 「捨てPL-12x120x300芯」(末尾に「芯」。2026-11-30 ユーザー確認、26-14 N2B-07): そば(1500以内)に詳細図「下フランジ上端取付」(ウェブの両側に板)があれば
       // 表記1つ = 2枚、無ければ1枚。サイズ = 「芯」と「捨て」を外した板、切板名なし、備考 捨てPL
       T.forEach(function (t) {
