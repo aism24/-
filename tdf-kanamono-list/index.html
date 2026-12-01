@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>製品別金物リスト(tdf)</title>
-<link rel="stylesheet" href="style.css?v=20261127a">
+<link rel="stylesheet" href="style.css?v=20261127b">
 </head>
 <body>
 
@@ -16,6 +16,8 @@
     <div class="logo-row"><img class="side-icon" src="assets/jissun-icon.png" width="48" height="48" alt=""><div class="logo-frame"><div class="logo-inner"><img class="header-logo" src="assets/logo.svg" alt="正光ロゴ"><span class="company-name">株式会社　正光&nbsp;</span></div></div><img class="side-icon side-icon-flip" src="assets/jissun-icon.png" width="48" height="48" alt=""></div>
     <!-- アプリ説明書(2026-11-24 ユーザー指示)。「開始」を押すとヘッダーの「工場・工事の変更」の右へ移る(tdf-master-web と同じ仕組み) -->
     <button type="button" id="manual-btn" class="manual-btn">📖 金物リストアプリ説明書</button>
+    <!-- 学習済み図面(回帰テストの図面の一覧。スプレッドシートの「学習済み図面」シート。2026-12-01 ユーザー指示) -->
+    <button type="button" id="trained-btn" class="trained-btn">📚 学習済み図面</button>
     <h2>工場と工事名を選択してください</h2>
     <div id="factory-field">
       <label>作成する工場</label>
@@ -105,6 +107,14 @@
   </div>
 </div>
 
+<div id="trained-overlay" class="overlay" role="dialog" aria-labelledby="trained-title">
+  <div class="dialog wide trained">
+    <div class="dialog-title" id="trained-title">学習済み図面(アプリの読み取りを確かめている図面)</div>
+    <div id="trained-body" class="trained-body">読み込み中…</div>
+    <div class="dialog-actions"><button type="button" class="header-action-btn orange" id="trained-close">閉じる</button></div>
+  </div>
+</div>
+
 <div id="status-overlay" class="overlay"><div class="status-box"><div class="spinner"></div><div class="status-main"><div id="status-text">処理中…</div><div id="status-progress" class="progress" hidden><div class="progress-track"><div id="status-bar" class="progress-bar"></div></div><span id="status-pct" class="progress-pct">0%</span></div></div></div></div>
 <div id="toast"></div>
 
@@ -121,9 +131,9 @@
   </div>
 </div>
 
-<script src="extract.js?v=20261130e"></script>
-<script src="excel.js?v=20261130b"></script>
-<script src="app.js?v=20261127c"></script>
+<script src="extract.js?v=20261130f"></script>
+<script src="excel.js?v=20261130c"></script>
+<script src="app.js?v=20261127d"></script>
 <script src="to-launcher.js?v=20261120i" data-target="header h1" data-mode="beforePrev"></script>
 </body>
 </html>
