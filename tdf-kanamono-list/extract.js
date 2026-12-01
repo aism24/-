@@ -733,6 +733,8 @@
       // 引出線が文字と同じ高さで、文字の書き始めから右へ伸びる形(2026-11-30、26-14 NM2B-03・04 の「[-150x75x6.5x10 ── L=255」。溝形鋼の「[-」だけ。柱の N1C-12 の山形鋼は変えない)
       // 線が文字の書き始めから左へ伸びる形も(NM2B-06 B断面「L=154 ──[-150x75x6.5x10」)
       if (!h && /^\[-/.test(t.text)) h = hlines.filter(function (h) { return Math.abs(t.y - h.y) < 3 && (Math.abs(h.x0 - t.x) < 5 || Math.abs(h.x1 - t.x) < 5) && h.x1 - h.x0 > 300; })[0];
+      // 山形鋼も、線が文字の書き始めから左へ伸びる形だけ(2026-12-01、26-14 N2B-05 a断面「──L-90×90×10」: 右の b断面のものにしていた)
+      if (!h && /^L-/.test(t.text)) h = hlines.filter(function (h) { return Math.abs(t.y - h.y) < 3 && Math.abs(h.x1 - t.x) < 5 && h.x1 - h.x0 > 300; })[0];
       if (!h) return t;
       var best = null;
       [[h.x0, h.y], [h.x1, h.y]].forEach(function (e) {
