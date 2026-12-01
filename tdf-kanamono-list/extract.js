@@ -1499,6 +1499,9 @@
       // 旗の無い板 → 同じ板厚で旗のある場所の断面を引き継ぐ
       positions.forEach(function (p) {
         if (p.secs.length) return;
+        // 小梁の取り合いの部品(3段の部品 EP100 など。拾わない)の書き込みが立面図のその場所(横200以内・梁の上下600以内)にあれば、断面を引き継がない
+        // (2026-12-01、26-14 N2B-16 N1: 敷居受材 EBS150 の継手 EP100(L-100x100x10)の板が A断面を引き継ぎ、ABR20 が 2 → 4 になっていた)
+        if (T.some(function (u) { return /^(E?S?P)[0-9]+[A-Z]?$/.test(u.text) && !/J/.test(u.text) && Math.abs(u.x + 18 * u.text.length - p.x) < 200 && u.y < elev.top + 600 && u.y > elev.bot - 600; })) return;
         var same = positions.filter(function (q) { return q.secs.length && q.ts.length === p.ts.length && q.ts.every(function (t, i) { return Math.abs(t - p.ts[i]) <= 1.6; }); });
         // 同じ板厚の旗の場所が別々の断面なら、どの断面か決められないので当てはめない
         // (2G-01: 厚さ9の断面が C・D・E・F・DK1 とあり、方杖の取り付きの板を C とみなしていた。2026-11-19)
