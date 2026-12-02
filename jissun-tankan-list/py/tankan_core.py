@@ -443,6 +443,28 @@ def _top_is_lower_face(t, p, th, fx):
     return bool(base) and mate(base[0][0] + th) and not mate(base[0][0] - th)
 
 
+def _plate_faces(t, chain, pls, fx):
+    """連なりの境目ごとに、その高さの横線と板厚だけ上か下の同じ幅の横線から、ダイアの(下面, 上面)を出す(下→上)。どこか1つでも見分けられなければ None"""
+    pts = [chain[0][0] - chain[0][1] / 2]
+    for cy, v in chain:
+        pts.append(pts[-1] + v)
+    hl = [(l.y1, min(l.x1, l.x2), max(l.x1, l.x2)) for l in t.lines
+          if abs(l.y1 - l.y2) < 1 and 300 < abs(l.x2 - l.x1) < 2000 and fx - 500 < min(l.x1, l.x2) < fx + 16000]
+    faces = []
+    for p, (m_, th) in zip(pts, pls):
+        base = [h for h in hl if abs(h[0] - p) < 2]
+        if not th or not base:
+            return None
+        def mate(y):
+            return any(abs(h[0] - y) < 1.5 and min(h[2], b_[2]) - max(h[1], b_[1]) > 200 for b_ in base for h in hl)
+        up, dn = mate(base[0][0] + th), mate(base[0][0] - th)
+        if up == dn:
+            return None
+        y0 = base[0][0]
+        faces.append((y0, y0 + th) if up else (y0 - th, y0))
+    return faces
+
+
 def _beam_depths(T, fx, lo, hi):
     """区間(lo〜hi)の近くに表記のある梁のせい(H-340・HY-1000 等)"""
     return [int(m.group(1)) for s, x, y, r, h in T for m in [re.match(r"[A-Z]*HY?-(\d+)(?:-\d+)?x", s)]
@@ -770,6 +792,11 @@ def extract(L, Z, full, sec, order_rows, progress=None):
                     # 連なりの境目がダイアの外側の面でない図面(26-17 北伊丹: 上のダイア E の下面で区切る)は、線で見た内々と仕上がりにする
                     if not tp and _top_is_lower_face(L.load(f), chain[-1][0] + chain[-1][1] / 2, pls[-1][1], fx):
                         segs[-1] = (segs[-1][0], segs[-1][1] + pls[-1][1]); fin += pls[-1][1]
+                        # Excel の絵の寸法(いちばん上の板の上面〜途中の板の下面 = 連なりのその板から上の合計)が合うよう、
+                        # 連なりを「板の下面〜次の板の下面、最後は上の板の上面まで」に直す(26-17 北伊丹 B2M1C-01: 808.4 → 876.4。2026-12-02 ユーザー指摘)
+                        fc = _plate_faces(L.load(f), chain, pls, fx)
+                        if fc:
+                            chainv = [round(fc[k + 1][0] - fc[k][0], 1) for k in range(len(fc) - 2)] + [round(fc[-1][1] - fc[-2][0], 1)]
                 else:
                     segs = None
             res.append(dict(dwg=dwg, L=Ln, syms=[s + "-" + suf for s in syms] if suf else syms, qty=qty, fl=fl, fin=fin, din=din, size=size, mat=mat, mat_mark=mat_mark,
