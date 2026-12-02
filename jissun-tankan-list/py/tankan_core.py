@@ -75,7 +75,7 @@ def _key(full, dwg):
     return dwg if dwg in full else dwg.split("-")[-1]
 
 
-DIA = re.compile(r"O?[A-Z]*DY\w*|[A-Z]+D\d+[A-Z]?|M\d{3,4}-\d{1,3}[A-Z]?|[A-Z]*DF\d+[A-Z]?")   # ダイアの板マーク: ODY○○H(26-12)・GD5H/GD6(26-16 WA1)・M900-50H/M800-50(26-16 WA2)
+DIA = re.compile(r"O?[A-Z]*DY\w*|[A-Z]+D\d+[A-Z]?|[MK]\d{3,4}-\d{1,3}[A-Z]?|[A-Z]*DF\d+[A-Z]?")   # ダイアの板マーク: ODY○○H(26-12)・GD5H/GD6(26-16 WA1)・M900-50H/M800-50(26-16 WA2)・K650-40/K650-40T(26-17 北伊丹)
 
 
 def _isdia(m):
@@ -341,6 +341,18 @@ def _chain_col(T, fx, lx=None, letters=None):
         return []
     xs = collections.Counter(round(a[1] - fx) for a in num)
     cx = max(xs, key=lambda k: xs[k])
+    if letters and len(letters) > 1:
+        # 数字がいちばん多い列が、隣り合う断面記号の間隔に1つも合わず、合う列がほかにあれば、そちらを使う
+        # (26-17 北伊丹: 階ラベルの左に昇降タラップの 400 ピッチの列があり、連なり 806・808.4 の列より数字が多い)
+        ys = sorted(y for y, s in letters)
+        gaps = [(a, b, b - a) for a, b in zip(ys, ys[1:])]
+        def _fit(k):
+            return sum(1 for a in num if abs(a[1] - fx - k) < 30 and
+                       any(lo - 200 < a[2] < hi + 200 and abs(float(a[0]) - g) < 0.1 * g + 50 for lo, hi, g in gaps))
+        if not _fit(cx):
+            best = max(xs, key=lambda k: (_fit(k), xs[k]))
+            if _fit(best):
+                cx = best
     return sorted((a[2], float(a[0])) for a in num if abs(a[1] - fx - cx) < 30)
 
 
@@ -387,6 +399,17 @@ def _gap_chain(T, chain_all, zone, fx, lx):
             return None
         out.append(min(c, key=lambda c_: abs(c_[1] - g)))
     return out
+
+
+def _top_is_lower_face(t, p, th, fx):
+    """連なりのいちばん上の境目(高さ p)が、上のダイアの下面か。その高さの横線と、板厚だけ上に同じ幅の横線があり、下には無いとき True。
+    26-17 北伊丹 B2M1C-01: 連なり 806・808.4 の上の端は E(K650-28)の下面で、E の板厚が連なりに入っていない"""
+    hl = [(l.y1, min(l.x1, l.x2), max(l.x1, l.x2)) for l in t.lines
+          if abs(l.y1 - l.y2) < 1 and 300 < abs(l.x2 - l.x1) < 2000 and fx - 500 < min(l.x1, l.x2) < fx + 16000]
+    base = [h for h in hl if abs(h[0] - p) < 2]
+    def mate(y):
+        return any(abs(h[0] - y) < 1.5 and min(h[2], b_[2]) - max(h[1], b_[1]) > 200 for b_ in base for h in hl)
+    return bool(base) and mate(base[0][0] + th) and not mate(base[0][0] - th)
 
 
 def _beam_depths(T, fx, lo, hi):
@@ -503,8 +526,8 @@ def extract(L, Z, full, sec, order_rows, progress=None):
         fl_all = [(s, x, y) for s, x, y, r, h in T if re.fullmatch(r"C\dFL", s) and h >= 110]
         if not fl_all:   # 「2FL」「1FL」の形(26-16。文字の高さ105)。屋上「RFL」・塔屋「PHFL」「PH1FL」も(26-16 3節 EA1-3C-01。2026-12-02 ユーザー指示)
             fl_all = [(s, x, y) for s, x, y, r, h in T if re.fullmatch(FL_RE, s) and h >= 100]
-        if not fl_all:   # 文字の高さ90(26-14 心斎橋)。いちばん左の列だけ使う(断面図の中の「2FL」を使わない)
-            fl_all = [(s, x, y) for s, x, y, r, h in T if re.fullmatch(FL_RE, s) and h >= 85]
+        if not fl_all:   # 文字の高さ90(26-14 心斎橋)・84(26-17 北伊丹)。いちばん左の列だけ使う(断面図の中の「2FL」を使わない)
+            fl_all = [(s, x, y) for s, x, y, r, h in T if re.fullmatch(FL_RE, s) and h >= 80]
         if not fl_all:
             log.append(f"{dwg}: 階ラベル無し"); continue
         fx = min(x for s, x, y in fl_all)
@@ -687,6 +710,8 @@ def extract(L, Z, full, sec, order_rows, progress=None):
                     # 3つ以上は上から2番目の区間
                     if not mains and n == 2:   # 区間2つ: 梁のせい+6 にちょうど合う区間(その梁の取り合い)が主区間(1節 1C-02 1階 356=H-350+6 等)
                         fit = [i for i in range(n) if any(abs(chain[i][1] - (z1 - z0) - 6) <= 1 and abs(z0 - (chain[i][0] - chain[i][1] / 2)) < 300 for z0, z1 in bz)]
+                        if not fit:   # 梁の範囲から決まらない図面(26-17 北伊丹: 梁の表記が階の線の上にあり、範囲が取れない)は、表記のある梁のせい+6 で
+                            fit = [i for i in range(n) if any(abs(chain[i][1] - d - 6) <= 1 for d in _beam_depths(T, fx, yl - 1500, yu + 1500))]
                         if len(fit) == 1:
                             mains = fit
                     m = mains[0] if mains else ((1 if chain[1][1] >= chain[0][1] * 0.9 else 0) if n == 2 else max(0, n - 2))
@@ -711,6 +736,9 @@ def extract(L, Z, full, sec, order_rows, progress=None):
                         segs = [(bh, l_ if (s_ or "").startswith("□") is False else l_ + 10) for s_, l_ in segs]
                     chainv = [v for y_, v in chain]
                     fin = sum(v for y_, v in chain)
+                    # 連なりの境目がダイアの外側の面でない図面(26-17 北伊丹: 上のダイア E の下面で区切る)は、線で見た内々と仕上がりにする
+                    if not tp and _top_is_lower_face(L.load(f), chain[-1][0] + chain[-1][1] / 2, pls[-1][1], fx):
+                        segs[-1] = (segs[-1][0], segs[-1][1] + pls[-1][1]); fin += pls[-1][1]
                 else:
                     segs = None
             res.append(dict(dwg=dwg, L=Ln, syms=[s + "-" + suf for s in syms] if suf else syms, qty=qty, fl=fl, fin=fin, din=din, size=size, mat=mat, mat_mark=mat_mark,
