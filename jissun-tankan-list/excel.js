@@ -595,10 +595,11 @@
     const hd = ['板マーク', '図面 板厚', '図面 外形(短辺)', '図面 外形(長辺)', '①図面から計算した重量', '図面 使用枚数',
       '手配 板厚', '手配 縦×横', '手配 枚数', '手配 ネット(1枚)', '手配 グロス(1枚)', '注文', '②照合', '③Excelに転記した重量', '注文者'];
     vs.addRow(hd); vs.getRow(1).font = { bold: true };
-    // O列 注文者: キャッシュの注文番号リスト(GAS が工事で絞って返す [発注番号, 作成者])から、L列の注文と同じ順にスペースでつなぐ。
-    // リストに無い注文・作成者が空の注文は空欄(2026-12-02 ユーザー指示)
+    // O列 注文者: キャッシュの注文番号リスト(GAS が工事で絞って返す [発注番号, 作成者])から、L列の注文と同じ順に引く。
+    // リストに無い注文・作成者が空の注文は出さない(2026-12-02 ユーザー指示)。
+    // 同じ注文者は1つにまとめ、違う注文者はアンダーバーでつなぐ(2026-12-03 ユーザー指示。例「A」「A_B」)
     const who = new Map((args.chumon || []).map(([no, n]) => [String(no).trim(), String(n || '').trim()]));
-    const whoOf = v => (v.nos || []).map(no => who.get(no) || '').join(' ').trim();
+    const whoOf = v => [...new Set((v.nos || []).map(no => who.get(no) || '').filter(Boolean))].join('_');
     // 値が1つなら数値のまま(Excelで計算できるように)。複数あるときだけ「/」でつないだ文字
     const jn = a => !a || !a.length ? '' : (a.length === 1 && typeof a[0] === 'number' ? a[0] : a.map(String).join('/'));
     Object.entries(res.verify).forEach(([m, v]) => {
