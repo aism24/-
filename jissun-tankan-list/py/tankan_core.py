@@ -75,12 +75,17 @@ def _key(full, dwg):
     return dwg if dwg in full else dwg.split("-")[-1]
 
 
-DIA = re.compile(r"O?[A-Z]*DY\w*|[A-Z]+D\d+[A-Z]?|[MK]\d{3,4}-\d{1,3}[A-Z]?|[A-Z]*DF\d+[A-Z]?")   # ダイアの板マーク: ODY○○H(26-12)・GD5H/GD6(26-16 WA1)・M900-50H/M800-50(26-16 WA2)・K650-40/K650-40T(26-17 北伊丹)
+DIA = re.compile(r"O?[A-Z]*DY\w*|[A-Z]+D\d+[A-Z]?|[MK]\d{3,4}-\d{1,3}[A-Z]?|[MK]\d{2,3}-\d{1,3}-\d{1,3}[A-Z]?|[A-Z]*DF\d+[A-Z]?")   # ダイアの板マーク: ODY○○H(26-12)・GD5H/GD6(26-16 WA1)・M900-50H/M800-50(26-16 WA2)・K650-40/K650-40T・内ダイア K65-32-19K(26-17 北伊丹)
+
+
+def _isinner(m):
+    """内ダイア(短管を区切らない柱の中の板)の板マークか: OUDY○○(26-12)・K65-32-19K(26-17 北伊丹 B2M1C-13 断面D。柱の外寸65・柱の板厚32・板厚19)"""
+    return bool(m) and (m.startswith("OUDY") or re.fullmatch(r"[MK]\d{2,3}-\d{1,3}-\d{1,3}[A-Z]?", m) is not None)
 
 
 def _isdia(m):
     """手配書の符号がダイアの板マークか"""
-    return bool(m) and ("DY" in m or re.fullmatch(r"[A-Z]+D\d+[A-Z]?|M\d{3,4}-\d{1,3}[A-Z]?|[A-Z]*DF\d+[A-Z]?", m) is not None)   # ADF1(26-14 心斎橋)
+    return bool(m) and ("DY" in m or re.fullmatch(r"[A-Z]+D\d+[A-Z]?|M\d{3,4}-\d{1,3}[A-Z]?|[MK]\d{2,3}-\d{1,3}-\d{1,3}[A-Z]?|[A-Z]*DF\d+[A-Z]?", m) is not None)   # ADF1(26-14 心斎橋)
 
 
 def _dymark(s):
@@ -443,6 +448,49 @@ def _top_is_lower_face(t, p, th, fx):
     return bool(base) and mate(base[0][0] + th) and not mate(base[0][0] - th)
 
 
+def _leader_targets(L, f):
+    """□-のサイズ表記の下線の端から出る引き出し線の先の点を返す {(文字, x, y): (先のx, 先のy)}。
+    26-17 北伊丹: 区間ごとのサイズは引き出し線で柱の高さを指しており、文字は区間から離れて書かれることがある(B2M1C-15)"""
+    key = ("leader", f)
+    if key in L.mem:
+        return L.mem[key]
+    t = L.load(f)
+    segs = [(l.x1, l.y1, l.x2, l.y2) for l in t.lines]
+    for _, pts in t.polylines:
+        segs += [(a[0], a[1], b[0], b[1]) for a, b in zip(pts, pts[1:])]
+    out = {}
+    for a in L.texts(f):
+        s, x, y = a[0], a[1], a[2]
+        if not s.startswith("□-"):
+            continue
+        ul = [g for g in segs if abs(g[1] - g[3]) < 1 and abs(g[1] - (y - 15)) < 8 and min(g[0], g[2]) - 1 < x < max(g[0], g[2]) + 1]
+        for g in ul:
+            ends = ((min(g[0], g[2]), g[1]), (max(g[0], g[2]), g[1]))
+            hit = None
+            for h in segs:
+                if h is g or abs(h[1] - h[3]) < 20:
+                    continue
+                for (px, py), (qx, qy) in (((h[0], h[1]), (h[2], h[3])), ((h[2], h[3]), (h[0], h[1]))):
+                    if any(abs(px - ex) < 3 and abs(py - ey) < 3 for ex, ey in ends):
+                        hit = (qx, qy)
+            if hit:
+                out[(s, x, y)] = hit
+                break
+    L.mem[key] = out
+    return out
+
+
+def _inner_face(t, ysec, th, fx):
+    """内ダイアの下面の高さ。断面記号の高さ ysec の少し下にある、板厚 th だけ離れた同じ幅の横線の組(柱の内側の幅)を探す。
+    26-17 北伊丹 B2M1C-13 断面D: 2107.9・2126.9(PL-19)。見つからなければ None"""
+    hl = [(l.y1, min(l.x1, l.x2), max(l.x1, l.x2)) for l in t.lines if abs(l.y1 - l.y2) < 0.5]
+    for _, pts in t.polylines:
+        hl += [(a[1], min(a[0], b[0]), max(a[0], b[0])) for a, b in zip(pts, pts[1:]) if abs(a[1] - b[1]) < 0.5]
+    hl = [h for h in hl if 200 < h[2] - h[1] < 2000 and fx - 500 < h[1] < fx + 16000 and ysec - 400 < h[0] < ysec + 50]
+    prs = [(lo_[0], hi_[0]) for lo_ in hl for hi_ in hl if abs(hi_[0] - lo_[0] - th) < 0.6 and abs(hi_[1] - lo_[1]) < 1 and abs(hi_[2] - lo_[2]) < 1]
+    return max(prs, key=lambda q: q[1])[0] if prs else None
+
+
 def _plate_faces(t, chain, pls, fx):
     """連なりの境目ごとに、その高さの横線と板厚だけ上か下の同じ幅の横線から、ダイアの(下面, 上面)を出す(下→上)。どこか1つでも見分けられなければ None"""
     pts = [chain[0][0] - chain[0][1] / 2]
@@ -670,10 +718,10 @@ def extract(L, Z, full, sec, order_rows, progress=None):
             if groups and it[0] - groups[-1][-1][0] < 1500: groups[-1].append(it)
             else: groups.append([it])
         # 階のダイアの組を、取り合い(梁・○PL)のある区間だけの短管に分ける(取り合いの無い区間=長管をはさめば「-上」「-下」)
-        bz, chain_all = _beam_zones(L.load(f), T, fx), _chain_col(T, fx, lx, [z for z in letters if z[1] in secmark])
+        bz, chain_all = _beam_zones(L.load(f), T, fx), _chain_col(T, fx, lx, [z for z in letters if z[1] in secmark and not _isinner(secmark[z[1]][0])])   # 内ダイアの記号は連なりの区切りでない(26-17 B2M1C-13 断面D)
         work = []
         for zone0 in groups:
-            nz = [z for z in zone0 if not secmark[z[1]][0].startswith('OUDY')]  # 内ダイア(OUDY)は短管を区切らない
+            nz = [z for z in zone0 if not _isinner(secmark[z[1]][0])]  # 内ダイア(OUDY・K65-32-19K)は短管を区切らない
             if len(nz) < 2:
                 continue
             parts = _split_parts(nz, chain_all, bz, L.load(f), T, fx, lx=lx)
@@ -773,7 +821,13 @@ def extract(L, Z, full, sec, order_rows, progress=None):
                     for i, (cy_, v) in enumerate(chain):
                         gap = inner(i) if i == m else (v - pls[i][1] if i < m else v - pls[i + 1][1])
                         # 柱のサイズ表記の列(階のサイズ表記と同じ横位置)のものだけ(別の部材の□表記を拾わない。1節 1C-03 2階)
-                        sz = [a for a in view if a[0].startswith("□-") and abs(a[2] - cy_) < 1000 and (size_rec is None or abs(a[1] - size_rec[1]) < 1000)] or \
+                        # 引き出し線の先がこの区間の柱の高さを指すサイズ表記があればそれ(26-17 北伊丹 B2M1C-15: 文字が区間の真ん中から1400離れていた。2026-12-02 ユーザー指摘)
+                        ldr = _leader_targets(L, f)
+                        # 横位置は引き出し線の先で見る(B2M1C-01: 階のサイズ表記は柱の左、区間の表記は右に書いてある)
+                        rk = None if size_rec is None else ldr.get((size_rec[0], size_rec[1], size_rec[2]))
+                        sz = [a for a in view if a[0].startswith("□-") and (a[0], a[1], a[2]) in ldr and abs(ldr[(a[0], a[1], a[2])][1] - cy_) < v / 2 - 5
+                              and (size_rec is None or (abs(ldr[(a[0], a[1], a[2])][0] - rk[0]) < 1000 if rk else abs(a[1] - size_rec[1]) < 1000))]
+                        sz = sz or [a for a in view if a[0].startswith("□-") and abs(a[2] - cy_) < 1000 and (size_rec is None or abs(a[1] - size_rec[1]) < 1000)] or \
                             ([] if (size or "").startswith("□") else [a for a in view if a[0].startswith("BH-") and abs(a[2] - cy_) < 600])
                         # 角形の柱で区間の近くにサイズが無ければ階のサイズ(梁のBH表記を柱のサイズにしない。1節 1C-21)
                         sz = min(sz, key=lambda a: abs(a[2] - cy_))[0].replace("x", "*") if sz else size
@@ -800,8 +854,24 @@ def extract(L, Z, full, sec, order_rows, progress=None):
                             chainv = [round(fc[k + 1][0] - fc[k][0], 1) for k in range(len(fc) - 2)] + [round(fc[-1][1] - fc[-2][0], 1)]
                 else:
                     segs = None
+            # 内ダイア(OUDY 以外。26-17 北伊丹 K65-32-19K)の高さ: Excel の絵で実際の位置に描き、いちばん上の板の上面からその下面までの寸法を書く
+            #   [下の板の上面から内ダイアの下面まで, いちばん上の板の上面から内ダイアの下面まで, 内ダイアの上面から上の板の下面まで]
+            #   (B2M1C-13: 371.5・1230.9・335.5。2026-12-02 ユーザー指示)。OUDY(26-12)は今までどおり区間の真ん中
+            inner_at = []
+            if any(_isinner(secmark[s][0]) and not secmark[s][0].startswith("OUDY") for y, s in allz):
+                ch2 = [c for c in chain_all if yl - 200 < c[0] < yu + 200]
+                if len(ch2) != len(pls) - 1:   # 上のダイアの外の区間まで拾ったとき(B2M1C-13 の 378.6)は、ダイアの間だけで取り直す(上の短管の区間と同じ)
+                    ch2 = [c for c in chain_all if yl - 80 < c[0] < yu]
+                fc = _plate_faces(L.load(f), ch2, pls, fx) if len(ch2) == len(pls) - 1 else None
+                for y, s in allz:
+                    m_, t_ = secmark[s][0], secmark[s][1] or TMAP.get(secmark[s][0])
+                    lo_y = _inner_face(L.load(f), y, t_, fx) if fc and t_ and _isinner(m_) and not m_.startswith("OUDY") else None
+                    below = sum(1 for y2, s2 in zone if y2 < y)
+                    inner_at.append([round(lo_y - fc[below - 1][1], 1), round(fc[-1][1] - lo_y, 1), round(fc[below][0] - lo_y - t_, 1)]
+                                    if lo_y is not None and 0 < below < len(fc) else None)
+                inner_at = inner_at[::-1]
             res.append(dict(dwg=dwg, L=Ln, syms=[s + "-" + suf for s in syms] if suf else syms, qty=qty, fl=fl, fin=fin, din=din, size=size, mat=mat, mat_mark=mat_mark,
-                            chain=chainv, plates=[(secmark[s][0], secmark[s][1] or TMAP.get(secmark[s][0])) for y, s in allz][::-1], segs=segs,
+                            inner_at=inner_at, chain=chainv, plates=[(secmark[s][0], secmark[s][1] or TMAP.get(secmark[s][0])) for y, s in allz][::-1], segs=segs,
                             secs=sl + su, plate_secs=[s for y, s in allz][::-1], cands=cands, mid=round(mid), up=up, up_t=up_t, lo=lo, lo_t=lo_t))
     return res, log
 
@@ -826,7 +896,9 @@ def check(L, Z, full, sec, blocks, progress=None):
             dim = plate.summary(r) if r else None
             # 柱の外寸以下に測れたもの(柱の線をたどった。26-14 心斎橋の形の違う板 ADF4 等が 700)は測れなかったものとする
             cols = [int(x) for s_ in [b.get("size") or ""] + [g[0] or "" for g in (b.get("segs") or [])] for m2 in re.findall(r"□-(\d+)(?:-(\d+))?", s_) for x in m2 if x]   # テーパー「□-1000-900」は両方
-            if dim and cols and not m.startswith("OUDY") and min(dim) <= min(cols) + 1:   # 内ダイアは柱より小さいので除く。テーパーは細い側と比べる
+            if dim and cols and not _isinner(m) and min(dim) <= min(cols) + 1:   # 内ダイアは柱より小さいので除く。テーパーは細い側と比べる
+                dim = None
+            if dim and cols and _isinner(m) and max(dim) >= min(cols) - 1:   # 内ダイアで柱の外寸以上に測れたもの(柱の線。26-17 B2M1C-13 K65-32-19K が 650)も測れなかったものとする
                 dim = None
             rows.append(dict(mark=m, dwg=b["dwg"], fl=b["fl"], sym=b["syms"][0] if b["syms"] else "", t_dwg=t, dim=dim))
     return rows
