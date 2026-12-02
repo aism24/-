@@ -253,8 +253,14 @@
     };
     // 寸法: いちばん上の板の上面から、中間の板の下面まで(3枚以上)と、高さの測れた内ダイアの下面まで(2026-12-02 ユーザー指示)
     const dims = [];
-    if (outer.length > 2 && ch.length === outer.length - 1) {
-      for (let j = outer.length - 2; j > 0; j--) dims.push({ dist: ch.slice(j).reduce((a, v) => a + v, 0), yb: ys[j] + ph[j], k0: j, cut: null });
+    // 数字は板厚とすき間(コラム長さ+10)から計算する: いちばん上の板の上面〜板 j の下面 = 板 j から上の板厚 + その間のすき間。
+    //   図面の寸法の連なりは区切りが板の上面だったり下面だったりする(26-12 2節 C3F 2CCY2CX2: 連なり 250 は2段目の板の上面まで、
+    //   ●は下面なので 286 が正しい。2026-12-03 ユーザー指摘)。測れない板・区間があるときだけ今までどおり連なりを使う
+    const geoOK = outer.length > 2 && plMM.every(t => t > 0) && segMM.length === outer.length - 1 && segs.every(s => s[1] > 0);
+    const distTo = j => geoOK ? Math.round((plMM.slice(j).reduce((a, v) => a + v, 0) + segMM.slice(j).reduce((a, v) => a + v, 0)) * 10) / 10
+      : ch.slice(j).reduce((a, v) => a + v, 0);
+    if (outer.length > 2 && (geoOK || ch.length === outer.length - 1)) {
+      for (let j = outer.length - 2; j > 0; j--) dims.push({ dist: distTo(j), yb: ys[j] + ph[j], k0: j, cut: null });
     }
     plates.forEach((p, k) => {
       const r = innerRect(k);
