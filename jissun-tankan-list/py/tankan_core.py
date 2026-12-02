@@ -313,7 +313,38 @@ def material_of(L, f, T, size_rec, table=None):
     shape = _mark_shape(L.load(f), mx + h * 0.12, my + h / 2)
     tee = any(unicodedata.normalize("NFKC", a[0]) == "T" and -400 < a[1] - mx < -60 and abs(a[2] - my) < 40 for a in T)
     desc = ("T" if tee else "") + (shape or "?") + ch
-    return table.get((shape, ch, tee)), desc
+    mat = table.get((shape, ch, tee))
+    if mat is None:
+        # 表に無い印: 印の左の英字(N・T・P・R)と図面の凡例で引く(26-17 北伊丹: P○B=BCP325B・T○C=TMCP325C 等。四角の囲みは見分けられず R□B は引けない)
+        pre = [unicodedata.normalize("NFKC", a[0]) for a in T if unicodedata.normalize("NFKC", a[0]) in ("N", "T", "P", "R") and -400 < a[1] - mx < -60 and abs(a[2] - my) < 40]
+        if pre:
+            leg = _legend(L, f, T)
+            if (pre[0], shape, ch) in leg:
+                return leg[(pre[0], shape, ch)], pre[0] + (shape or "?") + ch
+    return mat, desc
+
+
+def _legend(L, f, T):
+    """図面の材質の凡例 {(左の英字, 囲み, 中の文字): 材質}。材質名の右の同じ高さ(いちばん近いもの)に「英字 + 囲んだ文字」がある書き方(26-17 北伊丹)"""
+    key = ("legend", f)
+    if key in L.mem:
+        return L.mem[key]
+    t, out = L.load(f), {}
+    for s, x, y, r, h in T:
+        if not re.fullmatch(r"(?:SN|SM|SS|TMCP|BCP|BCR|STKN?)\d{3}[A-C]?(?:,.*)?", s):
+            continue
+        pre = [a for a in T if a[0] in ("N", "T", "P", "R") and 300 < a[1] - x < 1500 and abs(a[2] - y) < 15]
+        if not pre:
+            continue
+        p = min(pre, key=lambda a: a[1] - x)
+        inn = [a for a in T if a[0] in ("A", "B", "C") and 60 < a[1] - p[1] < 160 and abs(a[2] - p[2]) < 15]
+        if not inn:
+            continue
+        c = inn[0]; hh = c[4] or 75
+        sh = _mark_shape(t, c[1] + hh * 0.12, c[2] + hh / 2)
+        out.setdefault((p[0], sh, c[0]), s.split(",")[0])
+    L.mem[key] = out
+    return out
 
 
 def _chain_col(T, fx, lx=None, letters=None):
