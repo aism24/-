@@ -470,6 +470,9 @@ def _split_parts(nz, chain_all, bz, t, T, fx, TOL=60, lx=None):
     return parts
 
 
+FL_RE = r"(?:\d+|R|PH\d*)FL"   # 階ラベル「2FL」「RFL」「PHFL」(C の付かない形)
+
+
 def extract(L, Z, full, sec, order_rows, progress=None):
     """extract2.py と同じ。戻り値 (blocks, log)"""
     res, log = [], []
@@ -498,10 +501,10 @@ def extract(L, Z, full, sec, order_rows, progress=None):
             syms = [s for s in syms if "-" in s]
         qty = [s for s, x, y, r, h in T if re.fullmatch(r"[0-9０-９]+台", s) and h >= 110]
         fl_all = [(s, x, y) for s, x, y, r, h in T if re.fullmatch(r"C\dFL", s) and h >= 110]
-        if not fl_all:   # 「2FL」「1FL」の形(26-16。文字の高さ105)
-            fl_all = [(s, x, y) for s, x, y, r, h in T if re.fullmatch(r"\d+FL", s) and h >= 100]
+        if not fl_all:   # 「2FL」「1FL」の形(26-16。文字の高さ105)。屋上「RFL」・塔屋「PHFL」「PH1FL」も(26-16 3節 EA1-3C-01。2026-12-02 ユーザー指示)
+            fl_all = [(s, x, y) for s, x, y, r, h in T if re.fullmatch(FL_RE, s) and h >= 100]
         if not fl_all:   # 文字の高さ90(26-14 心斎橋)。いちばん左の列だけ使う(断面図の中の「2FL」を使わない)
-            fl_all = [(s, x, y) for s, x, y, r, h in T if re.fullmatch(r"\d+FL", s) and h >= 85]
+            fl_all = [(s, x, y) for s, x, y, r, h in T if re.fullmatch(FL_RE, s) and h >= 85]
         if not fl_all:
             log.append(f"{dwg}: 階ラベル無し"); continue
         fx = min(x for s, x, y in fl_all)
