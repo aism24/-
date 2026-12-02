@@ -615,7 +615,8 @@ def extract(L, Z, full, sec, order_rows, progress=None):
             t_ = int(min(pl, key=lambda a: a[2] - y)[0][3:]) if pl else None
             for Lb, sx, sy in secs:
                 # 板マークは断面記号より上(26-16 EB2-1C-01 断面B は 77 上に書かれている。以前の下限 100 では結べず、ダイアが1枚抜けた)
-                if 0 < y - sy < 2700 and -1700 < x - sx < 1700:
+                # 断面記号と同じ高さ(±5)に書かれた板マークも(26-17 北伊丹 B2M1C-15 断面D の K650-28 は 0.3 下)
+                if -5 < y - sy < 2700 and -1700 < x - sx < 1700:
                     pairs_.append((math.hypot((x - sx) - 800, (y - sy) - 500), (round(x), round(y)), Lb, s_, t_))
         used = set()
         for d_, key, Lb, s_, t_ in sorted(pairs_):  # 近い組から順に、板マークと断面記号を1対1で結ぶ
