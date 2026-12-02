@@ -747,12 +747,14 @@ def verify(blocks, checks, header, order_rows, setsu):
     rows = [[r[0]] + r[3:] for r in order_rows
             if len(r) > 18 and r[12] and re.sub(r"【.*?】", "", r[9].replace(" ", "")) == setsu and ("ダイア" in r[10] or "DPL" in r[10].upper())]
     # 節の「1節【夢前】」は「1節」、工種「柱_通しDPL」もダイア(26-16)
-    order = collections.defaultdict(lambda: dict(n=0, t=set(), ab=set(), gross=set(), net=set(), files=[]))
+    order = collections.defaultdict(lambda: dict(n=0, t=set(), ab=set(), gross=set(), net=set(), files=[], nos=[]))
     for r in rows:
         try:
             m, o = r[10], order[r[10]]
             o["n"] += int(float(r[16])); o["t"].add(float(r[13])); o["ab"].add(tuple(sorted([float(r[14]), float(r[15])])))
             o["gross"].add(float(r[20])); o["net"].add(float(r[18])); o["files"].append(f"{r[0][:9]}×{r[16]}")
+            # 発注番号(ファイル名の「TLPLATE」の前。11-2-097A のような末尾の英字も含む)。照合シートの注文者を引くのに使う
+            mo = re.match(r"(.+?)TLPLATE", r[0].upper()); o["nos"].append(mo.group(1).strip() if mo else r[0][:9])
         except (ValueError, IndexError):
             pass
     use = collections.Counter()
@@ -782,7 +784,7 @@ def verify(blocks, checks, header, order_rows, setsu):
             elif calc is not None and abs(calc - next(iter(o["gross"]))) > TOL: ng.append(f"重量 計算{calc}/手配{next(iter(o['gross']))}")
         res[m] = dict(t_dwg=t_d, dim=dim, calc=calc, use=use.get(m, 0),
                       t_csv=sorted(o["t"]) if o else None, ab=sorted(o["ab"]) if o else None, n=o["n"] if o else 0,
-                      gross=sorted(o["gross"]) if o else None, net=sorted(o["net"]) if o else None, files=o["files"] if o else [],
+                      gross=sorted(o["gross"]) if o else None, net=sorted(o["net"]) if o else None, files=o["files"] if o else [], nos=o["nos"] if o else [],
                       ok=not ng, ng=ng, unused=unused, extra=(o["n"] - use[m]) if (o and use.get(m) and o["n"] > use[m]) else 0, weight=(next(iter(o["gross"])) if (o and not ng) else calc))   # ③問題なければ手配書のグロス
     return res, dict(header=["ファイル名"] + header[3:], rows=rows)
 

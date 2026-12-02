@@ -5,6 +5,7 @@
  *   GET  ping      版を返す
  *   GET  settings  情報シート(工事番号・工事名、サーバー名とパス)
  *   GET  orders    注文書(切板手配書)キャッシュ … ドライブ「切板CSV工事別まとめ」の <工事番号>.csv
+ *                  と、同じフォルダの「注文番号リスト.csv」のうちその工事の行(照合シートの注文者に使う)
  *   POST start     アプリで開始したとき記録シートに1行(日時・工場)
  *   POST download  Excel をダウンロードしたとき記録シートに1行(日時・工場・シート名)と、同じ内容のデータシート
  *
@@ -15,11 +16,12 @@
  * 利用記録は利用者に分からないようにする(アプリ側は結果を表示しない)。
  * デプロイ: ウェブアプリ / 次のユーザーとして実行=自分 / アクセスできるユーザー=全員
  */
-const CODE_VERSION = 'tankan-20261125c';
+const CODE_VERSION = 'tankan-20261202a';
 const SHEET_SETTING = '情報';
 const SHEET_RECORD = '記録';
 const RECORD_HEAD = ['日時', '工場', 'シート名'];
 const ORDERS_FOLDER_ID = '1Pp68pZl9gki8WfOLmrV1L0UG6-hPjyER';   // ドライブ「切板CSV工事別まとめ」
+const CHUMON_FILE = '注文番号リスト.csv';   // 列=工事番号,発注番号,作成者(全工事で1ファイル)
 const MAX_DATA_SHEETS = 10;
 const DATA_RE = /^\d{4}_\d+$/;
 const TZ = 'Asia/Tokyo';
@@ -78,18 +80,34 @@ function readSettings_() {
 }
 
 // 注文書キャッシュ: PC の「切板CSVキャッシュ作成.bat」がドライブへコピーした <工事番号>.csv(UTF-8 BOM)。
-// {koji, name, updated, csv}。ファイルが無ければ csv は空(アプリは重量を図面からの計算値で入れる)
+// {koji, name, updated, csv, chumon}。ファイルが無ければ csv は空(アプリは重量を図面からの計算値で入れる)
+// chumon = 注文番号リストのその工事の行 [[発注番号, 作成者], …]。リストが無い・読めなければ空(照合シートの注文者が空欄になるだけ)
 function readOrders_(kojiNo) {
   const koji = String(kojiNo || '').trim();
   if (!/^\d{2}-\d{2}$/.test(koji)) throw new Error('工事番号の形が違います: ' + koji);
-  const it = DriveApp.getFolderById(ORDERS_FOLDER_ID).getFilesByName(koji + '.csv');
-  if (!it.hasNext()) return { koji: koji, name: '', updated: '', csv: '' };
+  const folder = DriveApp.getFolderById(ORDERS_FOLDER_ID);
+  const chumon = readChumon_(folder, koji);
+  const it = folder.getFilesByName(koji + '.csv');
+  if (!it.hasNext()) return { koji: koji, name: '', updated: '', csv: '', chumon: chumon };
   const f = it.next();
   return {
-    koji: koji, name: f.getName(),
+    koji: koji, name: f.getName(), chumon: chumon,
     updated: Utilities.formatDate(f.getLastUpdated(), TZ, 'yyyy/MM/dd HH:mm'),
     csv: f.getBlob().getDataAsString('UTF-8').replace(/^﻿/, ''),
   };
+}
+
+// 注文番号リスト.csv からその工事の [発注番号, 作成者]。発注番号は工事番号の下2桁から作られ別の工事と重なるので、必ず工事番号で絞る
+function readChumon_(folder, koji) {
+  try {
+    const it = folder.getFilesByName(CHUMON_FILE);
+    if (!it.hasNext()) return [];
+    const rows = Utilities.parseCsv(it.next().getBlob().getDataAsString('UTF-8').replace(/^﻿/, ''));
+    return rows.slice(1).filter(function (r) { return String(r[0]).trim() === koji && String(r[1] || '').trim(); })
+      .map(function (r) { return [String(r[1]).trim(), String(r[2] || '').trim()]; });
+  } catch (e) {
+    return [];
+  }
 }
 
 // 記録シートの2行目に1行入れる(既存の行は下へずれる)

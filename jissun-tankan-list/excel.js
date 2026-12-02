@@ -556,15 +556,19 @@
     // 照合シート: ①図面から計算 ②手配書と照合 ③転記した重量
     const vs = out.addWorksheet('照合');
     const hd = ['板マーク', '図面 板厚', '図面 外形(短辺)', '図面 外形(長辺)', '①図面から計算した重量', '図面 使用枚数',
-      '手配 板厚', '手配 縦×横', '手配 枚数', '手配 ネット(1枚)', '手配 グロス(1枚)', '注文', '②照合', '③Excelに転記した重量'];
+      '手配 板厚', '手配 縦×横', '手配 枚数', '手配 ネット(1枚)', '手配 グロス(1枚)', '注文', '②照合', '③Excelに転記した重量', '注文者'];
     vs.addRow(hd); vs.getRow(1).font = { bold: true };
+    // O列 注文者: キャッシュの注文番号リスト(GAS が工事で絞って返す [発注番号, 作成者])から、L列の注文と同じ順にスペースでつなぐ。
+    // リストに無い注文・作成者が空の注文は空欄(2026-12-02 ユーザー指示)
+    const who = new Map((args.chumon || []).map(([no, n]) => [String(no).trim(), String(n || '').trim()]));
+    const whoOf = v => (v.nos || []).map(no => who.get(no) || '').join(' ').trim();
     // 値が1つなら数値のまま(Excelで計算できるように)。複数あるときだけ「/」でつないだ文字
     const jn = a => !a || !a.length ? '' : (a.length === 1 && typeof a[0] === 'number' ? a[0] : a.map(String).join('/'));
     Object.entries(res.verify).forEach(([m, v]) => {
       const row = vs.addRow([m, v.t_dwg, v.dim ? v.dim[0] : '', v.dim ? v.dim[1] : '', v.calc, v.use,
         jn(v.t_csv), v.ab ? v.ab.map(([a, b]) => `${a}x${b}`).join('/') : '', v.n,
         jn(v.net), jn(v.gross), v.files.join(' '),
-        v.ok ? (v.unused ? '図面で使っていない(手配だけ。問題としない)' : v.extra ? `OK(手配の方が${v.extra}枚多い。ほかの図面の分として問題としない)` : 'OK') : '要確認: ' + v.ng.join('; '), v.weight].map(x => x === null || x === undefined ? '' : x));
+        v.ok ? (v.unused ? '図面で使っていない(手配だけ。問題としない)' : v.extra ? `OK(手配の方が${v.extra}枚多い。ほかの図面の分として問題としない)` : 'OK') : '要確認: ' + v.ng.join('; '), v.weight, whoOf(v)].map(x => x === null || x === undefined ? '' : x));
       if (!v.ok) row.eachCell({ includeEmpty: true }, c => { c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: YEL } }; });
     });
     hd.forEach((h_, i) => { vs.getColumn(i + 1).width = Math.max(10, h_.length * 2); });
