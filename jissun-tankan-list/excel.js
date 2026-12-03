@@ -267,6 +267,25 @@
       const r = innerRect(k);
       if (r && inAt[k] && inAt[k][1] > 0) dims.push({ dist: inAt[k][1], yb: r[2], k0: r[3] - 1, cut: r[2] });
     });
+    // 内ダイアを基準にした寸法(イレギュラー。2026-12-02 ユーザー指示 26-17 北伊丹 B2M1C-13: 335.5・371.5):
+    //   内ダイアの上面〜上の板の下面、内ダイアの下面〜下の板の上面。柱の内側の右に縦の寸法線、数字は線の左に縦書き(入らなければ横書き)。
+    //   先に位置を決め、上の寸法の数字はこの線と数字を避ける(2026-12-03 ユーザー指摘 26-12 2節 C3F-6: 587.5 と 275.5 が重なっていた)
+    const taken = [], vlines = [], rdims = [];   // 書いた数字の枠 [x0,y0,x1,y1]・縦の寸法線 [x, y0, y1]
+    plates.forEach((p, k) => {
+      const r = innerRect(k), at = inAt[k];
+      if (!r || !at || !(at[0] > 0) || !(at[2] > 0)) return;
+      const d = allD[r[3] - 1], tw = thkOf(segs[r[3] - 1][0]);
+      const xr = cx + Math.max(10, (Math.min(d[0], d[1]) / 2 - tw) * sx) - 5;   // 内面の点線の内側(右)
+      const yUp = ys[r[3]] + ph[r[3]], yDn = ys[r[3] - 1];   // 上の板の下面・下の板の上面
+      x.font = '11px sans-serif';
+      [[yUp, r[0], at[2]], [r[2], yDn, at[0]]].forEach(([a, c, v]) => {
+        const label = String(Math.round(v * 10) / 10), w = x.measureText(label).width;
+        const vert = c - a >= w + 6;
+        rdims.push({ xr, a, c, label, vert });
+        vlines.push([xr, a, c]);
+        taken.push(vert ? [xr - 3 - 11, (a + c) / 2 - w / 2, xr - 3, (a + c) / 2 + w / 2] : [xr - 4 - w, (a + c) / 2 - 6, xr - 4, (a + c) / 2 + 6]);
+      });
+    });
     if (dims.length) {
       dims.sort((a, c) => a.dist - c.dist);   // 短い寸法から左に並べる(今までの並びと同じ)
       // 端の●: 上側=いちばん上の板の上面、下側=相手の板の下面(板の中心ではない)
@@ -281,6 +300,10 @@
       const ou = [];
       plates.forEach((p, k) => { const r = innerRect(k); if (r) ou.push([r[0] - 2, r[2] + 2]); });
       x.font = FH + 'px sans-serif'; x.textAlign = 'center';
+      dims.forEach((d, i) => vlines.push([xs[i], ytop, d.yb]));
+      // 数字の枠が他の数字・縦の寸法線(自分の線を除く)にかからないか
+      const free = (bx, own) => !taken.some(t => bx[0] < t[2] - 0.5 && t[0] < bx[2] - 0.5 && bx[1] < t[3] - 0.5 && t[1] < bx[3] - 0.5)
+        && !vlines.some(([lx, l0, l1]) => lx !== own && lx > bx[0] - 1 && lx < bx[2] + 1 && l0 < bx[3] && bx[1] < l1);
       dims.forEach((d, i) => {
         const label = String(Math.round(d.dist * 10) / 10), xx = xs[i], yb = d.yb;
         x.beginPath(); x.moveTo(xx, ytop); x.lineTo(xx, yb); x.stroke();
@@ -292,14 +315,31 @@
         const wTxt = x.measureText(label).width, need = wTxt + 6, mid = (ytop + yb) / 2;
         const near = arr => arr.reduce((p, q) => Math.abs((q[0] + q[1]) / 2 - mid) < Math.abs((p[0] + p[1]) / 2 - mid) ? q : p);
         const fit = gaps.filter(([a, c]) => c - a >= need);
-        if (fit.length) {   // 縦書き(線の左。左の線との間に入る)
-          const g = near(fit);
+        const vbox = g => { const m = (g[0] + g[1]) / 2; return [xx - 3 - FH, m - wTxt / 2, xx - 3, m + wTxt / 2]; };
+        const byNear = arr => arr.slice().sort((p, q) => Math.abs((p[0] + p[1]) / 2 - mid) - Math.abs((q[0] + q[1]) / 2 - mid));
+        const gv = byNear(fit).find(g => free(vbox(g), xx));
+        if (gv) {   // 縦書き(線の左。左の線との間に入る)
+          const g = gv;
+          taken.push(vbox(g));
           x.save(); x.translate(xx - 3, (g[0] + g[1]) / 2); x.rotate(-Math.PI / 2); x.fillText(label, 0, 0); x.restore();
         } else if (gaps.length) {   // 縦書きが入らない短いすき間: 横書き。右の線・内面の点線にかからない所(線の右、無理なら右端の線の右)
           const fitH = gaps.filter(([a, c]) => c - a >= FH + 2), g = fitH.length ? near(fitH) : gaps.reduce((p, q) => (q[1] - q[0] > p[1] - p[0] ? q : p));
           const nextX = i + 1 < nd ? xs[i + 1] : inR;
-          const tx = xx + 3 + wTxt + 2 <= nextX ? xx + 3 : Math.min(xs[nd - 1] + 3, inR - wTxt - 2);
-          x.save(); x.textAlign = 'left'; x.textBaseline = 'middle'; x.fillText(label, tx, (g[0] + g[1]) / 2); x.restore();
+          let tx = xx + 3 + wTxt + 2 <= nextX ? xx + 3 : Math.min(xs[nd - 1] + 3, inR - wTxt - 2), ty = (g[0] + g[1]) / 2;
+          // 他の数字・寸法線にかかるときは、すき間の中で 線の右 → 線の左 → 右端 の順に、高さも少しずらして空いた所を探す
+          const hb = (u, v) => [u, v - FH / 2, u + wTxt, v + FH / 2];
+          if (!free(hb(tx, ty), xx)) {
+            const cand = [];
+            for (const gg of byNear(fitH.length ? fitH : [g])) {
+              const ym = (gg[0] + gg[1]) / 2, half = Math.max(0, (gg[1] - gg[0] - FH) / 2 - 1);
+              for (const dy of [0, -half, half, -half / 2, half / 2])
+                for (const u of [xx + 3, xx - 4 - wTxt, xs[nd - 1] + 3, inR - wTxt - 2]) if (u >= inL && u + wTxt <= inR) cand.push([u, ym + dy]);
+            }
+            const ok = cand.find(([u, v]) => free(hb(u, v), xx));
+            if (ok) [tx, ty] = ok;
+          }
+          taken.push(hb(tx, ty));
+          x.save(); x.textAlign = 'left'; x.textBaseline = 'middle'; x.fillText(label, tx, ty); x.restore();
         }
       });
     }
@@ -309,24 +349,15 @@
       const d = allD[r[3] - 1], iw = Math.max(8, ((d[0] + d[1]) / 2 - 2 * thkOf(segs[r[3] - 1][0])) * sx);
       x.setLineDash([3, 2]); x.strokeRect(cx - iw / 2, r[0], iw, r[1]); x.setLineDash([]);
     });
-    // 内ダイアを基準にした寸法(イレギュラー。2026-12-02 ユーザー指示 26-17 北伊丹 B2M1C-13: 335.5・371.5):
-    //   内ダイアの上面〜上の板の下面、内ダイアの下面〜下の板の上面。柱の内側の右に縦の寸法線、数字は線の左に縦書き(入らなければ横書き)
-    plates.forEach((p, k) => {
-      const r = innerRect(k), at = inAt[k];
-      if (!r || !at || !(at[0] > 0) || !(at[2] > 0)) return;
-      const d = allD[r[3] - 1], tw = thkOf(segs[r[3] - 1][0]);
-      const xr = cx + Math.max(10, (Math.min(d[0], d[1]) / 2 - tw) * sx) - 5;   // 内面の点線の内側(右)
-      const yUp = ys[r[3]] + ph[r[3]], yDn = ys[r[3] - 1];   // 上の板の下面・下の板の上面
-      x.font = '11px sans-serif';
-      [[yUp, r[0], at[2]], [r[2], yDn, at[0]]].forEach(([a, c, v]) => {
-        x.beginPath(); x.moveTo(xr, a); x.lineTo(xr, c); x.stroke();
-        [a, c].forEach(yy => { x.beginPath(); x.arc(xr, yy, 2.5, 0, Math.PI * 2); x.fill(); });
-        const label = String(Math.round(v * 10) / 10), w = x.measureText(label).width;
-        x.save();
-        if (c - a >= w + 6) { x.textAlign = 'center'; x.translate(xr - 3, (a + c) / 2); x.rotate(-Math.PI / 2); x.fillText(label, 0, 0); }
-        else { x.textAlign = 'right'; x.textBaseline = 'middle'; x.fillText(label, xr - 4, (a + c) / 2); }
-        x.restore();
-      });
+    // 内ダイアを基準にした寸法(位置は上で決めたもの)
+    x.font = '11px sans-serif';
+    rdims.forEach(({ xr, a, c, label, vert }) => {
+      x.beginPath(); x.moveTo(xr, a); x.lineTo(xr, c); x.stroke();
+      [a, c].forEach(yy => { x.beginPath(); x.arc(xr, yy, 2.5, 0, Math.PI * 2); x.fill(); });
+      x.save();
+      if (vert) { x.textAlign = 'center'; x.translate(xr - 3, (a + c) / 2); x.rotate(-Math.PI / 2); x.fillText(label, 0, 0); }
+      else { x.textAlign = 'right'; x.textBaseline = 'middle'; x.fillText(label, xr - 4, (a + c) / 2); }
+      x.restore();
     });
     return cv.toDataURL('image/png');
   }
