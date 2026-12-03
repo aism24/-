@@ -437,9 +437,13 @@ def _gap_chain(T, chain_all, zone, fx, lx):
     return out
 
 
-def _top_is_lower_face(t, p, th, fx):
+def _top_is_lower_face(t, p, th, fx, up=True):
     """連なりのいちばん上の境目(高さ p)が、上のダイアの下面か。その高さの横線と、板厚だけ上に同じ幅の横線があり、下には無いとき True。
-    26-17 北伊丹 B2M1C-01: 連なり 806・808.4 の上の端は E(K650-28)の下面で、E の板厚が連なりに入っていない"""
+    26-17 北伊丹 B2M1C-01: 連なり 806・808.4 の上の端は E(K650-28)の下面で、E の板厚が連なりに入っていない。
+    up=False は逆向き: いちばん下の境目が、下のダイアの上面か(板厚だけ下に横線があり、上には無い)。
+    26-12 1節 1C-23 2階: 連なり 289 の下の端は下の ODY3H の上面(9768。下面は 9736)で、板厚 32 が連なりに入っていない"""
+    if not up:
+        th = -th
     hl = [(l.y1, min(l.x1, l.x2), max(l.x1, l.x2)) for l in t.lines
           if abs(l.y1 - l.y2) < 1 and 300 < abs(l.x2 - l.x1) < 2000 and fx - 500 < min(l.x1, l.x2) < fx + 16000]
     base = [h for h in hl if abs(h[0] - p) < 2]
@@ -845,6 +849,10 @@ def extract(L, Z, full, sec, order_rows, progress=None):
                     chainv = [v for y_, v in chain]
                     fin = sum(v for y_, v in chain)
                     # 連なりの境目がダイアの外側の面でない図面(26-17 北伊丹: 上のダイア E の下面で区切る)は、線で見た内々と仕上がりにする
+                    # 下の端も同じ(26-12 1節 1C-23 2階: 下の区間 247 → 279、仕上がり 2449 → 2481。2026-12-03 ユーザー指摘「再確認して」)。
+                    #   絵の寸法は板厚とすき間から計算するので、連なりはいちばん下の数字に板厚を足すだけでよい
+                    if not tp and _top_is_lower_face(L.load(f), chain[0][0] - chain[0][1] / 2, pls[0][1], fx, up=False):
+                        segs[0] = (segs[0][0], segs[0][1] + pls[0][1]); fin += pls[0][1]; chainv[0] += pls[0][1]
                     if not tp and _top_is_lower_face(L.load(f), chain[-1][0] + chain[-1][1] / 2, pls[-1][1], fx):
                         segs[-1] = (segs[-1][0], segs[-1][1] + pls[-1][1]); fin += pls[-1][1]
                         # Excel の絵の寸法(いちばん上の板の上面〜途中の板の下面 = 連なりのその板から上の合計)が合うよう、
@@ -854,18 +862,18 @@ def extract(L, Z, full, sec, order_rows, progress=None):
                             chainv = [round(fc[k + 1][0] - fc[k][0], 1) for k in range(len(fc) - 2)] + [round(fc[-1][1] - fc[-2][0], 1)]
                 else:
                     segs = None
-            # 内ダイア(OUDY 以外。26-17 北伊丹 K65-32-19K)の高さ: Excel の絵で実際の位置に描き、いちばん上の板の上面からその下面までの寸法を書く
+            # 内ダイア(26-17 北伊丹 K65-32-19K。2026-12-03 から OUDY(26-12)も)の高さ: Excel の絵で実際の位置に描き、いちばん上の板の上面からその下面までの寸法を書く
             #   [下の板の上面から内ダイアの下面まで, いちばん上の板の上面から内ダイアの下面まで, 内ダイアの上面から上の板の下面まで]
-            #   (B2M1C-13: 371.5・1230.9・335.5。2026-12-02 ユーザー指示)。OUDY(26-12)は今までどおり区間の真ん中
+            #   (B2M1C-13: 371.5・1230.9・335.5。2026-12-02 ユーザー指示)。OUDY も同じ(26-12 1節 1C-01 2階: 300.5・984・193.5。2026-12-03 ユーザー指示「内ダイヤの寸法も入れて」)
             inner_at = []
-            if any(_isinner(secmark[s][0]) and not secmark[s][0].startswith("OUDY") for y, s in allz):
+            if any(_isinner(secmark[s][0]) for y, s in allz):
                 ch2 = [c for c in chain_all if yl - 200 < c[0] < yu + 200]
                 if len(ch2) != len(pls) - 1:   # 上のダイアの外の区間まで拾ったとき(B2M1C-13 の 378.6)は、ダイアの間だけで取り直す(上の短管の区間と同じ)
                     ch2 = [c for c in chain_all if yl - 80 < c[0] < yu]
                 fc = _plate_faces(L.load(f), ch2, pls, fx) if len(ch2) == len(pls) - 1 else None
                 for y, s in allz:
                     m_, t_ = secmark[s][0], secmark[s][1] or TMAP.get(secmark[s][0])
-                    lo_y = _inner_face(L.load(f), y, t_, fx) if fc and t_ and _isinner(m_) and not m_.startswith("OUDY") else None
+                    lo_y = _inner_face(L.load(f), y, t_, fx) if fc and t_ and _isinner(m_) else None
                     below = sum(1 for y2, s2 in zone if y2 < y)
                     inner_at.append([round(lo_y - fc[below - 1][1], 1), round(fc[-1][1] - lo_y, 1), round(fc[below][0] - lo_y - t_, 1)]
                                     if lo_y is not None and 0 < below < len(fc) else None)
