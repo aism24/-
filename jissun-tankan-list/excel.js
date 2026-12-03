@@ -530,8 +530,13 @@
         const nm = g.members.length, room = rr + 2 + e - r;
         const two = nm > 6 || (notes.length > 0 && nm > room);
         const nr = two ? (nm > 6 ? 6 : Math.ceil(nm / 2)) : nm;   // 1列の行数
+        // 柱符号の文字の書式は、置く行・列に関係なくひな形の R3 と同じ(2026-12-03 ユーザー指示)。
+        //   以前はひな形のそのセルの書式のままで、R22・R24(赤・左詰め)、R9・T9(赤)、S列(9ポイント)、S9・S22(ＭＳ Ｐゴシック11)等に当たると書式が違っていた。罫線はそのまま
+        const r3 = tpl.getRow(3).getCell(18);
         g.members.forEach((mb, i) => {
-          put(ws, `${i < nr ? 'R' : 'S'}${r + (i % nr)}`, mb.sym);
+          const sa = `${i < nr ? 'R' : 'S'}${r + (i % nr)}`;
+          put(ws, sa, mb.sym);
+          { const sc = ws.getCell(sa); sc.font = clone(r3.font); sc.alignment = clone(r3.alignment); }
           const sv = seam[mb.dwg];
           if (sv && sdef && sv !== sdef) seamNotes.push([`${i < nr ? 'S' : 'T'}${r + (i % nr)}`, sv]);
           // 図番の頭が複数(26-16 EB1・EB2・EB3 を一緒に)のときは鍵が図番そのもの、1つのときは番号
