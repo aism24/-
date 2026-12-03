@@ -232,7 +232,8 @@
       [1, -1].forEach(sgn => {
         const xb = cx - sgn * db * sx / 2, xt = cx - sgn * dt * sx / 2;
         x.setLineDash([]); x.lineWidth = 1; x.beginPath(); x.moveTo(xb, y); x.lineTo(xt, ytop); x.stroke();
-        x.setLineDash([3, 2]); x.lineWidth = 0.7; x.beginPath(); x.moveTo(xb + sgn * tw, y); x.lineTo(xt + sgn * tw, ytop); x.stroke();
+        // 内側の線: 角形は管の内面(見えない)なので破線。BH はフランジの内面(見える)なので実線(2026-12-03 ユーザー指示)
+        x.setLineDash(isBH ? [] : [3, 2]); x.lineWidth = isBH ? 1 : 0.7; x.beginPath(); x.moveTo(xb + sgn * tw, y); x.lineTo(xt + sgn * tw, ytop); x.stroke();
       });
       y = ytop;
     });
