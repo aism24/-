@@ -125,14 +125,21 @@ def _outline(t, mark, cx, cy):
     return out, cand
 
 
-def _inside(H, x, y, tol=1.0):
-    """外形の内側か(境界上も含む)。外形がへこんでいても正しく判定する(切欠きのある内ダイア等)"""
+def _onedge(H, x, y, tol=1.0):
+    """外形の辺の上か"""
     n = len(H)
-    for i in range(n):   # 境界上
+    for i in range(n):
         ax, ay = H[i]; bx, by = H[(i + 1) % n]
         L2 = (bx - ax) ** 2 + (by - ay) ** 2 or 1
         u = max(0, min(1, ((x - ax) * (bx - ax) + (y - ay) * (by - ay)) / L2))
         if math.hypot(ax + u * (bx - ax) - x, ay + u * (by - ay) - y) <= tol: return True
+    return False
+
+
+def _inside(H, x, y, tol=1.0):
+    """外形の内側か(境界上も含む)。外形がへこんでいても正しく判定する(切欠きのある内ダイア等)"""
+    n = len(H)
+    if _onedge(H, x, y, tol): return True
     c = False            # 内側(交差数)
     for i in range(n):
         ax, ay = H[i]; bx, by = H[i - 1]
@@ -164,13 +171,23 @@ def summary(r):
 
 def write_svg(r, out):
     t, mark, H, cand, cx, cy = r["t"], r["mark"], r["H"], r["cand"], r["cx"], r["cy"]
-    keep_lines = [l for l in cand if _inside(H, l.x1, l.y1) and _inside(H, l.x2, l.y2) and l.length >= 60]
+    # 描く線は CAD の見た目と同じものだけ(2026-12-03 ユーザー指示「CADのようにスッキリ」):
+    #   ①外形の辺に沿った線(両端と真ん中が辺の上) ②柱の外面・内面の線(縦・横で、真ん中が柱の中心の縦・横の線の上)。
+    #   次は描かない(以前は中の線を全部描いていた):
+    #   ・角の丸み(円弧)の両端を結んだ弦(_Chord。外形をたどるための線で、円弧そのものは別に描く。角に斜めの線が出ていた)
+    #   ・図面の矢印の印(63〜67mm の「く」の字)・引き出し線(26-12 1C-26 ODY34H のL字、26-14 ADF1A・ADF5・ADF9)
+    #   ・角と角を結ぶ×(26-14 N1C-8 ADF6・ADF11)
+    inner = [l for l in cand if not isinstance(l, _Chord) and _inside(H, l.x1, l.y1) and _inside(H, l.x2, l.y2) and l.length >= 60]
+    edge = lambda l: all(_onedge(H, x, y) for x, y in ((l.x1, l.y1), (l.x2, l.y2), ((l.x1 + l.x2) / 2, (l.y1 + l.y2) / 2)))
+    ring = lambda l: (abs(l.y2 - l.y1) < 0.5 and abs((l.x1 + l.x2) / 2 - cx) < 5) or (abs(l.x2 - l.x1) < 0.5 and abs((l.y1 + l.y2) / 2 - cy) < 5)
+    keep_lines = [l for l in inner if edge(l) or ring(l)]
     keep_arcs = []
     for a in t.arcs:
         if a.r < 300 and _inside(H, a.cx, a.cy) and math.hypot(a.cx - cx, a.cy - cy) < R:
             ang = arc_angles(t, a)
             if ang is None:
-                if all(_inside(H, a.cx + dx, a.cy + dy) for dx, dy in ((a.r, 0), (-a.r, 0), (0, a.r), (0, -a.r))):
+                # 半径15未満の丸は穴ではなく図面の印(引き出し線の端・中心の点 r11。26-12 ODY34H・26-14 ADF11)。描かない
+                if a.r >= 15 and all(_inside(H, a.cx + dx, a.cy + dy) for dx, dy in ((a.r, 0), (-a.r, 0), (0, a.r), (0, -a.r))):
                     keep_arcs.append((a, None))
             else:
                 keep_arcs.append((a, ang))
@@ -200,9 +217,7 @@ def write_svg(r, out):
             p1 = P(a.cx + a.r * math.cos(a1), a.cy + a.r * math.sin(a1))
             p2 = P(a.cx + a.r * math.cos(a2), a.cy + a.r * math.sin(a2))
             o.append(f'<path d="M{p1[0]:.1f},{p1[1]:.1f} A{a.r:.1f},{a.r:.1f} 0 {1 if sweep > math.pi else 0} 0 {p2[0]:.1f},{p2[1]:.1f}"/>')
-    for (x1, y1, x2, y2) in ((cx - half + 40, cy, cx + half - 40, cy), (cx, cy - half + 40, cx, cy + half - 40)):   # 中心線(柱の内側だけ)
-        (a, b), (c, d) = P(x1, y1), P(x2, y2)
-        o.append(f'<line x1="{a:.1f}" y1="{b:.1f}" x2="{c:.1f}" y2="{d:.1f}" stroke-width="3"/>')
+    # 中心線(十字)と左下の X・Y の矢印は描かない(CAD の板の絵に無い線。2026-12-03 ユーザー指示「CADのようにスッキリ」)
     o.append('</g>')
     fs = 120
     def dim_h(xa, xb, y, txt, anchor):
@@ -224,13 +239,6 @@ def write_svg(r, out):
         e, f = P(xd, yy)
         o.append(f'<line x1="{e-25:.1f}" y1="{f:.1f}" x2="{e+25:.1f}" y2="{f:.1f}" stroke="black" stroke-width="3"/>')
     o.append(f'<text transform="translate({a-20:.1f},{(b+d)/2:.1f}) rotate(-90)" font-size="{fs}" font-family="MS Gothic" text-anchor="middle">{fmt(dt)}</text>')
-    ox, oy = P(minx - 150, miny - 20)   # X・Y の矢印(左下)
-    L = 220
-    o.append(f'<g stroke="black" stroke-width="4" fill="none"><polyline points="{ox:.1f},{oy-L:.1f} {ox:.1f},{oy:.1f} {ox+L:.1f},{oy:.1f}"/>'
-             f'<polyline points="{ox-18:.1f},{oy-L+35:.1f} {ox:.1f},{oy-L:.1f} {ox+18:.1f},{oy-L+35:.1f}"/>'
-             f'<polyline points="{ox+L-35:.1f},{oy-18:.1f} {ox+L:.1f},{oy:.1f} {ox+L-35:.1f},{oy+18:.1f}"/></g>')
-    o.append(f'<text x="{ox-60:.1f}" y="{oy-L+60:.1f}" font-size="{fs}" font-family="MS Gothic">X</text>')
-    o.append(f'<text x="{ox+L+10:.1f}" y="{oy+25:.1f}" font-size="{fs}" font-family="MS Gothic">Y</text>')
     o.append('</svg>')
     r["svg"] = "\n".join(o)          # ブラウザ版はファイルに書かず文字で受け取る(out=None)
     if out: open(out, "w", encoding="utf-8").write(r["svg"])
