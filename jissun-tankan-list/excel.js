@@ -144,6 +144,7 @@
   }
 
   const clone = o => JSON.parse(JSON.stringify(o || {}));
+  const colName = n => { let s = ''; for (; n > 0; n = Math.floor((n - 1) / 26)) s = String.fromCharCode(65 + (n - 1) % 26) + s; return s; };   // 22 → V、25 → Y、28 → AB
   const isPlaceholder = v => typeof v === 'string' && v.includes('{');
   function copyRows(tpl, merges, src, n, ws, dst, styleOnly) {
     for (let i = 0; i < n; i++) {
@@ -442,7 +443,7 @@
         res.floors[fl].some(g => (g.bhdia || []).some(d => dflt !== null && (d.ox !== dflt || d.oy !== dflt)));
       put(ws, 'R1', '●シーム方向：' + (seamEx ? '特記外 ' : '') + sdef); put(ws, 'R2', '●ダイア出寸法：' + (diaEx ? '特記外 ' : '') + (dflt === null ? '' : dflt));
       put(ws, 'W1', '');   // 工場名は出さない(2026-12-03 ユーザー指示。以前は「鳥取工場」等)
-      let r = 3, acc = 0;
+      let r = 3, acc = 0, linkGroups = 0;
       for (const [gi, g] of res.floors[fl].entries()) {
         prog(`Excelを作っています…\n${fl} ${g.members[0] ? g.members[0].sym : ''}`, 0.05 + 0.85 * done / Math.max(nAll, 1)); done++;
         // 表のサイズ・コラム長さは上の区間から書く(2026-11-26 ユーザー指示「上=テーパー、下=ストレート」、全部の工事)。b.segs は下→上なので逆に
@@ -453,6 +454,24 @@
         const size2 = tns === 3 && sizes.length === 2, ns = size2 ? 2 : tns;
         const e = segs.length > 3 ? 1 : 0;   // コラム長さが4つある柱(次の行のJまで使う)は1行足す(提出済みExcelと同じ。板の見出しと重ならないように)
         const h = ns + 13 + e;
+        // 柱符号が13本以上の表(2026-12-04 ユーザー指示): 同じ表(同じ「2F-3」・同じ短管の絵)を段に分けて続けて書く。
+        //   上の段 = 柱符号だけを R→S→T→U の順に縦に詰める(1段に 表の行数×4 本まで。入らなければ同じ表をもう1段)。台数・重量は1段目に全部
+        //   下の段 = コメントだけ(PL形状注意などの絵・柱符号つきの←シーム方向・←ダイア出寸法)。台数・合計重量は空欄。コメントが無い表は作らない
+        //   12本以下の表は今までどおり(R・S の2列、コメントも同じ段)
+        const nm = g.members.length;
+        const posP = platePos(b.plates.length, b);
+        const hasNote = b.plates.some((_, k) => k < posP.length && outs[gi][k] !== null && dflt !== null && outs[gi][k] !== dflt);
+        const seamDiff = g.members.filter(mb => { const sv = seam[mb.dwg]; return sv && sdef && sv !== sdef; });
+        const hasPic = (g.odd || []).length > 0 || (g.bhdia || []).length > 0;
+        const plan = [];
+        if (nm <= 12) plan.push({ kind: 'all', names: g.members });
+        else {
+          for (let i = 0; i < nm; i += h * 4) plan.push({ kind: 'names', names: g.members.slice(i, i + h * 4) });
+          if (hasNote || seamDiff.length || hasPic) plan.push({ kind: 'notes', names: [] });
+        }
+        const r0 = r;
+        plan.forEach((p, k) => { p.r = r0 + k * h; });
+        for (const [bi, blk] of plan.entries()) {
         if (acc && acc + h > PAGE_ROWS) { ws.getRow(r - 1).addPageBreak(); acc = 0; }
         acc += h;
         if (size2) {
@@ -534,26 +553,40 @@
         // 柱符号(R列に縦に。7つ目からS列)と、大組図を開くリンク(V=図面番号・W=A付き図面番号・X=製品名。柱符号1つにつき1行)
         // 板の行(R列)に出寸法を書く柱は、柱符号を板の行より上に収める(入らなければ R・S の2列。提出済みExcelの 2CCY4CX1 3階と同じ)
         const seamNotes = [];   // [セル, 向き] 柱符号の右
-        const nm = g.members.length, room = rr + 2 + e - r;
-        const two = nm > 6 || (notes.length > 0 && nm > room);
-        const nr = two ? (nm > 6 ? 6 : Math.ceil(nm / 2)) : nm;   // 1列の行数
+        const mem = blk.names, room = rr + 2 + e - r;
+        let nr = 0;   // 柱符号(または柱符号つきの←シーム方向)の1列の行数
         // 柱符号の文字の書式は、置く行・列に関係なくひな形の R3 と同じ(2026-12-03 ユーザー指示)。
         //   以前はひな形のそのセルの書式のままで、R22・R24(赤・左詰め)、R9・T9(赤)、S列(9ポイント)、S9・S22(ＭＳ Ｐゴシック11)等に当たると書式が違っていた。罫線はそのまま
         const r3 = tpl.getRow(3).getCell(18);
-        g.members.forEach((mb, i) => {
-          const sa = `${i < nr ? 'R' : 'S'}${r + (i % nr)}`;
-          put(ws, sa, mb.sym);
-          { const sc = ws.getCell(sa); sc.font = clone(r3.font); sc.alignment = clone(r3.alignment); }
-          const sv = seam[mb.dwg];
-          if (sv && sdef && sv !== sdef) seamNotes.push([`${i < nr ? 'S' : 'T'}${r + (i % nr)}`, sv]);
-          // 図番の頭が複数(26-16 EB1・EB2・EB3 を一緒に)のときは鍵が図番そのもの、1つのときは番号
-          const no = mb.dwg in res.files.full ? mb.dwg : mb.dwg.split('-').pop(), fn = res.files.full[no], fa = res.files.sec[no];
-          linkCell(ws, `V${r + i}`, mb.dwg, fn ? link(fn) : '');
-          // 断面図が立面図と同じファイルの中にある工事(26-16。A付きのファイルが1つも無い)は W列を空ける
-          if (fa || Object.keys(res.files.sec).length) linkCell(ws, `W${r + i}`, mb.dwg + 'A', fa ? link(fa) : '');
-          linkCell(ws, `X${r + i}`, mb.sym, fn ? link(fn) : '');
-        });
-        put(ws, `O${f2}`, { formula: two ? `COUNTA(R${r}:S${r + nr - 1})` : `COUNTA(R${r}:R${r + Math.max(nm, 1) - 1})`, result: nm });
+        const symCell = (sa, v) => { put(ws, sa, v); const sc = ws.getCell(sa); sc.font = clone(r3.font); sc.alignment = clone(r3.alignment); };
+        if (blk.kind === 'all') {
+          const two = mem.length > 6 || (notes.length > 0 && mem.length > room);
+          nr = two ? (mem.length > 6 ? 6 : Math.ceil(mem.length / 2)) : mem.length;
+          mem.forEach((mb, i) => {
+            symCell(`${i < nr ? 'R' : 'S'}${r + (i % nr)}`, mb.sym);
+            const sv = seam[mb.dwg];
+            if (sv && sdef && sv !== sdef) seamNotes.push([`${i < nr ? 'S' : 'T'}${r + (i % nr)}`, sv]);
+          });
+          put(ws, `O${f2}`, { formula: two ? `COUNTA(R${r}:S${r + nr - 1})` : `COUNTA(R${r}:R${r + Math.max(mem.length, 1) - 1})`, result: mem.length });
+        } else if (blk.kind === 'names') {
+          // R→S→T→U の順に縦に。列は要るだけ使い、1列の行数は 本数÷列数 の切り上げ
+          const nc = Math.ceil(mem.length / h);
+          nr = Math.ceil(mem.length / nc);
+          mem.forEach((mb, i) => symCell(`${'RSTU'[Math.floor(i / nr)]}${r + (i % nr)}`, mb.sym));
+          // 台数は1段目に全部(柱符号の段の R〜U をまとめて数える)。2段目からは空欄
+          put(ws, `O${f2}`, bi === 0 ? { formula: 'COUNTA(' + plan.filter(p => p.kind === 'names').map(p => `R${p.r}:U${p.r + h - 1}`).join(',') + ')', result: nm } : null);
+        } else {
+          // コメントの段: 柱符号は書かず、特記外と違う柱だけ「柱符号 ←シーム方向：…」を上から1行ずつ(赤字・ＭＳ Ｐ明朝 9・左詰め。今までの←シーム方向と同じ書式)
+          seamDiff.forEach((mb, j) => {
+            const c = ws.getCell(`R${r + j}`);
+            c.value = `${mb.sym} ←シーム方向：${seam[mb.dwg]}`;
+            c.font = { name: 'ＭＳ Ｐ明朝', size: 9, color: { argb: 'FFFF0000' } };
+            c.alignment = { horizontal: 'left', vertical: 'middle' };
+          });
+          nr = seamDiff.length;
+          put(ws, `O${f2}`, null);
+        }
+        if (blk.kind === 'names') notes.length = 0;   // 柱符号の段には←ダイア出寸法を書かない(コメントの段に書く)
         for (const [addr, sv] of seamNotes) {   // 赤字・ＭＳ Ｐ明朝 9(提出済みExcelと同じ)。右のセルが空いているときだけ
           const c = ws.getCell(addr);
           if (c.value) continue;
@@ -568,7 +601,7 @@
           c.font = { name: 'ＭＳ Ｐ明朝', size: 10, color: { argb: 'FFFF0000' } };
           c.alignment = { horizontal: 'left', vertical: 'middle' };
         }
-        put(ws, `Q${f2}`, { formula: `Q${f1}*O${f2}`, result: r2(sumQ * nm) });
+        put(ws, `Q${f2}`, blk.kind === 'all' || bi === 0 ? { formula: `Q${f1}*O${f2}`, result: r2(sumQ * nm) } : null);
         // PL形状注意(odd は下→上)。番号は提出済みExcelと同じ: ①=いちばん下の板、②③…=その上の板の順
         //   置き場所: 1枚=T列 / 2枚=①R・②T(同じ高さ) / 3枚以上=①R(下段)・②T(上段)・③T(下段)・④R(上段)
         // BH柱: 板は出寸法に関係なく必ず「ダイア出寸法注意」の絵(同じ出寸法の板は1枚の絵にまとめ、※は全部の板に)。
@@ -581,6 +614,7 @@
           if (bseen[k]) { bseen[k].marks.push(d.mark); continue; }
           odd.push(bseen[k] = { mark: d.mark, marks: [d.mark], svg: d.svg, title: 'ダイア出寸法注意' });
         }
+        if (blk.kind === 'names') odd.length = 0;   // 柱符号の段には絵を置かない(コメントの段に置く)
         // 置く行(q=絵の1行目。見出しは q-1)。2026-11-26 ユーザー指示: 1・2枚は大きめに、3枚以上ははみ出さない・絵どうしも重ねない。
         //   R〜U 列に字がある行(柱符号・←シーム方向・←ダイア出寸法)より下に置く(字は右の空いたセルにはみ出して見えるので R〜U をまとめて見る)
         const lastRow = r + h - 1;
@@ -630,6 +664,26 @@
           ws.addImage(id, { tl: { col: 3, row: rr + 1 + e }, br: { col: 13, row: f1 - 1 }, editAs: 'oneCell' });
         }
         r += h;
+        }   // 段ごと
+        // 大組図を開くリンク(V=図面番号・W=A付き図面番号・X=製品名。柱符号1つにつき1行)。この表の段の行の中に書き、
+        //   入りきらない分は右の Y〜AA、AB〜AD…に続ける(2026-12-04 ユーザー指示。以前は表の行を超えて次の表の行にはみ出していた)
+        const H = plan.length * h;
+        g.members.forEach((mb, i) => {
+          const k = Math.floor(i / H), q = r0 + (i % H), cv = 22 + 3 * k;
+          linkGroups = Math.max(linkGroups, k);
+          // 図番の頭が複数(26-16 EB1・EB2・EB3 を一緒に)のときは鍵が図番そのもの、1つのときは番号
+          const no = mb.dwg in res.files.full ? mb.dwg : mb.dwg.split('-').pop(), fn = res.files.full[no], fa = res.files.sec[no];
+          linkCell(ws, colName(cv) + q, mb.dwg, fn ? link(fn) : '');
+          // 断面図が立面図と同じファイルの中にある工事(26-16。A付きのファイルが1つも無い)は W列を空ける
+          if (fa || Object.keys(res.files.sec).length) linkCell(ws, colName(cv + 1) + q, mb.dwg + 'A', fa ? link(fa) : '');
+          linkCell(ws, colName(cv + 2) + q, mb.sym, fn ? link(fn) : '');
+        });
+      }
+      // リンクの列を右に足したときは、見出し(1・2行目)と幅も V〜X と同じに
+      for (let k = 1; k <= linkGroups; k++) for (let j = 0; j < 3; j++) {
+        const cn = colName(22 + 3 * k + j);
+        ws.getColumn(22 + 3 * k + j).width = 15;
+        [1, 2].forEach(q => { const s = ws.getCell(colName(22 + j) + q), d = ws.getCell(cn + q); d.value = s.value; d.style = clone(s.style); });
       }
       ws.pageSetup.printArea = `B1:U${r - 1}`;
       ws.pageSetup.printTitlesRow = '1:2';
