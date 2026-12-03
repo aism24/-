@@ -1007,8 +1007,9 @@ def bh_dia(b, DIM):
 
 def _bh_svg(w, l, H, B, tw, tf, ox, oy):
     """板(横 w・縦 l)の中にBH(フランジ幅 B が横、せい H が縦)。上に横の出寸法、左に縦の出寸法(提出済みExcelの絵と同じ向き)"""
-    M = 300
-    vx0, vx1, vy0, vy1 = -w / 2 - M, w / 2 + 80, -l / 2 - 80, l / 2 + M
+    # 左下の X/Y の矢印は、左の寸法(下の出寸法の数字)より左・板の下の外に置く(重ならないように。2026-12-03 ユーザー指示)
+    M, MB = 380, 230
+    vx0, vx1, vy0, vy1 = -w / 2 - M, w / 2 + 80, -l / 2 - MB, l / 2 + 300
     W, Hh = vx1 - vx0, vy1 - vy0
     P = lambda x, y: (x - vx0, vy1 - y)
     fmt = lambda v: f"{v:.1f}".rstrip("0").rstrip(".")
@@ -1046,8 +1047,9 @@ def _bh_svg(w, l, H, B, tw, tf, ox, oy):
     xd = -w / 2 - 90
     dim(xd, H / 2, xd, l / 2, fmt(oy), True)
     dim(xd, -l / 2, xd, -H / 2, fmt(oy), True)
-    ox_, oy_ = P(-w / 2 - 150, -l / 2 - 20)
-    L = 220
+    # 原点: 左の寸法の数字(縦書き、x = 左端−110〜−230)より左、板の下端より110下。矢印の長さ160
+    ox_, oy_ = P(-w / 2 - 270, -l / 2 - 110)
+    L = 160
     o.append(f'<g stroke="black" stroke-width="4" fill="none"><polyline points="{ox_:.1f},{oy_-L:.1f} {ox_:.1f},{oy_:.1f} {ox_+L:.1f},{oy_:.1f}"/>'
              f'<polyline points="{ox_-18:.1f},{oy_-L+35:.1f} {ox_:.1f},{oy_-L:.1f} {ox_+18:.1f},{oy_-L+35:.1f}"/>'
              f'<polyline points="{ox_+L-35:.1f},{oy_-18:.1f} {ox_+L:.1f},{oy_:.1f} {ox_+L-35:.1f},{oy_+18:.1f}"/></g>')
