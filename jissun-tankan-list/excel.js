@@ -416,7 +416,7 @@
     for (const fl of floors) {
       const ws = out.addWorksheet(fl, { pageSetup: clone(tpl.pageSetup), views: clone(tpl.views), properties: clone(tpl.properties), headerFooter: clone(tpl.headerFooter) });
       for (let c = 1; c <= NCOL; c++) { const w = tpl.getColumn(c).width; if (w) ws.getColumn(c).width = w; }
-      ['V', 'W', 'X'].forEach(c => { ws.getColumn(c).width = 13; });   // リンクの列(図面番号・A付き図面番号・製品名)は幅13
+      ['V', 'W', 'X'].forEach(c => { ws.getColumn(c).width = 15; });   // リンクの列(図面番号・A付き図面番号・製品名)は幅15(2026-12-03 ユーザー指示。以前は13)
       copyRows(tpl, merges, 1, 2, ws, 1);
       const f0 = clone(ws.getCell('V2').font);   // 見出し V1:X2 の文字は V2 と同じに(セルごとに別のオブジェクト)
       [1, 2].forEach(q => ['V', 'W', 'X'].forEach(c => { ws.getCell(`${c}${q}`).font = Object.keys(f0).length ? clone(f0) : { name: 'Calibri', size: 11, family: 2 }; }));
@@ -441,7 +441,7 @@
       const diaEx = Object.keys(cnt).length > 1 ||   // BH柱の「ダイア出寸法注意」の絵も違う所に数える(2節 4・5階の正解は「特記外 30」)
         res.floors[fl].some(g => (g.bhdia || []).some(d => dflt !== null && (d.ox !== dflt || d.oy !== dflt)));
       put(ws, 'R1', '●シーム方向：' + (seamEx ? '特記外 ' : '') + sdef); put(ws, 'R2', '●ダイア出寸法：' + (diaEx ? '特記外 ' : '') + (dflt === null ? '' : dflt));
-      put(ws, 'W1', factory ? factory + '工場' : '');
+      put(ws, 'W1', '');   // 工場名は出さない(2026-12-03 ユーザー指示。以前は「鳥取工場」等)
       let r = 3, acc = 0;
       for (const [gi, g] of res.floors[fl].entries()) {
         prog(`Excelを作っています…\n${fl} ${g.members[0] ? g.members[0].sym : ''}`, 0.05 + 0.85 * done / Math.max(nAll, 1)); done++;
