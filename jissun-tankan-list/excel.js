@@ -465,6 +465,13 @@
         if (e) copyRows(tpl, merges, proto.top + tns, 1, ws, r + ns + 1, true);   // 足した行(書式だけ。結合の中の値を写さない)
         copyRows(tpl, merges, proto.top + tns + 1, 12, ws, r + ns + 1 + e);     // 板の見出し〜合計
         const rr = r + ns, f1 = rr + 11 + e, f2 = rr + 12 + e;
+        // 短管の絵を貼る所(D〜N列 × 板の見出し〜合計の行)は白で塗る。ひな形はところどころ塗りが抜けていて、
+        //   絵(背景は透明)の後ろに Excel の枠線が少しだけ見えていた(2026-12-03 ユーザー指摘「鼻と口だけ見えるようで怖い」)
+        const white = clone(tpl.getRow(PROTO[1].top + 3).getCell(4).fill);
+        for (let q = rr + 1 + e; q <= f1; q++) for (let c = 4; c <= 14; c++) {
+          const cl = ws.getRow(q).getCell(c);
+          if (!cl.fill || cl.fill.type !== 'pattern' || cl.fill.pattern !== 'solid') cl.fill = clone(white);
+        }
         if (e) {
           // コラム長さが4つ(足した行がある)表: 表の番号(A・B:C)は足した行まで、「コラム長さ」(D:I)は2行で結合(2026-11-26 ユーザー指示。見やすく)
           [`A${r}:A${rr}`, `B${r}:C${rr}`, `D${rr}:I${rr}`, `D${rr + 1}:I${rr + 1}`].forEach(a => { try { ws.unMergeCells(a); } catch (er) { /* 結合なし */ } });
