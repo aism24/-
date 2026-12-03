@@ -79,7 +79,8 @@
   function plateInfo(m, t, verify) {
     const v = verify[m];
     if (!v) return { t, w: null, ng: true };
-    return { t: v.t_csv && v.t_csv.length ? v.t_csv[0] : v.t_dwg, w: v.weight, ng: !v.ok };
+    // 黄色: 重量が手配書のグロスでない(図面から計算した値)とき。枚数が足りないだけの板は手配書のグロスなので黄色にしない(2026-12-03 ユーザー指示)
+    return { t: v.t_csv && v.t_csv.length ? v.t_csv[0] : v.t_dwg, w: v.weight, ng: v.w_csv === undefined ? !v.ok : !v.w_csv };
   }
   // 柱1本の重量(短管+板)。画面の表と Excel の合計で同じ
   function groupWeight(g, verify) {
@@ -628,26 +629,35 @@
     ps.addRow(pr.header); pr.rows.forEach(row => ps.addRow(row.map(v => String(v))));
     ps.getRow(1).font = { bold: true };
     pr.header.forEach((hd, i) => { ps.getColumn(i + 1).width = Math.min(40, Math.max(8, String(hd).length * 2 + 2)); });
-    // 照合シート: ①図面から計算 ②手配書と照合 ③転記した重量
+    // 照合シート(2026-12-03 ユーザー指示で作り直し): 図面で使っている板だけを、図面と手配を並べて比べる。
+    //   板マーク|図面板厚|手配板厚|図面形状|手配形状|図面枚数|手配枚数|残数|注文番号|注文者|判定
+    //   残数 = 手配枚数 − 図面枚数。プラスはほかの図面の分(問題なし)、マイナスだけ不足。
+    //   食い違うセル(板厚・形状・枚数・手配書に無い)と判定は黄色・赤太文字。重量の食い違いは判定だけ(重量の列は無い)
     const vs = out.addWorksheet('照合');
-    const hd = ['板マーク', '図面 板厚', '図面 外形(短辺)', '図面 外形(長辺)', '①図面から計算した重量', '図面 使用枚数',
-      '手配 板厚', '手配 縦×横', '手配 枚数', '手配 ネット(1枚)', '手配 グロス(1枚)', '注文', '②照合', '③Excelに転記した重量', '注文者'];
+    const hd = ['板マーク', '図面板厚', '手配板厚', '図面形状', '手配形状', '図面枚数', '手配枚数', '残数', '注文番号', '注文者', '判定'];
     vs.addRow(hd); vs.getRow(1).font = { bold: true };
-    // O列 注文者: キャッシュの注文番号リスト(GAS が工事で絞って返す [発注番号, 作成者])から、L列の注文と同じ順に引く。
-    // リストに無い注文・作成者が空の注文は出さない(2026-12-02 ユーザー指示)。
-    // 同じ注文者は1つにまとめ、違う注文者はアンダーバーでつなぐ(2026-12-03 ユーザー指示。例「A」「A_B」)
+    // 注文者: キャッシュの注文番号リスト(GAS が工事で絞って返す [発注番号, 作成者])から引く。
+    // リストに無い注文・作成者が空の注文は出さない(2026-12-02 ユーザー指示)。同じ注文者は1つ、違う注文者はアンダーバーでつなぐ(2026-12-03)
     const who = new Map((args.chumon || []).map(([no, n]) => [String(no).trim(), String(n || '').trim()]));
     const whoOf = v => [...new Set((v.nos || []).map(no => who.get(no) || '').filter(Boolean))].join('_');
-    // 値が1つなら数値のまま(Excelで計算できるように)。複数あるときだけ「/」でつないだ文字
-    const jn = a => !a || !a.length ? '' : (a.length === 1 && typeof a[0] === 'number' ? a[0] : a.map(String).join('/'));
-    Object.entries(res.verify).forEach(([m, v]) => {
-      const row = vs.addRow([m, v.t_dwg, v.dim ? v.dim[0] : '', v.dim ? v.dim[1] : '', v.calc, v.use,
-        jn(v.t_csv), v.ab ? v.ab.map(([a, b]) => `${a}x${b}`).join('/') : '', v.n,
-        jn(v.net), jn(v.gross), v.files.join(' '),
-        v.ok ? (v.unused ? '図面で使っていない(手配だけ。問題としない)' : v.extra ? `OK(手配の方が${v.extra}枚多い。ほかの図面の分として問題としない)` : 'OK') : '要確認: ' + v.ng.join('; '), v.weight, whoOf(v)].map(x => x === null || x === undefined ? '' : x));
-      if (!v.ok) row.eachCell({ includeEmpty: true }, c => { c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: YEL } }; });
+    // 注文番号: 発注番号(例 11-2-097A)の最後の数字だけ(頭の0を取る。末尾の英字は残す → 97A)。複数の注文はアンダーバーでつなぐ
+    const noOf = v => [...new Set((v.nos || []).map(no => String(no).trim().split('-').pop().replace(/^0+(?=\d)/, '')).filter(Boolean))].join('_');
+    // 値が1つなら数値のまま(Excelで計算できるように)。複数あるときはアンダーバーでつないだ文字
+    const jn = a => !a || !a.length ? '' : (a.length === 1 && typeof a[0] === 'number' ? a[0] : a.map(String).join('_'));
+    const BAD = { fill: { type: 'pattern', pattern: 'solid', fgColor: { argb: YEL } }, font: { bold: true, color: { argb: 'FFFF0000' } } };
+    Object.entries(res.verify).filter(([m, v]) => v.use > 0).forEach(([m, v]) => {   // 図面で使っている板だけ(手配だけの板は出さない)
+      const row = vs.addRow([m, v.t_dwg, jn(v.t_csv), v.dim ? `${v.dim[0]}x${v.dim[1]}` : '', v.ab ? v.ab.map(([a, b]) => `${a}x${b}`).join('_') : '',
+        v.use, v.n || 0, (v.n || 0) - v.use, /^\d+$/.test(noOf(v)) ? +noOf(v) : noOf(v), whoOf(v), v.ok ? 'OK' : v.ng.join('、')].map(x => x === null || x === undefined ? '' : x));
+      const k = new Set(v.kinds || (v.ok ? [] : ['w']));
+      const cols = [];
+      if (k.has('none')) cols.push(1, 6, 7, 8);   // 手配書に無い: 手配枚数 0・残数マイナス
+      if (k.has('t')) cols.push(2, 3);
+      if (k.has('dim')) cols.push(4, 5);
+      if (k.has('n')) cols.push(6, 7, 8);
+      if (!v.ok) cols.push(11);
+      cols.forEach(ci => { const c = row.getCell(ci); c.fill = BAD.fill; c.font = BAD.font; });
     });
-    hd.forEach((h_, i) => { vs.getColumn(i + 1).width = Math.max(10, h_.length * 2); });
+    [10, 9, 9, 13, 13, 9, 9, 7, 12, 14, 60].forEach((w, i) => { vs.getColumn(i + 1).width = w; });
     prog('Excelを保存しています…', 0.97);
     const buf = await out.xlsx.writeBuffer();
     return typeof Blob !== 'undefined' ? new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }) : buf;
