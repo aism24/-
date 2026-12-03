@@ -198,7 +198,7 @@ def write_svg(r, out):
     fmt = lambda v: f"{v:.1f}".rstrip("0").rstrip(".")
     r["text"] = f"{mark}: 中心({cx:.1f},{cy:.1f}) 外形 {maxx-minx:.1f} x {maxy-miny:.1f} 頂点{len(H)} 線{len(keep_lines)} 円弧{len(keep_arcs)} 寸法 左{fmt(dl)} 右{fmt(dr)} 上{fmt(dt)}"
     M = 300  # 寸法と矢印の余白(mm)
-    vx0, vx1, vy0, vy1 = minx - M, maxx + 80, miny - 80, maxy + M
+    vx0, vx1, vy0, vy1 = minx - M, maxx + 80, miny - 230, maxy + M   # 下は X・Y の矢印の分(板の外形より下に置く)
     W, Hh = vx1 - vx0, vy1 - vy0
     P = lambda x, y: (x - vx0, vy1 - y)
     o = [f'<svg xmlns="http://www.w3.org/2000/svg" width="{W/10:.1f}mm" height="{Hh/10:.1f}mm" viewBox="0 0 {W:.1f} {Hh:.1f}">',
@@ -217,7 +217,7 @@ def write_svg(r, out):
             p1 = P(a.cx + a.r * math.cos(a1), a.cy + a.r * math.sin(a1))
             p2 = P(a.cx + a.r * math.cos(a2), a.cy + a.r * math.sin(a2))
             o.append(f'<path d="M{p1[0]:.1f},{p1[1]:.1f} A{a.r:.1f},{a.r:.1f} 0 {1 if sweep > math.pi else 0} 0 {p2[0]:.1f},{p2[1]:.1f}"/>')
-    # 中心線(十字)と左下の X・Y の矢印は描かない(CAD の板の絵に無い線。2026-12-03 ユーザー指示「CADのようにスッキリ」)
+    # 中心線(十字)は描かない(CAD の板の絵に無い線。2026-12-03 ユーザー指示「CADのようにスッキリ」)。X・Y の矢印は残す(下)
     o.append('</g>')
     fs = 120
     def dim_h(xa, xb, y, txt, anchor):
@@ -239,6 +239,17 @@ def write_svg(r, out):
         e, f = P(xd, yy)
         o.append(f'<line x1="{e-25:.1f}" y1="{f:.1f}" x2="{e+25:.1f}" y2="{f:.1f}" stroke="black" stroke-width="3"/>')
     o.append(f'<text transform="translate({a-20:.1f},{(b+d)/2:.1f}) rotate(-90)" font-size="{fs}" font-family="MS Gothic" text-anchor="middle">{fmt(dt)}</text>')
+    # X・Y の矢印(左下)。寸法の数字と重ならないよう、板の外形の左下の外に置く(2026-12-03 ユーザー指示「残して、寸法と重ならないように」)。
+    #   原点は外形の左端より150左・下端より110下。X(上向き)は外形の下端+50まで、Y(右向き)は外形の左端+10まで。
+    #   寸法は上辺の上(横)と左辺の上の方(縦、柱の上面〜外形の上端)だけなので、矢印・X・Y の字とは重ならない。
+    #   以前は原点が下端の20下で、Y の字が外形の下の線に重なり、絵の下で切れていた
+    Lx, Ly = 160, 160
+    ox, oy = P(minx - 150, miny - 110)
+    o.append(f'<g stroke="black" stroke-width="4" fill="none"><polyline points="{ox:.1f},{oy-Lx:.1f} {ox:.1f},{oy:.1f} {ox+Ly:.1f},{oy:.1f}"/>'
+             f'<polyline points="{ox-18:.1f},{oy-Lx+35:.1f} {ox:.1f},{oy-Lx:.1f} {ox+18:.1f},{oy-Lx+35:.1f}"/>'
+             f'<polyline points="{ox+Ly-35:.1f},{oy-18:.1f} {ox+Ly:.1f},{oy:.1f} {ox+Ly-35:.1f},{oy+18:.1f}"/></g>')
+    o.append(f'<text x="{ox-25:.1f}" y="{oy-Lx+40:.1f}" font-size="{fs}" font-family="MS Gothic" text-anchor="end">X</text>')
+    o.append(f'<text x="{ox+Ly+15:.1f}" y="{oy+40:.1f}" font-size="{fs}" font-family="MS Gothic">Y</text>')
     o.append('</svg>')
     r["svg"] = "\n".join(o)          # ブラウザ版はファイルに書かず文字で受け取る(out=None)
     if out: open(out, "w", encoding="utf-8").write(r["svg"])
