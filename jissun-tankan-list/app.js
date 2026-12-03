@@ -5,7 +5,7 @@
 // GAS のウェブアプリ URL(スプレッドシート「短管リスト」の gas/Code.gs をデプロイしたもの)
 const GAS_URL = 'https://script.google.com/macros/s/AKfycbziB1nE6QDN_ADEwtrSo6o3WE06uqIgvRLdpQ1JJqhY35Vj_Btk7TIJ_xvpkw1zfHYHTQ/exec';
 const PYODIDE_URL = 'https://cdn.jsdelivr.net/pyodide/v0.26.4/full/pyodide.js';   // tdf-master-web と同じ版
-const PY_FILES = ['tdf_binary.py', 'plate.py', 'tankan_core.py'], PY_VER = '20261203f';
+const PY_FILES = ['tdf_binary.py', 'plate.py', 'tankan_core.py'], PY_VER = '20261203g';
 const LS_KEY = 'jissun-tankan-list:last';
 const LS_SETTINGS = 'jissun-tankan-list:settings';
 
@@ -459,7 +459,7 @@ async function showReadNotes() {
   if (unread.length) msg.push('読めなかった図面:\n' + unread.join('\n'));
   if (r.mat_ng && r.mat_ng.length) msg.push(`材質の印を読めなかった柱(材質は空欄・黄色。図面で確かめてください):\n` + r.mat_ng.join('\n'));
   const ng = Object.entries(r.verify).filter(([m, v]) => !v.ok);
-  if (ng.length) msg.push(`手配書と合わない板(${ng.length}種類。重量は図面から計算した値で黄色):\n` + ng.map(([m, v]) => `${m}: ${v.ng.join('; ')}`).join('\n'));
+  if (ng.length) msg.push(`手配書と合わない板(${ng.length}種類。Excel の照合シートの判定と同じ。重量が手配書のグロスでない板は短管リストの重量が黄色):\n` + ng.map(([m, v]) => `${m}: ${v.ng.join('; ')}`).join('\n'));
   const noLink = state.files.filter(it => !it.path).length;
   if (noLink) msg.push(`リンクを付けられないTDFが ${noLink} 個あります(選んだサーバーの「①進行中工事」の中のファイルではないため)。`);
   if (msg.length) { const body = msg.join('\n\n'); await notice('確認が必要なこと', body, true, () => downloadNoticeExcel('確認が必要なこと', body)); }

@@ -940,22 +940,29 @@ def verify(blocks, checks, header, order_rows, setsu):
         c, o = meas.get(m), order.get(m)
         t_d = c and c["t_dwg"]; dim = c and c["dim"]
         calc = round(t_d * dim[0] * dim[1] * 7.85e-6, 1) if (t_d and dim) else None   # ①図面から計算(外接長方形=グロス)
-        ng = []
-        if not o: ng.append("手配書に無い")
+        ng, kinds = [], []   # 判定の文と、食い違いの種類(照合シートで色を付けるセル): none/t/dim/n/w
+        nf = lambda v: ("%g" % v) if isinstance(v, float) else str(v)
+        jn = lambda a: "_".join(nf(v) for v in a)
+        if not o: ng.append("手配書に無い"); kinds.append("none")
         # 手配書にあるが図面で使っていない板は問題にしない(大組図が未完成・別フォルダの図面・中止の板がありうる。ユーザー指示 2026-11-25)。
         # 図面にあるのに手配が無い・枚数が違うものは問題として出す
         unused = bool(o) and not use.get(m)
         if o and c and not unused:
-            if len(o["t"]) > 1 or (t_d and t_d not in o["t"]): ng.append(f"板厚 図面{t_d}/手配{sorted(o['t'])}")
-            if dim and not any(abs(dim[0] - a) <= 1 and abs(dim[1] - b) <= 1 for a, b in o["ab"]): ng.append(f"寸法 図面{dim}/手配{sorted(o['ab'])}")
+            if len(o["t"]) > 1 or (t_d and t_d not in o["t"]): ng.append(f"板厚が違う(図面{nf(t_d)}・手配{jn(sorted(o['t']))})"); kinds.append("t")
+            if dim and not any(abs(dim[0] - a) <= 1 and abs(dim[1] - b) <= 1 for a, b in o["ab"]):
+                ng.append(f"形状が違う(図面{nf(dim[0])}x{nf(dim[1])}・手配{'_'.join(nf(a) + 'x' + nf(b) for a, b in sorted(o['ab']))})"); kinds.append("dim")
             # 手配の方が多い=ほかの図面の分(問題なし)。足りないときだけ問題(ユーザー指示 2026-11-26: 26-16 は WA1・WB2工区をまとめて手配)
-            if use[m] > o["n"]: ng.append(f"枚数が足りない 図面{use[m]}/手配{o['n']}")
-            if len(o["gross"]) > 1: ng.append(f"手配書のグロスが注文ごとに違う{sorted(o['gross'])}")
-            elif calc is not None and abs(calc - next(iter(o["gross"]))) > TOL: ng.append(f"重量 計算{calc}/手配{next(iter(o['gross']))}")
+            if use[m] > o["n"]: ng.append(f"枚数が足りない(図面{use[m]}・手配{o['n']}。{use[m] - o['n']}枚不足)"); kinds.append("n")
+            if len(o["gross"]) > 1: ng.append(f"手配書のグロスが注文ごとに違う({jn(sorted(o['gross']))}kg)"); kinds.append("w")
+            elif calc is not None and abs(calc - next(iter(o["gross"]))) > TOL: ng.append(f"重量が違う(図面から計算{nf(calc)}kg・手配書のグロス{nf(next(iter(o['gross'])))}kg)"); kinds.append("w")
+        # ③短管リストの重量: 板厚・形状・重量が手配書と合えば手配書のグロス(枚数が足りないだけなら手配書のグロスを使う。2026-12-03 ユーザー指示)。
+        #   それ以外は図面から計算した値(Excel で黄色)
+        w_csv = bool(o) and not (set(kinds) - {"n"})
         res[m] = dict(t_dwg=t_d, dim=dim, calc=calc, use=use.get(m, 0),
                       t_csv=sorted(o["t"]) if o else None, ab=sorted(o["ab"]) if o else None, n=o["n"] if o else 0,
                       gross=sorted(o["gross"]) if o else None, net=sorted(o["net"]) if o else None, files=o["files"] if o else [], nos=o["nos"] if o else [],
-                      ok=not ng, ng=ng, unused=unused, extra=(o["n"] - use[m]) if (o and use.get(m) and o["n"] > use[m]) else 0, weight=(next(iter(o["gross"])) if (o and not ng) else calc))   # ③問題なければ手配書のグロス
+                      ok=not ng, ng=ng, kinds=kinds, unused=unused, extra=(o["n"] - use[m]) if (o and use.get(m) and o["n"] > use[m]) else 0,
+                      w_csv=w_csv, weight=(next(iter(o["gross"])) if w_csv else calc))
     return res, dict(header=["ファイル名"] + header[3:], rows=rows)
 
 
