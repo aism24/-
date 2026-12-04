@@ -1519,11 +1519,21 @@ def determine_joints_no_size(tdf: tb.TdfData, y_ref: float, length_value: float,
     # 梁の端の J7207A を選べなかった)。左右どちらかの側に無いときは今までどおり全部から選ぶ
     # (全長の寸法線が離れた位置に描かれた図面。S-1 R1G-14〜16)。
     mid_xr = (lx_r + rx_r) / 2.0
-    ref_y = (ly + ry) / 2.0
+    # 長丸の高さは、長さの基準線からの距離(梁に直角な向き)で比べる。以前は左右の端の平均の高さとの
+    # Yの差で比べていたため、斜め梁では端の近くの継手が上下600の外になった(2026-12-04、K3Ab-2G-22 の
+    # 2GA2Y22。左端の GJ45B が平均の高さから688離れ、左継手が空だった。基準線からは左右とも約226。
+    # ユーザー確認: 左継手は GJ45B)。水平の基準線では今までと同じ値になる。基準線が45°以上傾くとき
+    # (柱の図面を梁モードで読んだときの縦の線)は、今までどおりYの差で比べる。
+    off_theta = theta if abs(math.sin(theta)) < math.sin(math.radians(45.0)) else 0.0
+    ref_yr = (lx * math.sin(off_theta) + ly * math.cos(off_theta)
+              + rx * math.sin(off_theta) + ry * math.cos(off_theta)) / 2.0
+
+    def _off(c) -> float:
+        return abs(c[0] * math.sin(off_theta) + c[1] * math.cos(off_theta) - ref_yr)
     # 梁の端から外へX方向に1500(_JOINT_NEAR_OUT_MAX)より離れた長丸は、基準線の近くにあっても隣の部材の継手と
     # みなし、ここでは数えない(2026-11-13、26-17 D2M2B-12 の D2M2HB100z-2。基準線の近くには右端の
     # 2177外の、隣の D2M2SB24az-3 の BJ24az しか無く、左継手が空・右継手が BJ24az になっていた)
-    near = [c for c in candidates if abs(c[1] - ref_y) <= _JOINT_Y_NEAR
+    near = [c for c in candidates if _off(c) <= _JOINT_Y_NEAR
             and lx_r - _JOINT_NEAR_OUT_MAX <= _rotate_x(c[0], c[1]) <= rx_r + _JOINT_NEAR_OUT_MAX]
     # 梁の端より内側に200以上入った長丸は、その端の継手にしない(2026-11-11、26-17 D1MM2G-01。
     # 右端より559内側にある別の梁の PJ340 を、右端の継手に選んでいた。正しい継手は端の外側に付く)
@@ -1536,9 +1546,9 @@ def determine_joints_no_size(tdf: tb.TdfData, y_ref: float, length_value: float,
         # (端から X方向に1200以内にある長丸だけで高さを比べる。遠くの別の部材の長丸は含めない)
         l_end = [c for c in left_near if abs(_rotate_x(c[0], c[1]) - lx_r) <= _JOINT_END_X]
         r_end = [c for c in right_near if abs(_rotate_x(c[0], c[1]) - rx_r) <= _JOINT_END_X]
-        near_dy = min(abs(c[1] - ref_y) for c in l_end + r_end) if (l_end and r_end) else None
-        ln = [c for c in left_near if near_dy is not None and abs(c[1] - ref_y) <= near_dy + _JOINT_LEVEL_TOL]
-        rn = [c for c in right_near if near_dy is not None and abs(c[1] - ref_y) <= near_dy + _JOINT_LEVEL_TOL]
+        near_dy = min(_off(c) for c in l_end + r_end) if (l_end and r_end) else None
+        ln = [c for c in left_near if near_dy is not None and _off(c) <= near_dy + _JOINT_LEVEL_TOL]
+        rn = [c for c in right_near if near_dy is not None and _off(c) <= near_dy + _JOINT_LEVEL_TOL]
         if ln and rn:
             left_near, right_near = ln, rn
         left_pool, right_pool = left_near, right_near
@@ -1559,7 +1569,7 @@ def determine_joints_no_size(tdf: tb.TdfData, y_ref: float, length_value: float,
             return None, None, None
         # X方向の近さが同じ(上の図と下の図で同じ位置に描かれた長丸)なら、基準線に近い高さのものを選ぶ
         # (2026-11-13、26-17 D2M2B-12 の D2M2HB100z-2)
-        c = min(pool, key=lambda c: (round(abs(_rotate_x(c[0], c[1]) - target_xr), 1), abs(c[1] - ref_y)))
+        c = min(pool, key=lambda c: (round(abs(_rotate_x(c[0], c[1]) - target_xr), 1), _off(c)))
         return c
 
     left_cx, left_cy, left_text = _nearest(lx_r, left_pool)
