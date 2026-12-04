@@ -45,8 +45,15 @@ function notice(title, body, lines, download) {
       dl.disabled = true;
       try { await download(); } catch (e) { toast('ダウンロードできませんでした: ' + (e && e.message || e), 'error'); } finally { dl.disabled = false; }
     } : null;
-    $('notice-modal').classList.add('open');
-    $('notice-ok').onclick = () => { $('notice-modal').classList.remove('open'); dl.style.display = 'none'; dl.onclick = null; resolve(); };
+    const m = $('notice-modal');
+    m.classList.add('open');
+    const close = () => { m.classList.remove('open'); m.onpointerdown = m.onclick = null; dl.style.display = 'none'; dl.onclick = null; resolve(); };
+    $('notice-ok').onclick = close;
+    // 案内の外(暗い所)をクリックしても閉じる(OK と同じ。2026-12-04 ユーザー指示)。
+    //   押した所と離した所が両方とも外のときだけ(本文の文字を選ぶつもりで外まで引いたときは閉じない)
+    let downOut = false;
+    m.onpointerdown = e => { downOut = e.target === m; };
+    m.onclick = e => { if (downOut && e.target === m) close(); downOut = false; };
   });
 }
 // 案内の文を Excel(1行=1行。【…】の見出しは太字)にして保存する
@@ -79,6 +86,7 @@ function confirm2(title, body, okLabel, cancelLabel) {
     $('notice-title').textContent = title; $('notice-body').textContent = body;
     $('notice-ok').textContent = okLabel; $('notice-cancel').textContent = cancelLabel; $('notice-cancel').style.display = '';
     $('notice-modal').classList.add('open');
+    $('notice-modal').onpointerdown = $('notice-modal').onclick = null;   // どちらかを選ぶ案内は、外をクリックしても閉じない
     const done = v => { $('notice-modal').classList.remove('open'); $('notice-ok').textContent = 'OK'; $('notice-cancel').style.display = 'none'; resolve(v); };
     $('notice-ok').onclick = () => done(true); $('notice-cancel').onclick = () => done(false);
   });
