@@ -452,6 +452,22 @@ def _top_is_lower_face(t, p, th, fx, up=True):
     return bool(base) and mate(base[0][0] + th) and not mate(base[0][0] - th)
 
 
+SIZE_LO, SIZE_UP, SIZE_BELOW = 120, 30, 3000   # 短管の中の範囲(断面記号から下へ)・直下を探す範囲
+
+
+def _size_pick(cands, ldr, lo, hi, ref):
+    """サイズ表記を選ぶ(2026-12-04 ユーザー指示)。高さは引き出し線があればその先、無ければ文字の位置。
+    ① lo〜hi の中にあるもの(ref にいちばん近い) ② 無ければ lo より下で SIZE_BELOW 以内のいちばん上(直下)。上は見ない。無ければ None"""
+    def ey(a):
+        k = (a[0], a[1], a[2])
+        return ldr[k][1] if k in ldr else a[2]
+    ins = [a for a in cands if lo <= ey(a) <= hi]
+    if ins:
+        return min(ins, key=lambda a: abs(ey(a) - ref))
+    bel = [a for a in cands if lo - SIZE_BELOW <= ey(a) < lo]
+    return max(bel, key=ey) if bel else None
+
+
 def _leader_targets(L, f):
     """□-のサイズ表記の下線の端から出る引き出し線の先の点を返す {(文字, x, y): (先のx, 先のy)}。
     26-17 北伊丹: 区間ごとのサイズは引き出し線で柱の高さを指しており、文字は区間から離れて書かれることがある(B2M1C-15)"""
@@ -814,12 +830,12 @@ def extract(L, Z, full, sec, order_rows, progress=None):
                 one = [c for c in chain_all if yl - 200 < c[0] < yu + 200]
                 if len(one) == 1:
                     fin = one[0][1]; din = fin - up_t - lo_t
-            size = [a for a in view if a[0].startswith("□-") and abs(a[2] - mid) < 1800] or [a for a in view if a[0].startswith("BH-") and abs(a[2] - mid) < 1800]
-            if lx > fx and size[:1] and size[0][0].startswith("□-"):
-                # 26-14 の書き方の図面: 上の板より上の表記は上の柱のサイズ(N1C-11: 上の□-450x450x28 が下の□-450x450x32 より真ん中に近く、
-                #   短管を28にしていた。2026-11-26 ユーザー指摘)。上の板より上でない表記があればそちらだけ
-                low = [a for a in size if a[2] <= yu + 100]
-                size = low or size
+            # 短管のサイズ(2026-12-04 ユーザー指示): ①短管の中(文字か引き出し線の先が上下の板の間)の□表記 → ②無ければ直下の□表記。
+            #   上の柱のサイズは見ない。コラム(□)の短管に梁の H・BH のサイズを書かない。
+            #   板の高さは断面記号より 40〜100 下(全工事で測った)なので、短管の中 = 下の記号−120 〜 上の記号−30
+            ldr0 = _leader_targets(L, f)
+            sqs = _size_pick([a for a in view if a[0].startswith("□-")], ldr0, yl - SIZE_LO, yu - SIZE_UP, mid)
+            size = [sqs] if sqs else [a for a in view if a[0].startswith("BH-") and abs(a[2] - mid) < 1800]
             size_rec = min(size, key=lambda a: abs(a[2] - mid)) if size else None
             size = size_rec[0].replace("x", "*") if size else None
             # 上下の板の大きさが違い、その差に合うテーパーの表記(□-1000～900 なら差100)が近くにあれば、テーパーの柱(2026-11-26 ユーザー指摘、26-16 EB1-1C-03 等)。
@@ -834,7 +850,7 @@ def extract(L, Z, full, sec, order_rows, progress=None):
             # BH柱: 柱のサイズ表記の列(立面の中央)にある、その階より下で一番近いBH表記を使う
             colbh = [a for a in view if re.fullmatch(r"BH-\d+x\d+x\d+x\d+", a[0]) and fx + 4500 < a[1] < fx + 7500 and a[2] < mid]
             bh = max(colbh, key=lambda a: a[2])[0].replace("x", "*") if colbh else None
-            if not [a for a in view if a[0].startswith("□-") and abs(a[2] - mid) < 1800] and bh:
+            if not sqs and bh:
                 size = bh
                 rec = max(colbh, key=lambda a: a[2])
                 mat, mat_mark = material_of(L, f, T, rec, BH_MATERIAL)   # BHも左の印(○Ｂ=SN490B)
@@ -851,6 +867,7 @@ def extract(L, Z, full, sec, order_rows, progress=None):
             pls = [(secmark[s][0], secmark[s][1] or TMAP.get(secmark[s][0])) for y, s in zone]  # 下→上
             segs = [(size, Ln)]
             chainv = [fin]
+            main_by = main_m = None   # 主区間の決め方(D内々・梁+6・長い方・上から2番目)。推定は読み込み後の案内に出す
             if len(pls) > 2:
                 # 仕上がりの連なりの列(数字のいちばん多い列)だけを使う(隣の列の「200」等を拾わない。1節 1階)
                 chain = [c for c in chain_all if yl - 200 < c[0] < yu + 200]
@@ -867,13 +884,17 @@ def extract(L, Z, full, sec, order_rows, progress=None):
                     # 3つ以上は上から2番目の区間
                     # 区間3つ以上も、梁のせい+6 にちょうど合う区間が1つだけならそれが主区間(26-16 3節 EA2-3C-09 261017 RF: 上の 396=H-390+6。
                     #   コラム長さ 328・364・158.1。以前は上から2番目の 410 を主区間にして 350・342・158.1。2026-12-04 ユーザー指摘)
+                    main_by = "D内々" if mains else None
                     if not mains and n >= 2:   # 区間2つ: 梁のせい+6 にちょうど合う区間(その梁の取り合い)が主区間(1節 1C-02 1階 356=H-350+6 等)
                         fit = [i for i in range(n) if any(abs(chain[i][1] - (z1 - z0) - 6) <= 1 and abs(z0 - (chain[i][0] - chain[i][1] / 2)) < 300 for z0, z1 in bz)]
                         if not fit:   # 梁の範囲から決まらない図面(26-17 北伊丹: 梁の表記が階の線の上にあり、範囲が取れない)は、表記のある梁のせい+6 で
                             fit = [i for i in range(n) if any(abs(chain[i][1] - d - 6) <= 1 for d in _beam_depths(T, fx, yl - 1500, yu + 1500))]
                         if len(fit) == 1:
                             mains = fit
+                            main_by = "梁+6"
                     m = mains[0] if mains else ((1 if chain[1][1] >= chain[0][1] * 0.9 else 0) if n == 2 else max(0, n - 2))
+                    main_by = main_by or ("長い方" if n == 2 else "上から2番目")
+                    main_m = m
                     segs = []
                     for i, (cy_, v) in enumerate(chain):
                         gap = inner(i) if i == m else (v - pls[i][1] if i < m else v - pls[i + 1][1])
@@ -882,10 +903,16 @@ def extract(L, Z, full, sec, order_rows, progress=None):
                         ldr = _leader_targets(L, f)
                         # 横位置は引き出し線の先で見る(B2M1C-01: 階のサイズ表記は柱の左、区間の表記は右に書いてある)
                         rk = None if size_rec is None else ldr.get((size_rec[0], size_rec[1], size_rec[2]))
-                        sz = [a for a in view if a[0].startswith("□-") and (a[0], a[1], a[2]) in ldr and abs(ldr[(a[0], a[1], a[2])][1] - cy_) < v / 2 - 5
-                              and (size_rec is None or (abs(ldr[(a[0], a[1], a[2])][0] - rk[0]) < 1000 if rk else abs(a[1] - size_rec[1]) < 1000))]
-                        sz = sz or [a for a in view if a[0].startswith("□-") and abs(a[2] - cy_) < 1000 and (size_rec is None or abs(a[1] - size_rec[1]) < 1000)] or \
-                            ([] if (size or "").startswith("□") else [a for a in view if a[0].startswith("BH-") and abs(a[2] - cy_) < 600])
+                        # 区間も短管と同じ決め方: 区間の中(文字か引き出し線の先) → 無ければ直下。上は見ない(2026-12-04 ユーザー指示)
+                        def _xok(a):
+                            if size_rec is None:
+                                return True
+                            k_ = (a[0], a[1], a[2])
+                            if k_ in ldr and rk:
+                                return abs(ldr[k_][0] - rk[0]) < 1000
+                            return abs(a[1] - size_rec[1]) < 1000
+                        s1 = _size_pick([a for a in view if a[0].startswith("□-") and _xok(a)], ldr, cy_ - v / 2, cy_ + v / 2, cy_)
+                        sz = [s1] if s1 else ([] if (size or "").startswith("□") else [a for a in view if a[0].startswith("BH-") and abs(a[2] - cy_) < 600])
                         # 角形の柱で区間の近くにサイズが無ければ階のサイズ(梁のBH表記を柱のサイズにしない。1節 1C-21)
                         sz = min(sz, key=lambda a: abs(a[2] - cy_))[0].replace("x", "*") if sz else size
                         segs.append((sz, gap - 10 if (sz or "").startswith("□") else gap))
@@ -933,7 +960,7 @@ def extract(L, Z, full, sec, order_rows, progress=None):
                 inner_at = inner_at[::-1]
             res.append(dict(dwg=dwg, L=Ln, syms=[s + "-" + suf for s in syms] if suf else syms, qty=qty, fl=fl, pos=pos, fin=fin, din=din, size=size, mat=mat, mat_mark=mat_mark,
                             inner_at=inner_at, chain=chainv, plates=[(secmark[s][0], secmark[s][1] or TMAP.get(secmark[s][0])) for y, s in allz][::-1], segs=segs,
-                            secs=sl + su, plate_secs=[s for y, s in allz][::-1], cands=cands, mid=round(mid), up=up, up_t=up_t, lo=lo, lo_t=lo_t))
+                            secs=sl + su, plate_secs=[s for y, s in allz][::-1], cands=cands, main_by=main_by, main_i=(len(segs) - 1 - main_m) if main_by else None, mid=round(mid), up=up, up_t=up_t, lo=lo, lo_t=lo_t))
     return res, log
 
 
@@ -1239,6 +1266,20 @@ def cautions(L, full, blocks, ver):
                     lines.append(f"    {bl['dwg']} {bl['fl']} {'・'.join(bl['syms'])} 断面 {'・'.join(hit)}" + (f"  ← 同じ柱に {b_} もあり。特に確認を" if mix else ""))
             lines.append("  (重量は手配書で同じ板なので変わりません)")
             out.append(("切板マーク記入間違いの可能性", "\n".join(lines)))
+    # 主区間(両側の板厚を引く区間)を、D内々の書き込みも梁のせい+6 も無く、位置だけで決めた短管(2026-12-04 ユーザー指示。
+    #   26-16 3節 EA2-3C-09 で上から2番目を主区間にしてコラム長さを間違えた)。コラム長さの確認を促す
+    gs = [b for b in sorted(blocks, key=lambda x: (x["fl"], x["dwg"])) if b.get("main_by") in ("長い方", "上から2番目")]
+    if gs:
+        lines = ["次の短管は、図面に D内々 の書き込みが無く、梁のせい+6 に合う区間も無いため、両側の板厚を引く区間(主区間)を位置で決めました。",
+                 "コラム長さが正しいか、図面の取り合い(梁・プレートの付く区間)と比べて確認してください。"]
+        for b in gs:
+            ch = list(b["chain"])[::-1]   # 上から
+            mi = b["main_i"]
+            how = "区間2つのうち長い方" if b["main_by"] == "長い方" else "上から2番目の区間"
+            pos = "(" + b["pos"] + ")" if b.get("pos") else ""
+            lines.append(f"  {b['dwg']} {b['fl']}{pos} {'・'.join(b['syms'])}: 寸法(上から) {'・'.join(f'{v:g}' for v in ch)} の {ch[mi]:g} を主区間({how})"
+                         f"  → コラム長さ(上から) {'・'.join(f'{l_:g}' for s_, l_ in b['segs'][::-1])}")
+        out.append(("コラム長さの確認(主区間を推定)", "\n".join(lines)))
     return out
 
 
