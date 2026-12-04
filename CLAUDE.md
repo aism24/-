@@ -54,6 +54,7 @@
 ## 6. アプリ別ルール
 
 - **tdf-dim-count**: `tdf-dim-count/core.js` を変えたらコミット前に `node tests/tdf-dim-count/run.js` を実行し全件OKを確認。正解値(GEN=592本、TB=16本など)を変えるのはユーザーが正解を確認したときだけ(`--update`)。詳細は `tests/tdf-dim-count/README.md`。
+- **tdf-master-web と tdf-kanamono-list(金物リスト)は、製品情報(製品マーク・設計符号・サイズ・本数・長さ)の抽出結果を同じにする**(2026-12-04 ユーザー指示)。tdf-master-web の抽出(`scripts/`・index.html の埋め込み)を直したら、金物リストの `tdf-kanamono-list/py/` を写し直し(PY_VER も更新)、金物リストの回帰も確かめる。金物リストで製品情報の読み方(extract.js 等)を直したら、tdf-master-web でも同じ図面が同じ結果になるか確かめて対応する。片方だけで終わらせない。
 - **huguai**: PDFは固定幅1280px・A4縦1ページ、結果分析の期間仕様など → `docs/apps/huguai.md`
 - **truck-fax**: 取込一覧は削除しない(例外: FAX単位の「このFAXを削除して取り込み直す」が可。変更前・変更後の相手の行は空欄に戻る)・手配業者・備考の扱い・車種の表記など → `docs/apps/truck-fax.md`
 - **共通ボタン to-launcher.js**(「← アプリ一覧へ」。正本 `docs/to-launcher/to-launcher.js`、各フォルダにコピーして使う) → `docs/to-launcher/README.md`
