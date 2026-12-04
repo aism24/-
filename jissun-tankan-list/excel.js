@@ -444,6 +444,11 @@
       put(ws, 'R1', '●シーム方向：' + (seamEx ? '特記外 ' : '') + sdef); put(ws, 'R2', '●ダイア出寸法：' + (diaEx ? '特記外 ' : '') + (dflt === null ? '' : dflt));
       put(ws, 'W1', '');   // 工場名は出さない(2026-12-03 ユーザー指示。以前は「鳥取工場」等)
       let r = 3, acc = 0, linkGroups = 0;
+      // 「2F下」「2F上」の短管(2026-12-04 ユーザー指示): 表の名前(B:C)は通し番号のまま、柱符号の右(S列)に「2F下-1」「2F下-2」。
+      //   番号はシートの中で場所ごとに、表の順・同じ表の中は上から
+      const posLabel = new Map(), posCnt = {};
+      res.floors[fl].forEach(g => g.members.filter(mb => mb.pos).slice().sort((a, c) => (c.y || 0) - (a.y || 0))
+        .forEach(mb => { posCnt[mb.pos] = (posCnt[mb.pos] || 0) + 1; posLabel.set(mb, `${mb.pos}-${posCnt[mb.pos]}`); }));
       for (const [gi, g] of res.floors[fl].entries()) {
         prog(`Excelを作っています…\n${fl} ${g.members[0] ? g.members[0].sym : ''}`, 0.05 + 0.85 * done / Math.max(nAll, 1)); done++;
         // 表のサイズ・コラム長さは上の区間から書く(2026-11-26 ユーザー指示「上=テーパー、下=ストレート」、全部の工事)。b.segs は下→上なので逆に
@@ -559,7 +564,19 @@
         //   以前はひな形のそのセルの書式のままで、R22・R24(赤・左詰め)、R9・T9(赤)、S列(9ポイント)、S9・S22(ＭＳ Ｐゴシック11)等に当たると書式が違っていた。罫線はそのまま
         const r3 = tpl.getRow(3).getCell(18);
         const symCell = (sa, v) => { put(ws, sa, v); const sc = ws.getCell(sa); sc.font = clone(r3.font); sc.alignment = clone(r3.alignment); };
-        if (blk.kind === 'all') {
+        if (blk.kind === 'all' && mem.some(mb => posLabel.has(mb))) {
+          // 場所つきの柱: R=柱符号・S=「2F下-1」の組を縦に(7本以上は T・U に続ける)
+          nr = Math.min(mem.length, 6);
+          const ord = mem.slice().sort((a, c) => (c.y || 0) - (a.y || 0));   // 上から(「2F下-1」が先)
+          ord.forEach((mb, i) => {
+            const c = Math.floor(i / nr) * 2, q = r + (i % nr);
+            symCell(`${'RT'[c / 2]}${q}`, mb.sym);
+            if (posLabel.has(mb)) symCell(`${'SU'[c / 2]}${q}`, posLabel.get(mb));
+            const sv = seam[mb.dwg];
+            if (sv && sdef && sv !== sdef && c === 0) seamNotes.push([`T${q}`, sv]);
+          });
+          put(ws, `O${f2}`, { formula: mem.length > 6 ? `COUNTA(R${r}:R${r + nr - 1},T${r}:T${r + nr - 1})` : `COUNTA(R${r}:R${r + nr - 1})`, result: mem.length });
+        } else if (blk.kind === 'all') {
           const two = mem.length > 6 || (notes.length > 0 && mem.length > room);
           nr = two ? (mem.length > 6 ? 6 : Math.ceil(mem.length / 2)) : mem.length;
           mem.forEach((mb, i) => {

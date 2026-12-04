@@ -523,7 +523,7 @@ def _beam_depths(T, fx, lo, hi):
             if m and fx - 500 < x < fx + 16000 and h <= 100 and lo - 1000 < y < hi + 1000]
 
 
-def _split_parts(nz, chain_all, bz, t, T, fx, TOL=60, lx=None):
+def _split_parts(nz, chain_all, bz, t, T, fx, TOL=60, lx=None, dep6=False):
     """1つの階のダイア(下→上、内ダイアを除く)を短管ごとに分ける。区間(隣り合うダイアの間)に梁がかかる、または○PLの取り付けがあれば
     取り合いあり。取り合いの無い区間(長管)で分ける。短管は必ず上下のダイアがセット(区間1つ以上)。
     寸法の連なりと区間の数が合わないとき・取り合いが1つも無いときは、分けずにそのまま(従来どおり)"""
@@ -546,6 +546,19 @@ def _split_parts(nz, chain_all, bz, t, T, fx, TOL=60, lx=None):
                 idx = None
                 break
             idx.append(k)
+        if idx is None and dep6:
+            # 連なりの1つの区間の途中にあるダイア(26-16 EA2-1C-09 2FL の F: 連なりは 1006 とまとめて書き、610・396 は隣の列)は
+            #   その区間の中(番号 j+0.5)として、残りのダイアを区間の境目に当てる(2026-12-04)
+            idx = []
+            for y, _s in nz:
+                k = min(range(len(bnds)), key=lambda j: abs(bnds[j] - y))
+                if abs(bnds[k] - y) > 150:
+                    j = [j for j in range(len(bnds) - 1) if bnds[j] < y < bnds[j + 1]]
+                    k = j[0] + 0.5 if j else None
+                if k is None or (idx and k <= idx[-1]):
+                    idx = None
+                    break
+                idx.append(k)
         if idx is None:   # ダイアの間ごとの寸法を取り直す(26-14 心斎橋 N1C-15)
             gc = _gap_chain(T, chain_all, nz, fx, lx) if lx is not None else None
             if not gc:
@@ -562,7 +575,8 @@ def _split_parts(nz, chain_all, bz, t, T, fx, TOL=60, lx=None):
     # 梁のせい+6 にちょうど合う区間(続けて並ぶ区間の合計も)は取り合いあり(26-14 心斎橋: 梁の表記が梁の下に離れて書かれ、梁の範囲が取れない。
     #   346=H-340+6、1006=HY-1000+6(806+200)、806=HY-800+6)。断面記号の列が階ラベルより右の図面(26-14 の書き方)だけ
     #   (26-12 1節 1C-10 2階の長管 594 が別の梁 588+6 と同じ値になり、短管にしてしまうため)
-    for a_ in (range(len(ch)) if lx is not None and lx > fx else []):
+    #   階ラベルが「2FL」の形(C の付かない形。26-16・26-17)の図面も(dep6。26-16 EA2-1C-09: 梁の表記が梁から離れて書かれ、梁の範囲が取れない。2026-12-04)
+    for a_ in (range(len(ch)) if (lx is not None and lx > fx) or dep6 else []):
         for b_ in range(a_, len(ch)):
             lo = ch[a_][1][0] - ch[a_][1][1] / 2
             tot = sum(c[1] for _, c in ch[a_:b_ + 1]); hi = lo + tot
@@ -629,6 +643,7 @@ def extract(L, Z, full, sec, order_rows, progress=None):
             syms = [s for s in syms if "-" in s]
         qty = [s for s, x, y, r, h in T if re.fullmatch(r"[0-9０-９]+台", s) and h >= 110]
         fl_all = [(s, x, y) for s, x, y, r, h in T if re.fullmatch(r"C\dFL", s) and h >= 110]
+        cstyle = bool(fl_all)   # 階ラベル「C2FL」の形(26-12)
         if not fl_all:   # 「2FL」「1FL」の形(26-16。文字の高さ105)。屋上「RFL」・塔屋「PHFL」「PH1FL」も(26-16 3節 EA1-3C-01。2026-12-02 ユーザー指示)
             fl_all = [(s, x, y) for s, x, y, r, h in T if re.fullmatch(FL_RE, s) and h >= 100]
         if not fl_all:   # 文字の高さ90(26-14 心斎橋)・84(26-17 北伊丹)。いちばん左の列だけ使う(断面図の中の「2FL」を使わない)
@@ -646,16 +661,20 @@ def extract(L, Z, full, sec, order_rows, progress=None):
         if not lx:
             log.append(f"{dwg}: 断面記号無し"); continue
         lx = max(set(lx), key=lx.count)
-        _lt = {}
+        _lt, _ltall = {}, collections.defaultdict(list)
         for s, x, y, r, h in T:  # 断面記号: 柱の左の列(少し横にずれて書かれたものも拾う。同じ記号が2つあれば列に近い方)
-            if re.fullmatch(r"[A-Z][0-9]?", s) and lx - 600 < x < lx + 500 and (s not in _lt or abs(x - lx) < _lt[s][0]):   # 右に寄せて書かれた記号も(1C-26 H)。「E1」「K1」の形も(1節 1C-23)
-                _lt[s] = (abs(x - lx), y)
-        letters = sorted([(v[1], k) for k, v in _lt.items()])
+            # 右に寄せて書かれた記号も(1C-26 H)。「E1」「K1」の形も(1節 1C-23)。「DA」「BA」の形も(26-16 EA2-1C-09。2026-12-04)
+            if re.fullmatch(r"[A-Z][0-9A-Z]?", s) and lx - 600 < x < lx + 500:
+                _ltall[s].append((abs(x - lx), y))
+                if s not in _lt or abs(x - lx) < _lt[s][0]:
+                    _lt[s] = (abs(x - lx), y)
+        # 同じ記号が列の上にもう1つ(高さが離れて)書かれていれば両方使う(26-16 EA2-1C-09: 断面 C が 2F下 の2か所。2026-12-04 ユーザー指示)
+        letters = sorted({(y, k) for k, v in _lt.items() for d, y in _ltall[k] if abs(d - v[0]) < 5 and (y == v[1] or abs(y - v[1]) > 300)})
         secmark = {}
         secs = []
         for s_, x, y, r, h in TA:
             if s_ == "SEC":
-                lab = [a for a in TA if re.fullmatch(r"[A-Z][0-9]?", a[0]) and abs(a[2] - y) < 5 and 0 < x - a[1] < 400]   # 「E1」「K1」の形も(1節 1C-23)
+                lab = [a for a in TA if re.fullmatch(r"[A-Z][0-9A-Z]?", a[0]) and abs(a[2] - y) < 5 and 0 < x - a[1] < 400]   # 「E1」「K1」の形も(1節 1C-23)。「DA」も(26-16 EA2-1C-09)
                 if lab:
                     secs.append((lab[0][0], x, y))
         pairs_ = []
@@ -723,27 +742,58 @@ def extract(L, Z, full, sec, order_rows, progress=None):
             else: groups.append([it])
         # 階のダイアの組を、取り合い(梁・○PL)のある区間だけの短管に分ける(取り合いの無い区間=長管をはさめば「-上」「-下」)
         bz, chain_all = _beam_zones(L.load(f), T, fx), _chain_col(T, fx, lx, [z for z in letters if z[1] in secmark and not _isinner(secmark[z[1]][0])])   # 内ダイアの記号は連なりの区切りでない(26-17 B2M1C-13 断面D)
-        work = []
+        work, touched = [], set()   # touched: 短管が階の線にかかる階(その図面の中で)
         for zone0 in groups:
             nz = [z for z in zone0 if not _isinner(secmark[z[1]][0])]  # 内ダイア(OUDY・K65-32-19K)は短管を区切らない
             if len(nz) < 2:
                 continue
-            parts = _split_parts(nz, chain_all, bz, L.load(f), T, fx, lx=lx)
+            parts = _split_parts(nz, chain_all, bz, L.load(f), T, fx, lx=lx, dep6=not cstyle)
             # 3つ以上に分かれた階(26-14 心斎橋 N1C-15: 2FL の上の小梁・2FL・下の小梁): 柱符号に「-上」等を付けず、
             #   階の基準(FL)にいちばん近い短管を「2F」、それより上を「2F上」、下を「2F下」に分ける(2026-11-26 ユーザー指示)
-            flx = {}
+            # 「2F上」「2F下」の短管もシートは 2FL(表の名前は通し番号のまま、柱符号の右に「2F下-1」。2026-12-04 ユーザー指示)
+            flx = {}   # 区間の番号 → (シートの階, 場所「2F下」等)
+
+            def _fd(p, fy0):   # 区間と階ラベルの高さの離れ(区間の中なら0)
+                return 0 if p[0][0] - 1 <= fy0 <= p[-1][0] + 1 else min(abs(fy0 - p[0][0]), abs(fy0 - p[-1][0]))
+
+            def _base(f_):
+                return f_[:-1] if f_.endswith("FL") else f_
             if len(parts) >= 3:
                 fy0, fl0 = min(fls, key=lambda f_: abs(f_[0] - zone0[-1][0]))
-                dist = [0 if p[0][0] - 1 <= fy0 <= p[-1][0] + 1 else min(abs(fy0 - p[0][0]), abs(fy0 - p[-1][0])) for p in parts]
+                dist = [_fd(p, fy0) for p in parts]
                 mi = dist.index(min(dist))
-                base = fl0[:-1] if fl0.endswith("FL") else fl0
-                flx = {pi: (fl0 if pi == mi else base + ("上" if pi > mi else "下")) for pi in range(len(parts))}
+                flx = {pi: (fl0, None if pi == mi else _base(fl0) + ("上" if pi > mi else "下")) for pi in range(len(parts))}
+            else:
+                # 階の線にかからない(階ラベルから1000以上離れた)短管: すぐ上の階の「○F下」(26-16 EA2-1C-09 の 2FL の下の梁2か所。2026-12-04 ユーザー指示)。
+                #   区間2つで片方だけ階にかかるときは、もう片方を「○F下」に。ただし階ラベル「C2FL」の形(26-12)は今までどおり柱符号に「-上」「-下」
+                #   (26-12 1節 1C-04 等の 594・306 の正解は「-下」。かからない側が階の線の近い図面も今までどおり)
+                far = [min(_fd(p, fy0) for fy0, f_ in fls) >= 1000 for p in parts]
+                touch = [min(_fd(p, fy0) for fy0, f_ in fls) < 500 for p in parts]
+                if any(far) and (all(far) or (len(parts) == 2 and sum(touch) == 1 and not cstyle)):
+                    for pi, p in enumerate(parts):
+                        if not far[pi]:
+                            fy0, fl0 = min(fls, key=lambda f_: _fd(p, f_[0]))
+                            flx[pi] = (fl0, None)
+                            continue
+                        above = [f_ for f_ in fls if f_[0] > p[-1][0]]
+                        if not above:
+                            flx = {}
+                            break
+                        fl0 = min(above)[1]
+                        flx[pi] = (fl0, _base(fl0) + "下", True)
+            for p in parts:
+                touched |= {f_ for fy0, f_ in fls if _fd(p, fy0) < 500}
             for pi, part in enumerate(parts):
                 suf = "" if len(parts) == 1 or flx else ("上" if pi == len(parts) - 1 else ("下" if pi == 0 else "中"))
                 work.append((part, [z for z in zone0 if part[0][0] - 1 <= z[0] <= part[-1][0] + 1], suf, flx.get(pi)))
         for zone, allz, suf, flo in work:
             fy, fl = min(fls, key=lambda f_: abs(f_[0] - zone[-1][0]))
-            fl = flo or fl
+            pos = None
+            if flo:
+                fl, pos = flo[:2]
+                if flo[2:] and fl not in touched:
+                    # その図面に階の線にかかる短管が無い(26-16 EB3-2C-02: 3FL の F に板マークが無く、すぐ下の 300 が 3FL の短管)は今までどおり
+                    pos = None; fl = min(fls, key=lambda f_: abs(f_[0] - zone[-1][0]))[1]
             (yl, sl), (yu, su) = zone[0], zone[-1]
             lo, lo_t = secmark[sl]; up, up_t = secmark[su]
             lo_t = lo_t or TMAP.get(lo); up_t = up_t or TMAP.get(up)
@@ -878,7 +928,7 @@ def extract(L, Z, full, sec, order_rows, progress=None):
                     inner_at.append([round(lo_y - fc[below - 1][1], 1), round(fc[-1][1] - lo_y, 1), round(fc[below][0] - lo_y - t_, 1)]
                                     if lo_y is not None and 0 < below < len(fc) else None)
                 inner_at = inner_at[::-1]
-            res.append(dict(dwg=dwg, L=Ln, syms=[s + "-" + suf for s in syms] if suf else syms, qty=qty, fl=fl, fin=fin, din=din, size=size, mat=mat, mat_mark=mat_mark,
+            res.append(dict(dwg=dwg, L=Ln, syms=[s + "-" + suf for s in syms] if suf else syms, qty=qty, fl=fl, pos=pos, fin=fin, din=din, size=size, mat=mat, mat_mark=mat_mark,
                             inner_at=inner_at, chain=chainv, plates=[(secmark[s][0], secmark[s][1] or TMAP.get(secmark[s][0])) for y, s in allz][::-1], segs=segs,
                             secs=sl + su, plate_secs=[s for y, s in allz][::-1], cands=cands, mid=round(mid), up=up, up_t=up_t, lo=lo, lo_t=lo_t))
     return res, log
@@ -1065,11 +1115,12 @@ def group_floors(blocks):
     floors = collections.OrderedDict()
     for b in sorted(blocks, key=lambda b: (b["fl"], b["dwg"])):
         # 寸法の連なり(chain)は比べない: 長さ・板が同じなら同じ表(1節 1C-18・1C-21 は連なりの書き方だけ違う。正解は1つの表)
-        key = json.dumps([b["segs"], b["plates"], b["fin"], b["size"], b.get("mat")], ensure_ascii=False)
+        # 「2F下」等の短管は同じ 2FL のシートで別の表(2026-12-04 ユーザー指示)。同じ形の 2F下 が2か所あれば1つの表に2台
+        key = json.dumps([b["segs"], b["plates"], b["fin"], b["size"], b.get("mat"), b.get("pos")], ensure_ascii=False)
         fl = floors.setdefault(b["fl"], collections.OrderedDict())
         g = fl.setdefault(key, dict(block=b, members=[]))
         for s in b["syms"]:
-            g["members"].append(dict(sym=s, dwg=b["dwg"]))
+            g["members"].append(dict(sym=s, dwg=b["dwg"], pos=b.get("pos"), y=b.get("mid")))   # y: 「2F下-1」の番号を上から付けるため
     return {fl: list(gs.values()) for fl, gs in floors.items()}
 
 
