@@ -195,6 +195,7 @@ TDF(実寸法師)の鉄骨図面から、製品ごとの金物(切板・山形�
 - **長さは tdf-master-web と同じ方法**(2026-11-20 ユーザー指示): tdf-master-web/index.html の Python(py-tdf-binary・py-tdf-master-extractor・py-tdf-master-extractor-multi・py-tdf-app)を
   そのまま `tdf-kanamono-list/py/` に写し、取り込むときに Pyodide 0.26.4 で `tdf_app.extract_file()` を動かして、製品名が同じ製品の長さ(m→mm、小数第1位)を使う。
   読めなければお知らせを出し、図面の寸法から読んだ長さのまま。py/ はここで編集せず、tdf-master-web の長さの読み方が変わったら写し直す
+  (2026-12-04 ユーザー指示: tdf-master-web と金物リストの製品情報の抽出結果は同じにする。tdf-master-web の抽出を直したら必ず py/ を写し直し、金物リスト側で製品情報の読み方を直したら tdf-master-web でも対応する。CLAUDE.md 6章)
   (取り出し: index.html の `<script id="py-…" type="text/python-src">` の中身をそのまま .py に)。確認: 手元の全10図面で長さが tdf-master-web と一致(2026-11-20)。
 - **対象外の図面**(2026-11-19 ユーザー決定): 断面だけの補助図面がある場合(2G-07 と 2G-07A のような「a付」の図面)は抽出しない。
   取り込めなかったTDFのお知らせに「断面だけの補助図面がある場合（a付など）は、抽出できません」を添える。
