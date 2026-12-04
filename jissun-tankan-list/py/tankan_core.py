@@ -712,7 +712,8 @@ def extract(L, Z, full, sec, order_rows, progress=None):
             for Lb in sorted({p[2] for p in pairs_} - set(secmark)):
                 _aug(Lb, set())
         used = set(owner)
-        # 2回目: まだ結べていない板マークと断面記号だけ、上下に離れた所(2700〜3600)まで探す(大きい断面図。1節 1C-26 ODY34H・1C-15 ODY11H)
+        # 2回目: まだ結べていない板マークと断面記号だけ、上下に離れた所(2700〜4000)まで探す(大きい断面図。1節 1C-26 ODY34H・1C-15 ODY11H。
+        #   26-16 2節 EB3-2C-02 の F の ND24 は梁の取り付けまで描いた断面図で 3696 上。以前の上限 3600 では結べず、3FL の短管が 300 だけになっていた。2026-12-04)
         pairs2 = []
         for s_, x, y, r, h in TA:
             s_ = _dymark(s_)
@@ -721,7 +722,7 @@ def extract(L, Z, full, sec, order_rows, progress=None):
             pl = [a for a in TA if re.fullmatch(r"PL-\d+", a[0]) and 0 < a[2] - y < 200 and abs(a[1] - x) < 300]
             t_ = int(min(pl, key=lambda a: a[2] - y)[0][3:]) if pl else None
             for Lb, sx, sy in secs:
-                if Lb not in secmark and 2700 <= y - sy < 3600 and -1700 < x - sx < 1700:
+                if Lb not in secmark and 2700 <= y - sy < 4000 and -1700 < x - sx < 1700:
                     pairs2.append((math.hypot((x - sx) - 800, (y - sy) - 500), (round(x), round(y)), Lb, s_, t_))
         for d_, key, Lb, s_, t_ in sorted(pairs2):
             if key in used or Lb in secmark:
