@@ -865,7 +865,9 @@ def extract(L, Z, full, sec, order_rows, progress=None):
                     mains = [i for i in range(n) if any(_num(a[0]) and abs(float(a[0]) - inner(i)) < 0.6 and abs(a[2] - chain[i][0]) < 40 for a in view)]
                     # D内々の書き込みが無いとき: 区間2つなら長い方(梁の取り合い。差が1割以内なら上。1節 1階・1C-01 2階・2節 BH柱の正解)、
                     # 3つ以上は上から2番目の区間
-                    if not mains and n == 2:   # 区間2つ: 梁のせい+6 にちょうど合う区間(その梁の取り合い)が主区間(1節 1C-02 1階 356=H-350+6 等)
+                    # 区間3つ以上も、梁のせい+6 にちょうど合う区間が1つだけならそれが主区間(26-16 3節 EA2-3C-09 261017 RF: 上の 396=H-390+6。
+                    #   コラム長さ 328・364・158.1。以前は上から2番目の 410 を主区間にして 350・342・158.1。2026-12-04 ユーザー指摘)
+                    if not mains and n >= 2:   # 区間2つ: 梁のせい+6 にちょうど合う区間(その梁の取り合い)が主区間(1節 1C-02 1階 356=H-350+6 等)
                         fit = [i for i in range(n) if any(abs(chain[i][1] - (z1 - z0) - 6) <= 1 and abs(z0 - (chain[i][0] - chain[i][1] / 2)) < 300 for z0, z1 in bz)]
                         if not fit:   # 梁の範囲から決まらない図面(26-17 北伊丹: 梁の表記が階の線の上にあり、範囲が取れない)は、表記のある梁のせい+6 で
                             fit = [i for i in range(n) if any(abs(chain[i][1] - d - 6) <= 1 for d in _beam_depths(T, fx, yl - 1500, yu + 1500))]
