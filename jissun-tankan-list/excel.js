@@ -705,7 +705,7 @@
       ws.pageSetup.printArea = `B1:U${r - 1}`;
       ws.pageSetup.printTitlesRow = '1:2';
     }
-    // 板シート: この節の柱ダイアの手配書CSVの行を、列も含めてそのまま
+    // 板シート: 照合に使った手配書CSVの行(図面で使う板は全部の節の同じ切板。2026-12-04)と、図面で使わないこの節の柱ダイアの行を、列も含めてそのまま
     prog('Excelを作っています…(板・照合)', 0.92);
     const ps = out.addWorksheet('板');
     const pr = res.plate_rows;

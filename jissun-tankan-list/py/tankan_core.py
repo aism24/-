@@ -964,10 +964,39 @@ def check(L, Z, full, sec, blocks, progress=None):
 
 
 def verify(blocks, checks, header, order_rows, setsu):
-    """verify.py と同じ。戻り値 (板マークごとの結果, この節の柱ダイアの手配書の行)"""
-    rows = [[r[0]] + r[3:] for r in order_rows
-            if len(r) > 18 and r[12] and re.sub(r"【.*?】", "", r[9].replace(" ", "")) == setsu and ("ダイア" in r[10] or "DPL" in r[10].upper())]
-    # 節の「1節【夢前】」は「1節」、工種「柱_通しDPL」もダイア(26-16)
+    """verify.py と同じ。戻り値 (板マークごとの結果, 板シートに出す手配書の行)"""
+    use = collections.Counter()
+    for b in blocks:
+        q = sum(int(unicodedata.normalize("NFKC", s)[:-1]) for s in b["qty"]) if b["qty"] else 1
+        for m, t in b["plates"]:
+            use[m] += q
+    meas = {}
+    for c in checks:
+        meas.setdefault(c["mark"], c)
+    # この節の柱ダイアの行(以前の選び方。節の「1節【夢前】」は「1節」、工種「柱_通しDPL」もダイア(26-16))
+    this = lambda r: re.sub(r"【.*?】", "", r[9].replace(" ", "")) == setsu and ("ダイア" in r[10] or "DPL" in r[10].upper())
+    # 図面で使う板は、節・工種を見ずに手配書の全部の行から「全く同じ切板」(板マーク・板厚・縦横・材質が同じ)を集める
+    #   (次の節の注文で不足分を手配することがある。26-16 1節 ND18H: 77(1節)のほか 012(0節)・083(2節)・218(0-2節、工種「1006差替え_柱付き」)。
+    #   2026-12-04 ユーザー指示)。同じ板マークで板厚・縦横・材質の違う行があれば、図面で測った板厚・形状に合う行だけ
+    def _spec(r):
+        try:
+            return (float(r[15]), tuple(sorted([float(r[16]), float(r[17])])), r[14].strip())
+        except (ValueError, IndexError):
+            return None
+    allr = [r for r in order_rows if len(r) > 18 and r[12]]
+    bym = collections.defaultdict(list)
+    for r in allr:
+        if r[12] in use:
+            bym[r[12]].append(r)
+    pick = set()
+    for m, rs in bym.items():
+        specs = {_spec(r) for r in rs}
+        c = meas.get(m)
+        if len(specs) > 1 and c and c.get("t_dwg") and c.get("dim"):
+            fit = [r for r in rs if _spec(r) and _spec(r)[0] == c["t_dwg"] and abs(_spec(r)[1][0] - min(c["dim"])) <= 1 and abs(_spec(r)[1][1] - max(c["dim"])) <= 1]
+            rs = fit or rs
+        pick |= {id(r) for r in rs}
+    rows = [[r[0]] + r[3:] for r in allr if id(r) in pick or (r[12] not in use and this(r))]
     order = collections.defaultdict(lambda: dict(n=0, t=set(), ab=set(), gross=set(), net=set(), files=[], nos=[]))
     for r in rows:
         try:
@@ -978,14 +1007,6 @@ def verify(blocks, checks, header, order_rows, setsu):
             mo = re.match(r"(.+?)TLPLATE", r[0].upper()); o["nos"].append(mo.group(1).strip() if mo else r[0][:9])
         except (ValueError, IndexError):
             pass
-    use = collections.Counter()
-    for b in blocks:
-        q = sum(int(unicodedata.normalize("NFKC", s)[:-1]) for s in b["qty"]) if b["qty"] else 1
-        for m, t in b["plates"]:
-            use[m] += q
-    meas = {}
-    for c in checks:
-        meas.setdefault(c["mark"], c)
     res = {}
     for m in sorted(set(use) | set(order)):
         c, o = meas.get(m), order.get(m)
