@@ -1131,16 +1131,34 @@ def _bh_svg(w, l, H, B, tw, tf, ox, oy):
     return "\n".join(o)
 
 
+LEN_TOL = 0.5   # 同じ表にまとめる長さの違いの上限(mm)
+
+
+def _near(a, b):
+    """2つの柱の区間の長さ・仕上がりが、どれも LEN_TOL 以内の違いか(区間の無い柱はまったく同じときだけ)"""
+    if not a["segs"] or not b["segs"]:
+        return a["segs"] == b["segs"] and a["fin"] == b["fin"]
+    if len(a["segs"]) != len(b["segs"]) or a["fin"] is None or b["fin"] is None:
+        return False
+    return abs(a["fin"] - b["fin"]) <= LEN_TOL and all(abs(x[1] - y[1]) <= LEN_TOL for x, y in zip(a["segs"], b["segs"]))
+
+
 def group_floors(blocks):
-    """階ごとに、値(サイズ・長さ・板・仕上がり)がまったく同じ柱を1つの表にまとめる(提出済みExcelと同じまとめ方)。
+    """階ごとに、値(サイズ・長さ・板・仕上がり)が同じ柱を1つの表にまとめる(提出済みExcelと同じまとめ方。長さは LEN_TOL 以内の違いまで同じとみる)。
     表の並びは、最初の柱の図番の順"""
     floors = collections.OrderedDict()
     for b in sorted(blocks, key=lambda b: (b["fl"], b["dwg"])):
         # 寸法の連なり(chain)は比べない: 長さ・板が同じなら同じ表(1節 1C-18・1C-21 は連なりの書き方だけ違う。正解は1つの表)
         # 「2F下」等の短管は同じ 2FL のシートで別の表(2026-12-04 ユーザー指示)。同じ形の 2F下 が2か所あれば1つの表に2台
-        key = json.dumps([b["segs"], b["plates"], b["fin"], b["size"], b.get("mat"), b.get("pos")], ensure_ascii=False)
+        # 長さ(区間・仕上がり)が 0.5 以内の違いなら同じ表(2026-12-04 ユーザー指示「まとめて」。26-16 3節 EA1-3C-01 の 300.2・1306.2 と
+        #   EA1-3C-07 の 300.1・1306.1)。表に書く長さは先に出た柱(図番の若い方)のもの
+        segs = b["segs"]
+        shape = json.dumps([[s for s, _ in segs] if segs else segs, b["plates"], b["size"], b.get("mat"), b.get("pos")], ensure_ascii=False)
         fl = floors.setdefault(b["fl"], collections.OrderedDict())
-        g = fl.setdefault(key, dict(block=b, members=[]))
+        key = next((k_ for k_, g_ in fl.items() if g_["shape"] == shape and _near(g_["block"], b)), None)
+        if key is None:
+            key = json.dumps([shape, segs, b["fin"]], ensure_ascii=False)
+        g = fl.setdefault(key, dict(block=b, members=[], shape=shape))
         for s in b["syms"]:
             g["members"].append(dict(sym=s, dwg=b["dwg"], pos=b.get("pos"), y=b.get("mid")))   # y: 「2F下-1」の番号を上から付けるため
     return {fl: list(gs.values()) for fl, gs in floors.items()}
