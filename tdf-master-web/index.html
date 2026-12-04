@@ -3595,6 +3595,33 @@ def _spanning_length(tdf, current, g_debug, gx0, gx1, y_ref, y_max):
     return None
 
 
+def _covering_length(tdf, current, debug, gx0, gx1, y_ref, y_max):
+    """今の長さの直線が1本だけ(梁の一部に付く部材の寸法など)で、それより長い候補の直線が8本以上あり、
+    その直線が範囲の端から端までかかり、今の長さの直線を含むときは、その候補を全長とする
+    (2026-12-04、K3Ab-2B-01 の 3Ab-2sb70M-2。嵩上げ材の寸法 6000 の寸法線が製品の範囲を覆っていて、
+    _spanning_length では差し替わらなかった。ユーザー確認: 長さは梁の全長 8352.8)。"""
+    if current is None or not debug.get("candidates"):
+        return None
+    axis_deg = debug.get("main_axis_deg") or 0.0
+    cur_lines = _lines_for_length(tdf, current, gx0, gx1, y_ref, y_max, axis_deg)
+    if len(cur_lines) != 1:
+        return None
+    ca, sa = math.cos(math.radians(axis_deg)), math.sin(math.radians(axis_deg))
+
+    def span(l):
+        a, b = l.x1 * ca + l.y1 * sa, l.x2 * ca + l.y2 * sa
+        return min(a, b), max(a, b)
+    c_lo, c_hi = span(cur_lines[0])
+    for c in sorted(debug["candidates"], key=lambda c: -c[1]):
+        if c[1] < 8 or c[0] <= current:
+            continue
+        lines = _lines_for_length(tdf, c[0], gx0, gx1, y_ref, y_max, axis_deg)
+        if len(lines) >= 8 and all(min(l.x1, l.x2) <= gx0 + 1.0 and max(l.x1, l.x2) >= gx1 - 1.0
+                                   and span(l)[0] <= c_lo + 1.0 and span(l)[1] >= c_hi - 1.0 for l in lines):
+            return c[0]
+    return None
+
+
 def _extract_small_beam(tdf: tb.TdfData, filename: str | None = None) -> list[dict]:
     drawing_number = ex.find_drawing_number(tdf, filename)
     rows = _get_rows_small(tdf)
@@ -3733,6 +3760,8 @@ def _extract_small_beam(tdf: tb.TdfData, filename: str | None = None) -> list[di
                 # 8本以上の別の候補の直線が端から端までかかるときは、その候補を全長とする
                 # (2026-11-11、26-17 B1M2B-06 の B1M2SB60-2。梁の一部の 1655 でなく全長 3555)。
                 alt = _spanning_length(tdf, length_value, debug, row.x_mark, row.x_next, row.y, tier_y_max)
+                if alt is None:
+                    alt = _covering_length(tdf, length_value, debug, row.x_mark, row.x_next, row.y, tier_y_max)
                 if alt is not None:
                     length_value = alt
             if widened is not None and id(row) not in group_range:
