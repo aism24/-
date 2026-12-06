@@ -979,6 +979,23 @@ def _lines_for_length(tdf, val, x0, x1, y_ref, y_max, axis_deg):
     return out
 
 
+def _length_line_axis(tdf, length_value, debug, gx0, gx1, y_ref, y_max):
+    """3項目パターンの種別に使う向き。長さに一致する直線が4本以上あり、すべて同じ向きなら、その直線(梁そのもの)の
+    向きを使う。それ以外は寸法の文字の向きの多数決(main_axis_deg)のまま(2026-12-07、K3Ab-2B-18 の 3Ab-2sb35-6。
+    水平の 3675.9 の直線が11本あるのに、-2.9°で書かれたピッチの寸法 600 が4つあり、斜め梁になっていた。
+    ユーザー確認: 普通梁)。"""
+    axis_deg = debug.get("main_axis_deg")
+    if axis_deg is None:
+        return None
+    lines = _lines_for_length(tdf, length_value, gx0, gx1, y_ref, y_max, axis_deg % 180.0)
+    if len(lines) < 4:
+        return axis_deg
+    angs = [math.degrees(math.atan2(l.y2 - l.y1, l.x2 - l.x1)) % 180.0 for l in lines]
+    if all(min(abs(a - angs[0]), 180.0 - abs(a - angs[0])) <= 0.05 for a in angs):
+        return angs[0]
+    return axis_deg
+
+
 def _spanning_length(tdf, current, g_debug, gx0, gx1, y_ref, y_max):
     """現在の長さの直線が範囲の端から端までかからないとき、直線が8本以上で端から端までかかる別の候補を返す。"""
     if current is None or not g_debug.get("candidates"):
@@ -1398,7 +1415,8 @@ def _extract_small_beam(tdf: tb.TdfData, filename: str | None = None) -> list[di
         length_value = lengths[id(row)]
         debug = size_missing_debug.get(id(row), {})
         beam_types[id(row)] = classify_beam_type(
-            debug.get("main_axis_deg") if length_value is not None else None
+            _length_line_axis(tdf, length_value, debug, *group_range.get(id(row), (row.x_mark, row.x_next)),
+                              row.y, tier_y_max) if length_value is not None else None
         )
         endpoints = (
             exm._find_reference_line_endpoints(
