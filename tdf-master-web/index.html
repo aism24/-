@@ -3596,30 +3596,47 @@ def _spanning_length(tdf, current, g_debug, gx0, gx1, y_ref, y_max):
 
 
 def _covering_length(tdf, current, debug, gx0, gx1, y_ref, y_max):
-    """今の長さの直線が1本だけ(梁の一部に付く部材の寸法など)で、それより長い候補の直線が8本以上あり、
-    その直線が範囲の端から端までかかり、今の長さの直線を含むときは、その候補を全長とする
-    (2026-12-04、K3Ab-2B-01 の 3Ab-2sb70M-2。嵩上げ材の寸法 6000 の寸法線が製品の範囲を覆っていて、
-    _spanning_length では差し替わらなかった。ユーザー確認: 長さは梁の全長 8352.8)。"""
+    """今の長さの直線が少ない(梁の一部や通り芯からの寸法など)とき、梁そのものの長さの候補に差し替える。
+
+    ① 今の長さの直線が1本だけで、それより長い候補の直線が8本以上あり、その直線が範囲の端から端までかかり、
+    今の長さの直線を含むときは、その候補を全長とする(2026-12-04、K3Ab-2B-01 の 3Ab-2sb70M-2。嵩上げ材の
+    寸法 6000 の寸法線が製品の範囲を覆っていて、_spanning_length では差し替わらなかった。ユーザー確認: 8352.8)。
+    ② ①で決まらず、今の長さの直線が2本以下のときは、直線が8本以上あり、そのどれかが範囲の端から端までかかる
+    候補のうち、直線がいちばん多いものを全長とする(2026-12-07、K3Ab-2B-10 の 3Ab-2sb60M-3・4。通り芯からの
+    寸法 8570(直線2本、うち寸法線1本)が選ばれ、連結の合計で 9300 になっていた。梁そのものの 8830 は直線11本。
+    ユーザー確認: 8.83・H-588x300x12x20)。"""
     if current is None or not debug.get("candidates"):
         return None
     axis_deg = debug.get("main_axis_deg") or 0.0
     cur_lines = _lines_for_length(tdf, current, gx0, gx1, y_ref, y_max, axis_deg)
-    if len(cur_lines) != 1:
+    if not cur_lines or len(cur_lines) > 2:
         return None
-    ca, sa = math.cos(math.radians(axis_deg)), math.sin(math.radians(axis_deg))
 
-    def span(l):
-        a, b = l.x1 * ca + l.y1 * sa, l.x2 * ca + l.y2 * sa
-        return min(a, b), max(a, b)
-    c_lo, c_hi = span(cur_lines[0])
-    for c in sorted(debug["candidates"], key=lambda c: -c[1]):
-        if c[1] < 8 or c[0] <= current:
+    def spans_range(l):
+        return min(l.x1, l.x2) <= gx0 + 1.0 and max(l.x1, l.x2) >= gx1 - 1.0
+
+    if len(cur_lines) == 1:
+        ca, sa = math.cos(math.radians(axis_deg)), math.sin(math.radians(axis_deg))
+
+        def span(l):
+            a, b = l.x1 * ca + l.y1 * sa, l.x2 * ca + l.y2 * sa
+            return min(a, b), max(a, b)
+        c_lo, c_hi = span(cur_lines[0])
+        for c in sorted(debug["candidates"], key=lambda c: -c[1]):
+            if c[1] < 8 or c[0] <= current:
+                continue
+            lines = _lines_for_length(tdf, c[0], gx0, gx1, y_ref, y_max, axis_deg)
+            if len(lines) >= 8 and all(spans_range(l) and span(l)[0] <= c_lo + 1.0 and span(l)[1] >= c_hi - 1.0
+                                       for l in lines):
+                return c[0]
+    best = None
+    for c in debug["candidates"]:
+        if c[0] == current:
             continue
         lines = _lines_for_length(tdf, c[0], gx0, gx1, y_ref, y_max, axis_deg)
-        if len(lines) >= 8 and all(min(l.x1, l.x2) <= gx0 + 1.0 and max(l.x1, l.x2) >= gx1 - 1.0
-                                   and span(l)[0] <= c_lo + 1.0 and span(l)[1] >= c_hi - 1.0 for l in lines):
-            return c[0]
-    return None
+        if len(lines) >= 8 and any(spans_range(l) for l in lines) and (best is None or len(lines) > best[1]):
+            best = (c[0], len(lines))
+    return best[0] if best else None
 
 
 def _extract_small_beam(tdf: tb.TdfData, filename: str | None = None) -> list[dict]:
