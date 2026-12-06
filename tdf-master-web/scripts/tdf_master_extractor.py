@@ -939,7 +939,7 @@ def determine_joints_no_size(tdf: tb.TdfData, y_ref: float, length_value: float,
     for ax, ay, bx, by, r in capsules:
         for rec in texts_in_capsule(tdf, (ax, ay, bx, by, r)):
             candidates.append(((ax + bx) / 2, (ay + by) / 2, tdf.resolve_text(rec)))
-            cand_text_pos[candidates[-1]] = (rec.x, rec.y)
+            cand_text_pos[candidates[-1]] = (rec.x, rec.y, min(ax, bx) - r, max(ax, bx) + r)
             break  # 1つのカプセルには通常1つのテキストしか描かれていない
 
     if row_size and candidates:
@@ -950,14 +950,20 @@ def determine_joints_no_size(tdf: tb.TdfData, y_ref: float, length_value: float,
         size_texts = [(rec.x, rec.y, st) for rec in tdf.texts
                       for st in [tdf.resolve_text(rec)] if st and SIZE_PATTERN.match(st)]
 
-        # 距離は長丸の中の文字の位置から測る(B2M4B-05 では長丸の中心から282、文字から240)
+        # 距離は長丸の中の文字の位置から測る(B2M4B-05 では長丸の中心から282、文字から240)。
+        # 横は、文字の書き出しの位置が長丸の左右の端から250以内でもよい(2026-12-07、K3Ab-2B-18 の 3Ab-2sb35-5。
+        # 下フランジに取り付く間柱の継手 HPJ30M のすぐ下に H-294x200x8x12 があり、書き出しは長丸の文字から266左、
+        # 長丸の左端から194左だった。ユーザー確認: 左右の継手は無し)
         def _other_size_below(c) -> bool:
-            tx, ty = cand_text_pos.get(c, (c[0], c[1]))
+            tx, ty, cx0, cx1 = cand_text_pos.get(c, (c[0], c[1], c[0], c[0]))
             below = [(ty - sy, st) for sx, sy, st in size_texts
-                     if 0 < ty - sy <= 250 and abs(sx - tx) <= 250]
+                     if 0 < ty - sy <= 250 and (abs(sx - tx) <= 250 or cx0 - 250 <= sx <= cx1 + 250)]
             return bool(below) and min(below)[1] != row_size
 
+        all_candidates = candidates
         candidates = [c for c in candidates if not _other_size_below(c)]
+    else:
+        all_candidates = candidates
 
     if not candidates:
         return None, None, None, None
@@ -999,8 +1005,15 @@ def determine_joints_no_size(tdf: tb.TdfData, y_ref: float, length_value: float,
     # 梁の端から外へX方向に1500(_JOINT_NEAR_OUT_MAX)より離れた長丸は、基準線の近くにあっても隣の部材の継手と
     # みなし、ここでは数えない(2026-11-13、26-17 D2M2B-12 の D2M2HB100z-2。基準線の近くには右端の
     # 2177外の、隣の D2M2SB24az-3 の BJ24az しか無く、左継手が空・右継手が BJ24az になっていた)
-    near = [c for c in candidates if _off(c) <= _JOINT_Y_NEAR
-            and lx_r - _JOINT_NEAR_OUT_MAX <= _rotate_x(c[0], c[1]) <= rx_r + _JOINT_NEAR_OUT_MAX]
+    def _near(pool):
+        return [c for c in pool if _off(c) <= _JOINT_Y_NEAR
+                and lx_r - _JOINT_NEAR_OUT_MAX <= _rotate_x(c[0], c[1]) <= rx_r + _JOINT_NEAR_OUT_MAX]
+    near = _near(candidates)
+    # 基準線の近くの長丸が、すぐ下に別のサイズが書かれたもの(取り付く別の部材の継手)だけのときも、
+    # 継手が基準線の近くに描かれている図面として扱い、離れた別の部材の継手を選ばない(2026-12-07、K3Ab-2B-18 の
+    # 3Ab-2sb35-5。間柱の継手 HPJ30M を除くと、約3900・2700離れた隣の梁の BJ35 を左右に選んでいた。
+    # ユーザー確認: 左右の継手は無し)
+    near_any = bool(near) or bool(_near(all_candidates))
     # 梁の端より内側に200以上入った長丸は、その端の継手にしない(2026-11-11、26-17 D1MM2G-01。
     # 右端より559内側にある別の梁の PJ340 を、右端の継手に選んでいた。正しい継手は端の外側に付く)
     left_near = [c for c in near if _rotate_x(c[0], c[1]) < mid_xr and _rotate_x(c[0], c[1]) <= lx_r + _JOINT_IN_MAX]
@@ -1018,7 +1031,7 @@ def determine_joints_no_size(tdf: tb.TdfData, y_ref: float, length_value: float,
         if ln and rn:
             left_near, right_near = ln, rn
         left_pool, right_pool = left_near, right_near
-    elif near:
+    elif near_any:
         # 継手が基準線の近くに描かれている図面で、片側の端の近くには継手が無いとき(その端は継手なし)、
         # 離れた別の部材の継手を選ばない(2026-11-11、26-17 D1MM2G-01。左端に継手が無い梁が、
         # 上の別の部材の HVJ4z を選んでいた)。
