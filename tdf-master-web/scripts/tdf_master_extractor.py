@@ -284,6 +284,10 @@ def find_product_rows_no_size(
             continue
         code_rec, mark_rec = same_row[-1], same_row[-2]
         code_text = tdf.resolve_text(code_rec)
+        if re.match(r"^(G?PL|FB)-?\d", tdf.resolve_text(mark_rec).strip()):
+            # 板の表記(PL-9 など)は製品マークにしない(2026-12-07、K3Ab-3B-07。設計符号の欄が無い小さな表
+            # 「3Ab-3csb40M-1-1 | 1台」の左の引き出しの文字 PL-9 を製品マークとして読んでいた。ユーザー指示: 除外)
+            continue
         if _looks_like_size(code_text) and not _is_code_not_size(code_text):
             # サイズが実は描かれていた(3つ目が本来のサイズ)=4項目パターンの
             # 対象であり、既にfind_product_rowsで処理されているはず。ここでは
@@ -1272,7 +1276,19 @@ def determine_size_no_size(tdf: tb.TdfData, endpoints, left_jobj, right_jobj):
             # 梁の H-400x200x8x13 だけ)
             return _near_joints_in_range() or _wide_band()
         return scored[0][1]
-    return _near_joints_in_range() or _wide_band()
+    found = _near_joints_in_range() or _wide_band()
+    if found is None:
+        # 梁の範囲の中にサイズの文字が無く、継手の側のサイズが1種類だけで、長さの基準線から700以内にあるときは、
+        # それを使う(2026-12-07、K3Ab-3B-07 の 3Ab-3csb40M-2〜4。継ぎ目 BG40M の外側に BH-390x300x12x16 が書かれて
+        # いた。ユーザー確認: サイズはすべて BH-390x300x12x16)
+        # (H形の梁のサイズだけ。柱の図面を梁モードで読んだときの □- は使わない)
+        ref_texts = {p[2] for p in refs if _has_dims(p[2]) and re.match(r"^[A-Z]*H-", p[2])
+                     and abs(p[1] - (_ly + _ry) / 2.0) <= _SIZE_WIDE_Y_BAND}
+        if len(ref_texts) == 1 and not any(
+                x_lo <= r.x <= x_hi and abs(r.y - (_ly + _ry) / 2.0) <= _SIZE_WIDE_Y_BAND
+                and (lambda t: t and _looks_like_size(t))(tdf.resolve_text(r)) for r in tdf.texts):
+            found = next(iter(ref_texts))
+    return found
 
 
 # ---------------------------------------------------------------------------
