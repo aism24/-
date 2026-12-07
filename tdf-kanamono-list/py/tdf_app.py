@@ -980,6 +980,23 @@ def _lines_for_length(tdf, val, x0, x1, y_ref, y_max, axis_deg):
     return out
 
 
+def _length_line_axis(tdf, length_value, debug, gx0, gx1, y_ref, y_max):
+    """3項目パターンの種別に使う向き。長さに一致する直線が4本以上あり、すべて同じ向きなら、その直線(梁そのもの)の
+    向きを使う。それ以外は寸法の文字の向きの多数決(main_axis_deg)のまま(2026-12-07、K3Ab-2B-18 の 3Ab-2sb35-6。
+    水平の 3675.9 の直線が11本あるのに、-2.9°で書かれたピッチの寸法 600 が4つあり、斜め梁になっていた。
+    ユーザー確認: 普通梁)。"""
+    axis_deg = debug.get("main_axis_deg")
+    if axis_deg is None:
+        return None
+    lines = _lines_for_length(tdf, length_value, gx0, gx1, y_ref, y_max, axis_deg % 180.0)
+    if len(lines) < 4:
+        return axis_deg
+    angs = [math.degrees(math.atan2(l.y2 - l.y1, l.x2 - l.x1)) % 180.0 for l in lines]
+    if all(min(abs(a - angs[0]), 180.0 - abs(a - angs[0])) <= 0.05 for a in angs):
+        return angs[0]
+    return axis_deg
+
+
 def _spanning_length(tdf, current, g_debug, gx0, gx1, y_ref, y_max):
     """現在の長さの直線が範囲の端から端までかからないとき、直線が8本以上で端から端までかかる別の候補を返す。"""
     if current is None or not g_debug.get("candidates"):
@@ -998,30 +1015,56 @@ def _spanning_length(tdf, current, g_debug, gx0, gx1, y_ref, y_max):
 
 
 def _covering_length(tdf, current, debug, gx0, gx1, y_ref, y_max):
-    """今の長さの直線が1本だけ(梁の一部に付く部材の寸法など)で、それより長い候補の直線が8本以上あり、
-    その直線が範囲の端から端までかかり、今の長さの直線を含むときは、その候補を全長とする
-    (2026-12-04、K3Ab-2B-01 の 3Ab-2sb70M-2。嵩上げ材の寸法 6000 の寸法線が製品の範囲を覆っていて、
-    _spanning_length では差し替わらなかった。ユーザー確認: 長さは梁の全長 8352.8)。"""
+    """今の長さの直線が少ない(梁の一部や通り芯からの寸法など)とき、梁そのものの長さの候補に差し替える。
+
+    ① 今の長さの直線が1本だけで、それより長い候補の直線が8本以上あり、その直線が範囲の端から端までかかり、
+    今の長さの直線を含むときは、その候補を全長とする(2026-12-04、K3Ab-2B-01 の 3Ab-2sb70M-2。嵩上げ材の
+    寸法 6000 の寸法線が製品の範囲を覆っていて、_spanning_length では差し替わらなかった。ユーザー確認: 8352.8)。
+    ② ①で決まらず、今の長さの直線が2本以下のときは、直線が8本以上あり、そのどれかが範囲の端から端までかかる
+    候補のうち、直線がいちばん多いものを全長とする(2026-12-07、K3Ab-2B-10 の 3Ab-2sb60M-3・4。通り芯からの
+    寸法 8570(直線2本、うち寸法線1本)が選ばれ、連結の合計で 9300 になっていた。梁そのものの 8830 は直線11本。
+    ユーザー確認: 8.83・H-588x300x12x20)。
+    ②の「端から端までかかる」には、候補の直線が今の長さの直線をすべて含む場合も入れる(2026-12-07、K3Ab-2B-22 の
+    3Ab-2sb25-10・11。ボルト穴の位置の寸法 400(寸法線2本)が選ばれていた。製品の表の範囲が梁より広く、梁そのものの
+    1470.4・1399.5(直線11本)は範囲の端から端までかからない。ユーザー確認: 1.4704・1.3995、H-250x125x6x9、BJ25/BJ25)。"""
     if current is None or not debug.get("candidates"):
         return None
     axis_deg = debug.get("main_axis_deg") or 0.0
     cur_lines = _lines_for_length(tdf, current, gx0, gx1, y_ref, y_max, axis_deg)
-    if len(cur_lines) != 1:
+    if not cur_lines or len(cur_lines) > 2:
         return None
+
+    def spans_range(l):
+        return min(l.x1, l.x2) <= gx0 + 1.0 and max(l.x1, l.x2) >= gx1 - 1.0
+
     ca, sa = math.cos(math.radians(axis_deg)), math.sin(math.radians(axis_deg))
 
     def span(l):
         a, b = l.x1 * ca + l.y1 * sa, l.x2 * ca + l.y2 * sa
         return min(a, b), max(a, b)
-    c_lo, c_hi = span(cur_lines[0])
-    for c in sorted(debug["candidates"], key=lambda c: -c[1]):
-        if c[1] < 8 or c[0] <= current:
+
+    def covers_current(lines):
+        return all(any(span(l)[0] <= span(cl)[0] + 1.0 and span(l)[1] >= span(cl)[1] - 1.0 for l in lines)
+                   for cl in cur_lines)
+
+    if len(cur_lines) == 1:
+        c_lo, c_hi = span(cur_lines[0])
+        for c in sorted(debug["candidates"], key=lambda c: -c[1]):
+            if c[1] < 8 or c[0] <= current:
+                continue
+            lines = _lines_for_length(tdf, c[0], gx0, gx1, y_ref, y_max, axis_deg)
+            if len(lines) >= 8 and all(spans_range(l) and span(l)[0] <= c_lo + 1.0 and span(l)[1] >= c_hi - 1.0
+                                       for l in lines):
+                return c[0]
+    best = None
+    for c in debug["candidates"]:
+        if c[0] == current:
             continue
         lines = _lines_for_length(tdf, c[0], gx0, gx1, y_ref, y_max, axis_deg)
-        if len(lines) >= 8 and all(min(l.x1, l.x2) <= gx0 + 1.0 and max(l.x1, l.x2) >= gx1 - 1.0
-                                   and span(l)[0] <= c_lo + 1.0 and span(l)[1] >= c_hi - 1.0 for l in lines):
-            return c[0]
-    return None
+        if len(lines) >= 8 and (any(spans_range(l) for l in lines) or covers_current(lines)) \
+                and (best is None or len(lines) > best[1]):
+            best = (c[0], len(lines))
+    return best[0] if best else None
 
 
 def _extract_small_beam(tdf: tb.TdfData, filename: str | None = None) -> list[dict]:
@@ -1036,6 +1079,7 @@ def _extract_small_beam(tdf: tb.TdfData, filename: str | None = None) -> list[di
     lengths: dict[int, float | None] = {}
     beam_types: dict[int, str | None] = {}
     joints_no_size: dict[int, tuple] = {}
+    ends_no_size: dict[int, tuple] = {}  # 3項目パターンの行の長さの基準線の左右の端
     size_missing_debug: dict[int, dict] = {}
     member_ends: dict[int, tuple] = {}
     joint_axes: dict[int, float] = {}  # 斜め梁の角度(継手の長丸の向きの判定用)
@@ -1382,7 +1426,8 @@ def _extract_small_beam(tdf: tb.TdfData, filename: str | None = None) -> list[di
         length_value = lengths[id(row)]
         debug = size_missing_debug.get(id(row), {})
         beam_types[id(row)] = classify_beam_type(
-            debug.get("main_axis_deg") if length_value is not None else None
+            _length_line_axis(tdf, length_value, debug, *group_range.get(id(row), (row.x_mark, row.x_next)),
+                              row.y, tier_y_max) if length_value is not None else None
         )
         endpoints = (
             exm._find_reference_line_endpoints(
@@ -1416,6 +1461,8 @@ def _extract_small_beam(tdf: tb.TdfData, filename: str | None = None) -> list[di
                     left, right, left_jobj, right_jobj, endpoints = al, ar, alj, arj, alt_ep
                     break
         joints_no_size[id(row)] = (left, right)
+        if endpoints is not None:
+            ends_no_size[id(row)] = endpoints
         if length_value is not None:
             row.size = ex.determine_size_no_size(tdf, endpoints, left_jobj, right_jobj)
             if row.size and endpoints is not None and (left is not None or right is not None):
@@ -1423,6 +1470,25 @@ def _extract_small_beam(tdf: tb.TdfData, filename: str | None = None) -> list[di
                 # 継手を選び直す(2026-11-13、26-17 B2M4B-05 の B2M4TH489-5 の SSJ3)
                 joints_no_size[id(row)] = ex.determine_joints_no_size(
                     tdf, row.y, length_value, endpoints, y_max=tier_y_max, row_size=row.size)[:2]
+
+    # 2つの製品の端が同じ位置で接する継ぎ目(1本の梁を継手でつないだもの)は、片方だけ継手が取れたとき、
+    # もう片方の端にも同じ継手を使う(2026-12-07、K3Ab-2B-26 の 3Ab-2sb40M-2。継ぎ目の継手 BG40M の長丸が
+    # -2 の端から約540内側に描かれていて、-1 の右継手にだけ選ばれていた。ユーザー確認: -2 の左継手は BG40M・右継手は無し)
+    for ra in size_missing_rows:
+        for rb in size_missing_rows:
+            if ra is rb or id(ra) not in ends_no_size or id(rb) not in ends_no_size:
+                continue
+            a_r = max(ends_no_size[id(ra)], key=lambda p: p[0])
+            b_l = min(ends_no_size[id(rb)], key=lambda p: p[0])
+            # 継ぎ目のすき間(2B-26 は10)を見込んで20以内
+            if math.hypot(a_r[0] - b_l[0], a_r[1] - b_l[1]) > 20.0:
+                continue
+            al, ar = joints_no_size.get(id(ra), (None, None))
+            bl, br = joints_no_size.get(id(rb), (None, None))
+            if ar is not None and bl is None:
+                joints_no_size[id(rb)] = (ar, br)
+            elif ar is None and bl is not None:
+                joints_no_size[id(ra)] = (al, bl)
 
     # 3項目パターンの行はassign_joints_batch(既存の4項目パターン専用の
     # グルーピングロジック)には一切渡さない。
