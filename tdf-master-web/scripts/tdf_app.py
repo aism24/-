@@ -1022,7 +1022,10 @@ def _covering_length(tdf, current, debug, gx0, gx1, y_ref, y_max):
     ② ①で決まらず、今の長さの直線が2本以下のときは、直線が8本以上あり、そのどれかが範囲の端から端までかかる
     候補のうち、直線がいちばん多いものを全長とする(2026-12-07、K3Ab-2B-10 の 3Ab-2sb60M-3・4。通り芯からの
     寸法 8570(直線2本、うち寸法線1本)が選ばれ、連結の合計で 9300 になっていた。梁そのものの 8830 は直線11本。
-    ユーザー確認: 8.83・H-588x300x12x20)。"""
+    ユーザー確認: 8.83・H-588x300x12x20)。
+    ②の「端から端までかかる」には、候補の直線が今の長さの直線をすべて含む場合も入れる(2026-12-07、K3Ab-2B-22 の
+    3Ab-2sb25-10・11。ボルト穴の位置の寸法 400(寸法線2本)が選ばれていた。製品の表の範囲が梁より広く、梁そのものの
+    1470.4・1399.5(直線11本)は範囲の端から端までかからない。ユーザー確認: 1.4704・1.3995、H-250x125x6x9、BJ25/BJ25)。"""
     if current is None or not debug.get("candidates"):
         return None
     axis_deg = debug.get("main_axis_deg") or 0.0
@@ -1033,12 +1036,17 @@ def _covering_length(tdf, current, debug, gx0, gx1, y_ref, y_max):
     def spans_range(l):
         return min(l.x1, l.x2) <= gx0 + 1.0 and max(l.x1, l.x2) >= gx1 - 1.0
 
-    if len(cur_lines) == 1:
-        ca, sa = math.cos(math.radians(axis_deg)), math.sin(math.radians(axis_deg))
+    ca, sa = math.cos(math.radians(axis_deg)), math.sin(math.radians(axis_deg))
 
-        def span(l):
-            a, b = l.x1 * ca + l.y1 * sa, l.x2 * ca + l.y2 * sa
-            return min(a, b), max(a, b)
+    def span(l):
+        a, b = l.x1 * ca + l.y1 * sa, l.x2 * ca + l.y2 * sa
+        return min(a, b), max(a, b)
+
+    def covers_current(lines):
+        return all(any(span(l)[0] <= span(cl)[0] + 1.0 and span(l)[1] >= span(cl)[1] - 1.0 for l in lines)
+                   for cl in cur_lines)
+
+    if len(cur_lines) == 1:
         c_lo, c_hi = span(cur_lines[0])
         for c in sorted(debug["candidates"], key=lambda c: -c[1]):
             if c[1] < 8 or c[0] <= current:
@@ -1052,7 +1060,8 @@ def _covering_length(tdf, current, debug, gx0, gx1, y_ref, y_max):
         if c[0] == current:
             continue
         lines = _lines_for_length(tdf, c[0], gx0, gx1, y_ref, y_max, axis_deg)
-        if len(lines) >= 8 and any(spans_range(l) for l in lines) and (best is None or len(lines) > best[1]):
+        if len(lines) >= 8 and (any(spans_range(l) for l in lines) or covers_current(lines)) \
+                and (best is None or len(lines) > best[1]):
             best = (c[0], len(lines))
     return best[0] if best else None
 
@@ -1069,6 +1078,7 @@ def _extract_small_beam(tdf: tb.TdfData, filename: str | None = None) -> list[di
     lengths: dict[int, float | None] = {}
     beam_types: dict[int, str | None] = {}
     joints_no_size: dict[int, tuple] = {}
+    ends_no_size: dict[int, tuple] = {}  # 3項目パターンの行の長さの基準線の左右の端
     size_missing_debug: dict[int, dict] = {}
     member_ends: dict[int, tuple] = {}
     joint_axes: dict[int, float] = {}  # 斜め梁の角度(継手の長丸の向きの判定用)
@@ -1450,6 +1460,8 @@ def _extract_small_beam(tdf: tb.TdfData, filename: str | None = None) -> list[di
                     left, right, left_jobj, right_jobj, endpoints = al, ar, alj, arj, alt_ep
                     break
         joints_no_size[id(row)] = (left, right)
+        if endpoints is not None:
+            ends_no_size[id(row)] = endpoints
         if length_value is not None:
             row.size = ex.determine_size_no_size(tdf, endpoints, left_jobj, right_jobj)
             if row.size and endpoints is not None and (left is not None or right is not None):
@@ -1457,6 +1469,25 @@ def _extract_small_beam(tdf: tb.TdfData, filename: str | None = None) -> list[di
                 # 継手を選び直す(2026-11-13、26-17 B2M4B-05 の B2M4TH489-5 の SSJ3)
                 joints_no_size[id(row)] = ex.determine_joints_no_size(
                     tdf, row.y, length_value, endpoints, y_max=tier_y_max, row_size=row.size)[:2]
+
+    # 2つの製品の端が同じ位置で接する継ぎ目(1本の梁を継手でつないだもの)は、片方だけ継手が取れたとき、
+    # もう片方の端にも同じ継手を使う(2026-12-07、K3Ab-2B-26 の 3Ab-2sb40M-2。継ぎ目の継手 BG40M の長丸が
+    # -2 の端から約540内側に描かれていて、-1 の右継手にだけ選ばれていた。ユーザー確認: -2 の左継手は BG40M・右継手は無し)
+    for ra in size_missing_rows:
+        for rb in size_missing_rows:
+            if ra is rb or id(ra) not in ends_no_size or id(rb) not in ends_no_size:
+                continue
+            a_r = max(ends_no_size[id(ra)], key=lambda p: p[0])
+            b_l = min(ends_no_size[id(rb)], key=lambda p: p[0])
+            # 継ぎ目のすき間(2B-26 は10)を見込んで20以内
+            if math.hypot(a_r[0] - b_l[0], a_r[1] - b_l[1]) > 20.0:
+                continue
+            al, ar = joints_no_size.get(id(ra), (None, None))
+            bl, br = joints_no_size.get(id(rb), (None, None))
+            if ar is not None and bl is None:
+                joints_no_size[id(rb)] = (ar, br)
+            elif ar is None and bl is not None:
+                joints_no_size[id(ra)] = (al, bl)
 
     # 3項目パターンの行はassign_joints_batch(既存の4項目パターン専用の
     # グルーピングロジック)には一切渡さない。
