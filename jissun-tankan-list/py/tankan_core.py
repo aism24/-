@@ -519,12 +519,25 @@ def _plate_faces(t, chain, pls, fx):
         pts.append(pts[-1] + v)
     hl = [(l.y1, min(l.x1, l.x2), max(l.x1, l.x2)) for l in t.lines
           if abs(l.y1 - l.y2) < 1 and 300 < abs(l.x2 - l.x1) < 2000 and fx - 500 < min(l.x1, l.x2) < fx + 16000]
+    # 柱の縦線(外面・内面)。板の線が描かれていない所は、柱の縦線の端が板厚だけ上か下かで見分ける
+    #   (26-17 北伊丹 2節 D1M2C-02: 上の2枚 K650-36・K650-32 はブラケットに隠れて横線が無い。柱の縦線は 1976.9〜2220.4 なので、
+    #   境目 1940.9 は K650-36 の下面。上の区間 269.5 → 233.5、絵の寸法 347.5 → 311.5。2026-12-08 ユーザー指摘)
+    vl = [(l.x1, l.y1, l.y2) for l in t.lines if abs(l.x1 - l.x2) < 0.5 and abs(l.y1 - l.y2) > 100 and fx - 500 < l.x1 < fx + 16000]
+
+    def vcount(y):
+        return len({round(x, 1) for x, a, b in vl if min(abs(a - y), abs(b - y)) < 1})
     faces = []
     for p, (m_, th) in zip(pts, pls):
+        if not th:
+            return None
         # 境目にいちばん近い線から(26-14 N1C-3 2FL: 境目 -4822.8 の近くに -4823.8 の線もあり、1 ずれていた。2026-12-07)
         base = sorted((h for h in hl if abs(h[0] - p) < 2), key=lambda h: abs(h[0] - p))
-        if not th or not base:
-            return None
+        if not base:
+            vu, vd = vcount(p + th), vcount(p - th)
+            if vu == vd:
+                return None
+            faces.append((p, p + th) if vu > vd else (p - th, p))
+            continue
         def mate(y):   # 板厚だけ離れた横線の、境目の線と重なる長さ(いちばん長いもの。200 以下は 0)
             ov = [min(h[2], b_[2]) - max(h[1], b_[1]) for b_ in base for h in hl if abs(h[0] - y) < 1.5]
             return max([o for o in ov if o > 200], default=0)
@@ -532,7 +545,10 @@ def _plate_faces(t, chain, pls, fx):
         # 上下どちらにも線があれば、重なりの長い方を板とみる(2節 D1M2C-08 旧図 261207 の E: 上面 1912.4 の 35 上に
         #   幅 325 の取り付けの線があり、板の下面 1876.4(幅 650)と見分けられなかった。2026-12-07)
         if up == dn:
-            return None
+            vu, vd = vcount(base[0][0] + th), vcount(base[0][0] - th)
+            if vu == vd:
+                return None
+            up, dn = vu, vd
         up = up > dn
         y0 = base[0][0]
         faces.append((y0, y0 + th) if up else (y0 - th, y0))
@@ -548,9 +564,10 @@ def _beam_depths(T, fx, lo, hi):
 def _bracket_depths(T, fx, lo, hi):
     """区間(lo〜hi)の近くに表記のあるブラケットのせい(BT-1010x300x12x12 等)。ブラケットのせいはダイアの外面どうしの寸法と同じ
     (26-17 北伊丹 2節 D1M2C-09・12: BT-1010 = D の上面〜G の上面 204+466+340。仕口が絡むので1つの短管。2026-12-07 ユーザー指示)"""
-    #   テーパーのブラケット「BT-1315-1308.5x…」は両端のせいのどちらでもよい(D1M2C-01: E の上面〜G の上面 409+906=1315)
-    return [float(d) for s, x, y, r, h in T for m in [re.match(r"BT-(\d+(?:\.\d+)?)(?:-(\d+(?:\.\d+)?))?x", s)]
-            if m and fx - 500 < x < fx + 16000 and h <= 100 and lo - 1000 < y < hi + 1000 for d in m.groups() if d]
+    #   テーパーのブラケット「BT-1315-1308.5x…」は見ない(D1M2C-01: 409+906=1315 だが、3F下(706=SH-700+6)と3FL(906=SH-900+6)の
+    #   2つの短管に分かれる。2026-12-08 ユーザー指摘)
+    return [float(m.group(1)) for s, x, y, r, h in T for m in [re.match(r"BT-(\d+(?:\.\d+)?)x", s)]
+            if m and fx - 500 < x < fx + 16000 and h <= 100 and lo - 1000 < y < hi + 1000]
 
 
 def _split_parts(nz, chain_all, bz, t, T, fx, TOL=60, lx=None, dep6=False):
