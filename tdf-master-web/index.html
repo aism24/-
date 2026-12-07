@@ -4320,6 +4320,7 @@ import tdf_master_extractor as ex
 import tdf_master_extractor_multi as exm
 
 SAME_ROW_Y_TOL = 10.0
+TABLE_GAP_RATIO = 2.5  # 製品の表の文字の間隔の上限(「N台」と左隣の間隔に対する倍率)
 _BOX_SIZE = re.compile(r"^□\s*[\-‐]?\s*(\d+(?:\.\d+)?)\s*[xX×]\s*(\d+(?:\.\d+)?)(?:\s*[xX×]\s*(\d+(?:\.\d+)?))?")
 _DIMS = re.compile(r"[\-‐]\s*(\d+(?:\.\d+)?)\s*[xX×]\s*(\d+(?:\.\d+)?)")
 _NUMERIC = re.compile(r"^[0-9]+(?:\.[0-9]+)?$")
@@ -4372,6 +4373,15 @@ def find_rows(tdf: tb.TdfData) -> list[dict]:
         prev = [i for i, r in enumerate(left) if tb.is_dai_cell(tdf.resolve_text(r))]
         if prev:
             left = left[prev[-1] + 1:]
+        # 表の外の文字が同じ高さにあるときは除く(2026-12-07、26-19 の K3Ab-1C-19・05。
+        # 「1CA1Y23 | C1 | 1台」の左に部材の GPL-12 があり、製品マークになっていた)。
+        # 右から左へ見て、文字の間隔が「N台」と左隣の文字の間隔の2.5倍を超えたら、そこより左は使わない
+        if left:
+            first = dai.x - left[-1].x
+            for i in range(len(left) - 1, 0, -1):
+                if left[i].x - left[i - 1].x > TABLE_GAP_RATIO * first:
+                    left = left[i:]
+                    break
         cells = left[-3:]
         if len(cells) < 3:
             rest.append((dai, left))
@@ -4809,10 +4819,16 @@ def _nested_segs(by_x, x1: float, x2: float, main):
     """
     xs = sorted(x for x in by_x if x1 - WIDTH_TOL <= x <= x2 + WIDTH_TOL)
     min_w = (x2 - x1) * NESTED_MIN_RATIO
+    cx = (x1 + x2) / 2
     nested = []
     for i, xa in enumerate(xs):
         for xb in xs[i + 1:]:
-            if xb - xa >= min_w:
+            # 内側の組は、柱の中心をはさむものか、片方の線が外形線と同じ位置のもの(片側に寄せた
+            # 細い部分: 26-14 の N4C-1 の □-350x350)だけ(2026-12-07、26-19 の K3Ab-1C-03・23。
+            # 柱の上に立つ細い部材 K17 の線と柱の中心線の組を、上の細い部分として足し 6500 に
+            # なっていた。正しくは 6223・6038)
+            if xb - xa >= min_w and ((xa < cx - WIDTH_TOL and xb > cx + WIDTH_TOL)
+                                     or abs(xa - x1) <= WIDTH_TOL or abs(xb - x2) <= WIDTH_TOL):
                 nested += _intersect(by_x[xa], by_x[xb])
     rest = _subtract(_merge(nested), main)
     # 取り付く梁のフランジで25程度切れて描かれる(N4C-9の上のH形)ので、50までの切れ目は
