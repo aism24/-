@@ -1,9 +1,10 @@
 # py/ — 長さを tdf-master-web と同じ方法で求めるための Python(写し)
 
-- `tdf-master-web/index.html` の `<script id="py-…" type="text/python-src">` の中身を、そのままファイルにしたもの(2026-12-07、main 798e4b4 時点。初回は 2026-11-20 d9693a3)。**ここでは編集しない。**
+- `tdf-master-web/index.html` の `<script id="py-…" type="text/python-src">` の中身を、そのままファイルにしたもの(2026-12-07、main 9f7afc3 時点。初回は 2026-11-20 d9693a3)。**ここでは編集しない。**
 - 金物リストは、TDFを取り込むときにブラウザ内の Python(Pyodide 0.26.4、tdf-master-web と同じ版)で `tdf_app.extract_file()` を動かし、製品ごとの「長さ」だけを使う(製品名で対応させる)。
 - tdf-master-web の長さの読み方が直ったら、同じ手順でここを写し直す(取り出し方は docs/apps/tdf-kanamono-list.md)。
 - 2026-11-20: 柱モードの `py-tdf-column` も `tdf_column.py` として写した(ほかの4つは tdf-master-web の最新と同じことを確認)。柱の図面(製品の行が「図示」)は `tdf_column.extract_file()` で長さを求める。
 - 2026-12-04: tdf-master-web の #1822(斜め梁の継手)・#1824(寸法線1本の長さが製品の範囲を覆うとき梁の全長。K3Ab-2B-01 の 3Ab-2sb70M-2 が 6000→8352.8・サイズ H-700x300x13x24)に合わせて写し直した(変わったのは tdf_master_extractor.py・tdf_app.py。PY_VER=20261204a)。
 - 2026-12-07: tdf-master-web の #1830(K3Ab-2B-10 の長さ)・#1831(K3Ab-2B-18 の種別・間柱の継手)・#1832(K3Ab-2B-22 の長さ・K3Ab-2B-26 の継ぎ目の継手)に合わせて写し直した(変わったのは tdf_master_extractor.py・tdf_app.py。PY_VER=20261207a)。
 - 2026-12-07: tdf-master-web の #1835(K3Ab-3B-03・04・15・17・21 の長さ・サイズ)・#1836(K3Ab-3B-07 の PL-9 除外・全長・サイズ)に合わせて写し直した(変わったのは tdf_master_extractor.py・tdf_app.py。PY_VER=20261207b)。
+- 2026-12-07: tdf-master-web の #1840(梁モードのサイズの前後の空白〈全角含む〉を除く。K4A-3B-3・K4A-3B-11A)に合わせて写し直した(変わったのは tdf_app.py。PY_VER=20261207c)。
