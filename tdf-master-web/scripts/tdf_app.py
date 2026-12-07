@@ -1558,7 +1558,7 @@ def _extract_small_beam(tdf: tb.TdfData, filename: str | None = None) -> list[di
         length_value_m = None if length_value is None else length_value / 1000.0
         out.append({
             "図番": drawing_number, "製品マーク": row.mark, "設計符号": row.design_code,
-            "サイズ": row.size, "本数": row.count.strip() if row.count else row.count, "長さ": length_value_m, "重量": row.weight,
+            "サイズ": row.size.strip() if row.size else row.size, "本数": row.count.strip() if row.count else row.count, "長さ": length_value_m, "重量": row.weight,
             "左継手": left, "右継手": right, "種別": beam_types[id(row)], "製品段": tier_label,
             "長さの確認": check,
         })
