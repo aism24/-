@@ -85,7 +85,8 @@ def _isinner(m):
 
 def _isdia(m):
     """手配書の符号がダイアの板マークか"""
-    return bool(m) and ("DY" in m or re.fullmatch(r"[A-Z]+D\d+[A-Z]?|M\d{3,4}-\d{1,3}[A-Z]?|[MK]\d{2,3}-\d{1,3}-\d{1,3}[A-Z]?|[A-Z]*DF\d+[A-Z]?", m) is not None)   # ADF1(26-14 心斎橋)
+    # K650-40T(26-17 北伊丹)も。図面に板厚の無い板の板厚を手配書から補う(2節 D1M2C-08 旧図 261207 の F。2026-12-07)
+    return bool(m) and ("DY" in m or re.fullmatch(r"[A-Z]+D\d+[A-Z]?|[MK]\d{3,4}-\d{1,3}[A-Z]?|[MK]\d{2,3}-\d{1,3}-\d{1,3}[A-Z]?|[A-Z]*DF\d+[A-Z]?", m) is not None)   # ADF1(26-14 心斎橋)
 
 
 def _dymark(s):
@@ -524,11 +525,15 @@ def _plate_faces(t, chain, pls, fx):
         base = sorted((h for h in hl if abs(h[0] - p) < 2), key=lambda h: abs(h[0] - p))
         if not th or not base:
             return None
-        def mate(y):
-            return any(abs(h[0] - y) < 1.5 and min(h[2], b_[2]) - max(h[1], b_[1]) > 200 for b_ in base for h in hl)
+        def mate(y):   # 板厚だけ離れた横線の、境目の線と重なる長さ(いちばん長いもの。200 以下は 0)
+            ov = [min(h[2], b_[2]) - max(h[1], b_[1]) for b_ in base for h in hl if abs(h[0] - y) < 1.5]
+            return max([o for o in ov if o > 200], default=0)
         up, dn = mate(base[0][0] + th), mate(base[0][0] - th)
+        # 上下どちらにも線があれば、重なりの長い方を板とみる(2節 D1M2C-08 旧図 261207 の E: 上面 1912.4 の 35 上に
+        #   幅 325 の取り付けの線があり、板の下面 1876.4(幅 650)と見分けられなかった。2026-12-07)
         if up == dn:
             return None
+        up = up > dn
         y0 = base[0][0]
         faces.append((y0, y0 + th) if up else (y0 - th, y0))
     return faces
@@ -538,6 +543,14 @@ def _beam_depths(T, fx, lo, hi):
     """区間(lo〜hi)の近くに表記のある梁のせい(H-340・HY-1000 等)"""
     return [int(m.group(1)) for s, x, y, r, h in T for m in [re.match(r"[A-Z]*HY?-(\d+)(?:-\d+)?x", s)]
             if m and fx - 500 < x < fx + 16000 and h <= 100 and lo - 1000 < y < hi + 1000]
+
+
+def _bracket_depths(T, fx, lo, hi):
+    """区間(lo〜hi)の近くに表記のあるブラケットのせい(BT-1010x300x12x12 等)。ブラケットのせいはダイアの外面どうしの寸法と同じ
+    (26-17 北伊丹 2節 D1M2C-09・12: BT-1010 = D の上面〜G の上面 204+466+340。仕口が絡むので1つの短管。2026-12-07 ユーザー指示)"""
+    #   テーパーのブラケット「BT-1315-1308.5x…」は両端のせいのどちらでもよい(D1M2C-01: E の上面〜G の上面 409+906=1315)
+    return [float(d) for s, x, y, r, h in T for m in [re.match(r"BT-(\d+(?:\.\d+)?)(?:-(\d+(?:\.\d+)?))?x", s)]
+            if m and fx - 500 < x < fx + 16000 and h <= 100 and lo - 1000 < y < hi + 1000 for d in m.groups() if d]
 
 
 def _split_parts(nz, chain_all, bz, t, T, fx, TOL=60, lx=None, dep6=False):
@@ -597,7 +610,7 @@ def _split_parts(nz, chain_all, bz, t, T, fx, TOL=60, lx=None, dep6=False):
         for b_ in range(a_, len(ch)):
             lo = ch[a_][1][0] - ch[a_][1][1] / 2
             tot = sum(c[1] for _, c in ch[a_:b_ + 1]); hi = lo + tot
-            if any(abs(tot - d - 6) <= 1 for d in _beam_depths(T, fx, lo, hi)):
+            if any(abs(tot - d - 6) <= 1 for d in _beam_depths(T, fx, lo, hi)) or                     any(abs(tot - d) <= 1 for d in _bracket_depths(T, fx, lo, hi)):
                 for k in range(a_, b_ + 1):
                     cov[k] = True
     runs, cur = [], []
@@ -1347,7 +1360,7 @@ def run(files, orders_csv, setsu=None, progress=None):
     if nomark:   # 板マークが書かれていない図面は短管を作れない(2026-11-26 ユーザー指示: その旨を記載する)
         caution.insert(0, ("板マークが書かれていない図面", "\n".join(
             [f"{d}: 断面図に板マーク(切板の符号)が見つかりません。この図面の短管は Excel に入っていません。" for d in nomark] +
-            ["  (ダイアフラムの無い部材(柱脚だけの柱など)なら問題ありません。板マークの書き漏れなら、記入してから読み込み直してください)"])))
+            ["  (ダイアフラムの無い部材(柱脚だけの柱など)なら問題ありません。最新の図面で板マークが外されていることがあるので、「旧」「旧図」フォルダの同じ図面も確かめてください。書き漏れなら、記入してから読み込み直してください)"])))
     if skipped:   # 選んだのに読まなかったTDF(別の節の図面・大組図のファイル名の形でないもの)。黙って外さない(2026-11-26 ユーザー指示)
         caution.insert(0, ("読まなかったファイル", "\n".join(
             [f"次の {len(skipped)} 個のTDFは、図番の頭が {Z} と違う(別の節)か、大組図のファイル名の形でないため読んでいません。"] +
