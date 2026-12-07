@@ -378,17 +378,17 @@ def _chain_col(T, fx, lx=None, letters=None):
     xs = collections.Counter(round(a[1] - fx) for a in num)
     cx = max(xs, key=lambda k: xs[k])
     if letters and len(letters) > 1:
-        # 数字がいちばん多い列が、隣り合う断面記号の間隔に1つも合わず、合う列がほかにあれば、そちらを使う
-        # (26-17 北伊丹: 階ラベルの左に昇降タラップの 400 ピッチの列があり、連なり 806・808.4 の列より数字が多い)
+        # 隣り合う断面記号の間隔に合う数字が、数字がいちばん多い列より多い列がほかにあれば、そちらを使う
+        # (26-17 北伊丹: 階ラベルの左に昇降タラップの 400 ピッチの列があり、連なり 806・808.4 の列より数字が多い。
+        #   2節 D1M2C-11: タラップの列の 320 が E〜F の間隔 410 にたまたま合い、連なり 906・204・466・340 の列を使っていなかった。2026-12-07)
         ys = sorted(y for y, s in letters)
         gaps = [(a, b, b - a) for a, b in zip(ys, ys[1:])]
         def _fit(k):
             return sum(1 for a in num if abs(a[1] - fx - k) < 30 and
                        any(lo - 200 < a[2] < hi + 200 and abs(float(a[0]) - g) < 0.1 * g + 50 for lo, hi, g in gaps))
-        if not _fit(cx):
-            best = max(xs, key=lambda k: (_fit(k), xs[k]))
-            if _fit(best):
-                cx = best
+        best = max(xs, key=lambda k: (_fit(k), xs[k]))
+        if _fit(best) > _fit(cx):
+            cx = best
     return sorted((a[2], float(a[0])) for a in num if abs(a[1] - fx - cx) < 30)
 
 
@@ -520,7 +520,8 @@ def _plate_faces(t, chain, pls, fx):
           if abs(l.y1 - l.y2) < 1 and 300 < abs(l.x2 - l.x1) < 2000 and fx - 500 < min(l.x1, l.x2) < fx + 16000]
     faces = []
     for p, (m_, th) in zip(pts, pls):
-        base = [h for h in hl if abs(h[0] - p) < 2]
+        # 境目にいちばん近い線から(26-14 N1C-3 2FL: 境目 -4822.8 の近くに -4823.8 の線もあり、1 ずれていた。2026-12-07)
+        base = sorted((h for h in hl if abs(h[0] - p) < 2), key=lambda h: abs(h[0] - p))
         if not th or not base:
             return None
         def mate(y):
@@ -940,6 +941,15 @@ def extract(L, Z, full, sec, order_rows, progress=None):
                         fc = _plate_faces(L.load(f), chain, pls, fx)
                         if fc:
                             chainv = [round(fc[k + 1][0] - fc[k][0], 1) for k in range(len(fc) - 2)] + [round(fc[-1][1] - fc[-2][0], 1)]
+                    # 連なりの境目が、主区間から見た外側の面でない図面(26-17 北伊丹 2節 D1M2C-11: 204・466 は D(K650-40)の下面で区切る。
+                    #   主区間 B〜C の上は「下の板の上面〜上の板の上面」とみて D の板厚を引き、154・420 になっていた。正しくは 194・380。2026-12-07)は、
+                    #   境目ごとの板の面を線で見分け(_plate_faces)、すき間を面から出す。見分けられなければ今までどおり
+                    if not tp and all((s_ or "").startswith("□") for s_, l_ in segs):
+                        fc = _plate_faces(L.load(f), chain, pls, fx)
+                        if fc:
+                            gp = [round(fc[i + 1][0] - fc[i][1], 1) for i in range(n)]
+                            if all(g > 0 for g in gp):
+                                segs = [(s_, g - 10) for (s_, l_), g in zip(segs, gp)]
                 else:
                     segs = None
             # 内ダイア(26-17 北伊丹 K65-32-19K。2026-12-03 から OUDY(26-12)も)の高さ: Excel の絵で実際の位置に描き、いちばん上の板の上面からその下面までの寸法を書く
