@@ -115,8 +115,9 @@
   }
 
   // 文字化けの読み戻し: 文字コードの対応表(ToUnicode・cmap)が無いフォントで出力されたPDF(例: 仮想プリンタ「PDF reDirect」)は、
-  // 英数字が一定の幅だけずれた別の文字(「1G-37」→「㻝㻳㻙㻟㻣」)として取り出される。フォントごとに、英数字を1つも含まない文字列だけを対象に、
-  // ずれ幅の候補(よく出る文字 − 数字・ハイフン)を試し、読み戻した語がマスタの図番・製品名に最も多く一致する幅を採る。
+  // 英数字が一定の幅だけずれた別の文字(「1G-37」→「㻝㻳㻙㻟㻣」、または英数字・記号・制御文字「2C-X20Y2」→「\x14%\x0f:\x14\x12;\x14」)として取り出される。
+  // フォントごとに、ずれ幅の候補(よく出る文字 − 数字・ハイフン)を試し、読み戻した語がマスタの図番・製品名に最も多く一致する幅を採る。
+  // 2026-12-07〜 ずれた先が英数字・記号の場合(PDF reDirect v2 の工程会議資料)も対象にした。呼ぶのは文字のままの照合でリンク0件・NG0件のときだけ。
   // 図番と製品名が1つずつ以上一致したフォントだけを直す(英数字以外の文字=漢字などは戻せないので、そのまま残す)。直したら true
   function shiftBack(s, k) {
     var o = '';
@@ -129,14 +130,15 @@
     var fixed = false;
     Object.keys(fonts).forEach(function (fn) {
       var items = fonts[fn], raw = items.map(function (it) { return it.str; }).join(' ');
-      if (/[A-Za-z0-9]/.test(raw)) return;   // 英数字が読めているフォントは対象外(正常なPDFは変えない)
+      // 英数字が読めているフォントは対象外(正常なPDFは変えない)。ただし制御文字(0x01〜0x1F)を含むフォントは、数字・ハイフンが制御文字にずれた化け方なので対象にする
+      if (/[A-Za-z0-9]/.test(raw) && !/[\x01-\x1f]/.test(raw)) return;
       var freq = {};
-      for (var i = 0; i < raw.length; i++) { var c = raw.charCodeAt(i); if (c >= 0x100) freq[c] = (freq[c] || 0) + 1; }
+      for (var i = 0; i < raw.length; i++) { var c = raw.charCodeAt(i); if (c !== 0x20) freq[c] = (freq[c] || 0) + 1; }
       var top = Object.keys(freq).sort(function (a, b) { return freq[b] - freq[a] || a - b; }).slice(0, 15), seen = {}, best = null;
       top.forEach(function (c) {
         '0123456789-'.split('').forEach(function (t) {
           var k = +c - t.charCodeAt(0);
-          if (seen[k]) return;
+          if (!k || seen[k]) return;   // ずれ0(そのままの文字)は文字のままの照合で済んでいる
           seen[k] = 1;
           var zh = 0, nh = 0;
           items.forEach(function (it) {
@@ -172,14 +174,29 @@
     }));
     await pass();
     // 図番らしい語が1つも無かったときだけ、文字化けを読み戻してもう一度照合する(読み戻せなければ結果はそのまま=詳細図の読み取りへ)
-    if (stats.linked === 0 && stats.ng === 0 && repairGarbled(tcs, zset, nset)) await pass();
+    if (stats.linked === 0 && stats.ng === 0 && repairGarbled(tcs, zset, nset)) {
+      await pass();
+      // 読み戻した PDF はタイトル「加工予定表」(漢字)が化けたまま見つからないことがある(2026-12-07〜)。
+      // 加工予定表と判定できなかったページは、加工予定表(列ごと)としても照合し、リンクの多い方を採る(同数なら行ごとのまま)
+      var asRow = stats.byPage, cand = sched.slice(), alt = false;
+      for (var q1 = 1; q1 <= doc.numPages; q1++) if (!sched[q1]) { cand[q1] = true; alt = true; }
+      if (alt) {
+        var orig = sched; sched = cand;
+        await pass();
+        var asSched = stats.byPage;
+        sched = orig.slice();
+        for (var q2 = 1; q2 <= doc.numPages; q2++) if (!orig[q2] && asSched[q2] > asRow[q2]) sched[q2] = true;
+        await pass();   // 採った方の組み合わせで作り直す(変更が無ければ1回目と同じ結果)
+      }
+    }
     } finally { doc.destroy(); }   // pdf.js のworker・ページ資源を解放(処理のたびに残らないように)
     return { bytes: await out.save(), stats: stats };
 
     async function pass() {
     out = await PDFLib.PDFDocument.load(data, { ignoreEncryption: true });
-    stats = { pages: doc.numPages, linked: 0, dup: 0, ng: 0, partial: [], rows: 0 };
+    stats = { pages: doc.numPages, linked: 0, dup: 0, ng: 0, partial: [], rows: 0, byPage: [] };
     for (var pn = 1; pn <= doc.numPages; pn++) {
+      var pageStartLinked = stats.linked;
       // 「加工予定表」のタイトルがあるページは列単位、ほかのページ(同じPDFに綴じた出荷リストなど)は行単位で照合する(2026-11-02〜。以前は加工予定表のページだけを対象にしていた)
       var tc = tcs[pn];
       var page = out.getPage(pn - 1), annots = [];
@@ -224,6 +241,7 @@
         page.drawLine({ start: { x: a.ul[0], y: a.ul[1] }, end: { x: a.ul[2], y: a.ul[3] },
           thickness: 0.9, color: PDFLib.rgb(0, 0.2, 0.9) });
       });
+      stats.byPage[pn] = stats.linked - pageStartLinked;
     }
     }
   }
