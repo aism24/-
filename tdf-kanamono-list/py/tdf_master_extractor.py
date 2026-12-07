@@ -285,6 +285,10 @@ def find_product_rows_no_size(
             continue
         code_rec, mark_rec = same_row[-1], same_row[-2]
         code_text = tdf.resolve_text(code_rec)
+        if re.match(r"^(G?PL|FB)-?\d", tdf.resolve_text(mark_rec).strip()):
+            # 板の表記(PL-9 など)は製品マークにしない(2026-12-07、K3Ab-3B-07。設計符号の欄が無い小さな表
+            # 「3Ab-3csb40M-1-1 | 1台」の左の引き出しの文字 PL-9 を製品マークとして読んでいた。ユーザー指示: 除外)
+            continue
         if _looks_like_size(code_text) and not _is_code_not_size(code_text):
             # サイズが実は描かれていた(3つ目が本来のサイズ)=4項目パターンの
             # 対象であり、既にfind_product_rowsで処理されているはず。ここでは
@@ -688,7 +692,53 @@ def determine_length(tdf: tb.TdfData, x_min: float, x_max: float, y_ref: float,
                     best_alt = (val, cnt, rdeg)
         if best_alt is not None:
             debug["main_axis_deg"] = best_alt[2]
+            # 候補ごとの直線の本数も、使う向きで数え直す(2026-12-07、K3Ab-3B-04 の 3Ab-3sb40-7。最初の向きで数えた
+            # 8980 の直線が0本のまま残り、後の連結の合計 9300 への上書きを止められなかった。正しくは 8980 の直線11本)
+            # (柱の図面を梁モードで読んだときの縦の向きでは数え直さない)
+            if min(best_alt[2] % 180.0, 180.0 - best_alt[2] % 180.0) <= 30.0:
+                main_axis_deg = best_alt[2]
+                debug["candidates"] = sorted(
+                    [(val, count_matching_lines(val)[0], b, count_matching_lines(val)[1]) for val, _a, b, _p in scored],
+                    key=lambda x: (-x[3], -x[1], -x[2]))
             return best_alt[0], {**debug, "reason": "own-text-axis candidate used"}
+    _m = main_axis_deg % 180.0
+    if len(scored) > 1 and 30.0 <= min(_m, 180.0 - _m) <= 60.0:
+        # 寸法の文字の向きの多数決が、30〜60°の斜め(梁に斜めに付く山形鋼の寸法など)で梁と30°以上違い、その向きの短い部材の
+        # 長さを選んだとき、文字自身の向きに沿った同じ長さの直線が8本以上かつ選んだ候補以上ある、もっと長い候補があれば、
+        # その候補とその向きを使う(2026-12-07、K3Ab-3B-15 の 3Ab-3sb25-29・30 など。梁の下に -45° で付く 2L-75x75x9 の
+        # 768.7(直線10本)になっていた。梁そのものの 2172.2 は 1.1° の直線11本)
+        own_rots2: dict[float, set] = {}
+        for _t, v, _x, _y, rot, _xr, _yr in items:
+            own_rots2.setdefault(round(v, 2), set()).add(round(math.degrees(rot) % 180.0, 1))
+        best_alt2 = None
+        for val, _a, _b, _p in scored[1:]:
+            if val <= best[0]:
+                continue
+            for rdeg in own_rots2.get(val, ()):
+                dd0 = abs(rdeg - main_axis_deg % 180.0)
+                # 梁の向き(水平から30°以内)の候補だけ(柱の図面を梁モードで読んだときの縦の線は使わない)
+                if min(dd0, 180.0 - dd0) < 30.0 or min(rdeg, 180.0 - rdeg) > 30.0:
+                    continue
+                cnt = 0
+                for ln in tdf.lines:
+                    mid_x = (ln.x1 + ln.x2) / 2
+                    if not (x_min <= mid_x <= x_max and ln.y1 > y_ref and ln.y2 > y_ref
+                            and (y_max is None or (ln.y1 < y_max and ln.y2 < y_max))):
+                        continue
+                    if abs(ln.length - val) >= 0.5:
+                        continue
+                    dd = abs(line_angle_deg(ln.x1, ln.y1, ln.x2, ln.y2) - rdeg)
+                    if min(dd, 180 - dd) <= 5.0:
+                        cnt += 1
+                if cnt >= 8 and cnt >= best[1] and (best_alt2 is None or cnt > best_alt2[1]):
+                    best_alt2 = (val, cnt, rdeg)
+        if best_alt2 is not None:
+            main_axis_deg = best_alt2[2]
+            debug["main_axis_deg"] = best_alt2[2]
+            debug["candidates"] = sorted(
+                [(val, count_matching_lines(val)[0], b, count_matching_lines(val)[1]) for val, _a, b, _p in scored],
+                key=lambda x: (-x[3], -x[1], -x[2]))
+            return best_alt2[0], {**debug, "reason": "own-text-axis candidate used (cross axis)"}
     if best[3] == 0 and best[1] == 0:
         # フォールバック(2026-09-14追加): 小梁の斜め材で、寸法テキスト自身の
         # rotが部材の傾きと一致しないケース(EA2-1B-03のEA21-1b2)があり、
@@ -1151,6 +1201,36 @@ def determine_size_no_size(tdf: tb.TdfData, endpoints, left_jobj, right_jobj):
             if (text and _looks_like_size(text) and _has_dims(text) and x_lo <= r.x <= x_hi
                     and abs(r.y - (_ly + _ry) / 2.0) <= _SIZE_WIDE_Y_BAND):
                 found.add(text)
+        if len(found) > 1:
+            # 2つ以上あるときは、長さの基準線と同じ長さ・同じ両端の水平な線の上下の幅(梁のせい)と、高さが合うサイズを使う
+            # (2026-12-07、K3Ab-3B-03 の 3Ab-3sb40-6。梁の H-400x200x8x13 と、梁の下に付く BT-270x200x9x9 が
+            # どちらも700以内にあった。梁の線の上下の幅は400)
+            # 斜め梁は梁の向きに直角な距離で測る(2026-12-07、K3Ab-3B-15 の 3Ab-3sb25-29。1.1°の梁で、梁の
+            # H-250x125x6x9 と下に付く 2L-75x75x9 がどちらも700以内にあった)
+            length = math.hypot(rx - lx, _ry - _ly)
+            ux, uy = (rx - lx) / length, (_ry - _ly) / length
+            ys = []
+            for ln in tdf.lines:
+                if abs(ln.length - length) >= 0.5:
+                    continue
+                if abs((ln.x2 - ln.x1) * uy - (ln.y2 - ln.y1) * ux) > ln.length * math.sin(math.radians(0.5)):
+                    continue
+                p1 = (ln.x1 - lx) * ux + (ln.y1 - _ly) * uy
+                p2 = (ln.x2 - lx) * ux + (ln.y2 - _ly) * uy
+                if abs(min(p1, p2)) >= 2.0 or abs(max(p1, p2) - length) >= 2.0:
+                    continue
+                off = -((ln.x1 + ln.x2) / 2.0 - lx) * uy + ((ln.y1 + ln.y2) / 2.0 - _ly) * ux
+                if abs(off) <= 1000.0:
+                    ys.append(off)
+            if len(ys) >= 2:
+                depth = max(ys) - min(ys)
+                fit = set()
+                for text in found:
+                    m = re.match(r"^[^-0-9]*-([0-9]+(?:\.[0-9]+)?)x", text)
+                    if m and abs(float(m.group(1)) - depth) <= 1.0:
+                        fit.add(text)
+                if len(fit) == 1:
+                    return next(iter(fit))
         return next(iter(found)) if len(found) == 1 else None
 
     size_l = _nearest_size_text_no_size(tdf, left_jobj["cx"], left_jobj["cy"]) if left_jobj else None
@@ -1192,9 +1272,24 @@ def determine_size_no_size(tdf: tb.TdfData, endpoints, left_jobj, right_jobj):
             reverse=True,
         )
         if len(scored) >= 2 and scored[0][0] == scored[1][0]:
-            return None
+            # 同点のときは、継手の高さ・基準線の近くで1つに決まるサイズを使う(2026-12-07、K3Ab-3B-03 の 3Ab-3sb40-6。
+            # 梁の下に付く BT-270x200x9x9 や間柱の H-100x100x6x8 と同点で空欄だった。基準線から700以内のサイズは
+            # 梁の H-400x200x8x13 だけ)
+            return _near_joints_in_range() or _wide_band()
         return scored[0][1]
-    return _near_joints_in_range() or _wide_band()
+    found = _near_joints_in_range() or _wide_band()
+    if found is None:
+        # 梁の範囲の中にサイズの文字が無く、継手の側のサイズが1種類だけで、長さの基準線から700以内にあるときは、
+        # それを使う(2026-12-07、K3Ab-3B-07 の 3Ab-3csb40M-2〜4。継ぎ目 BG40M の外側に BH-390x300x12x16 が書かれて
+        # いた。ユーザー確認: サイズはすべて BH-390x300x12x16)
+        # (H形の梁のサイズだけ。柱の図面を梁モードで読んだときの □- は使わない)
+        ref_texts = {p[2] for p in refs if _has_dims(p[2]) and re.match(r"^[A-Z]*H-", p[2])
+                     and abs(p[1] - (_ly + _ry) / 2.0) <= _SIZE_WIDE_Y_BAND}
+        if len(ref_texts) == 1 and not any(
+                x_lo <= r.x <= x_hi and abs(r.y - (_ly + _ry) / 2.0) <= _SIZE_WIDE_Y_BAND
+                and (lambda t: t and _looks_like_size(t))(tdf.resolve_text(r)) for r in tdf.texts):
+            found = next(iter(ref_texts))
+    return found
 
 
 # ---------------------------------------------------------------------------
