@@ -1025,7 +1025,9 @@ def _covering_length(tdf, current, debug, gx0, gx1, y_ref, y_max):
     ユーザー確認: 8.83・H-588x300x12x20)。
     ②の「端から端までかかる」には、候補の直線が今の長さの直線をすべて含む場合も入れる(2026-12-07、K3Ab-2B-22 の
     3Ab-2sb25-10・11。ボルト穴の位置の寸法 400(寸法線2本)が選ばれていた。製品の表の範囲が梁より広く、梁そのものの
-    1470.4・1399.5(直線11本)は範囲の端から端までかからない。ユーザー確認: 1.4704・1.3995、H-250x125x6x9、BJ25/BJ25)。"""
+    1470.4・1399.5(直線11本)は範囲の端から端までかからない。ユーザー確認: 1.4704・1.3995、H-250x125x6x9、BJ25/BJ25)。
+    また、候補の直線が今の長さの直線の4倍以上あるときも入れる(2026-12-07、K3Ab-3B-21 の 3Ab-3sb25-57・58。通り芯から
+    測った 1500(直線2本)が選ばれ、連結の合計で通り芯の間の 2550.2 になっていた。梁そのものの 2314.8 は直線11本)。"""
     if current is None or not debug.get("candidates"):
         return None
     axis_deg = debug.get("main_axis_deg") or 0.0
@@ -1060,7 +1062,8 @@ def _covering_length(tdf, current, debug, gx0, gx1, y_ref, y_max):
         if c[0] == current:
             continue
         lines = _lines_for_length(tdf, c[0], gx0, gx1, y_ref, y_max, axis_deg)
-        if len(lines) >= 8 and (any(spans_range(l) for l in lines) or covers_current(lines)) \
+        if len(lines) >= 8 and (any(spans_range(l) for l in lines) or covers_current(lines)
+                                or len(lines) >= 4 * len(cur_lines)) \
                 and (best is None or len(lines) > best[1]):
             best = (c[0], len(lines))
     return best[0] if best else None
