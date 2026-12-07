@@ -696,9 +696,17 @@ def determine_length(tdf: tb.TdfData, x_min: float, x_max: float, y_ref: float,
             # (柱の図面を梁モードで読んだときの縦の向きでは数え直さない)
             if min(best_alt[2] % 180.0, 180.0 - best_alt[2] % 180.0) <= 30.0:
                 main_axis_deg = best_alt[2]
-                debug["candidates"] = sorted(
+                recounted = sorted(
                     [(val, count_matching_lines(val)[0], b, count_matching_lines(val)[1]) for val, _a, b, _p in scored],
                     key=lambda x: (-x[3], -x[1], -x[2]))
+                debug["candidates"] = recounted
+                # 数え直したとき、選んだ候補より長く、直線が4本以上かつ選んだ候補と同じか多い候補があれば、
+                # その長い方(梁の全長)を使う(2026-12-07、26-17 D1M3G-08 の D1M3G4H。0.84°傾いた梁で、水平の
+                # 文字の 9360(梁の一部)を選び、数え直すと全長 9981.1 も同じ6本だった。正解 9.9811)
+                mine = max([c[1] for c in recounted if c[0] == best_alt[0]] or [0])
+                longer = [c for c in recounted if c[0] > best_alt[0] and c[1] >= 4 and c[1] >= mine]
+                if longer:
+                    best_alt = (max(longer, key=lambda c: (c[1], c[0]))[0],) + tuple(best_alt[1:])
             return best_alt[0], {**debug, "reason": "own-text-axis candidate used"}
     _m = main_axis_deg % 180.0
     if len(scored) > 1 and 30.0 <= min(_m, 180.0 - _m) <= 60.0:
