@@ -996,6 +996,42 @@ def _length_line_axis(tdf, length_value, debug, gx0, gx1, y_ref, y_max):
     return axis_deg
 
 
+def _splice_gap_length(tdf, current, debug, gx0, gx1, y_ref, y_max):
+    """継ぎ目のすき間の寸法(文字「10」の付いた長さ10の水平な寸法線)が範囲にあるときは、
+    すき間の端に届く候補(直線3本以上)のうち、いちばん長いものを全長とする
+    (2026-12-07、K3Ab-3B-07。上の寸法が「2861.4 | 10 | 1000」「1100 | 10 | 1499.3」と並び、製品の長さはすき間の
+    隣の寸法。-1 はブラケットを除いた 2576.4(下の段の「2576.4 | 10 | 560」のすき間にも届く)、-4 は下の段の 1500 に
+    なっていた。ユーザー確認: 2.8614・1.4993)。"""
+    if current is None or not debug.get("candidates"):
+        return None
+    axis_deg = debug.get("main_axis_deg") or 0.0
+    # すき間は製品の端にあり、表の範囲の外のこともある(-1 は表の右端から約350外)ので、左右に1000広げて探す
+    tens = [(r.x, r.y) for r in tdf.texts if tdf.resolve_text(r) == "10" and gx0 - 1000 <= r.x <= gx1 + 1000 and r.y > y_ref
+            and (y_max is None or r.y < y_max)]
+    if not tens:
+        return None
+    edges = []
+    for ln in tdf.lines:
+        if abs(ln.length - 10.0) >= 0.05 or abs(ln.y1 - ln.y2) > 0.5:
+            continue
+        mx, my = (ln.x1 + ln.x2) / 2, (ln.y1 + ln.y2) / 2
+        if not (gx0 - 1000 <= mx <= gx1 + 1000 and my > y_ref and (y_max is None or my < y_max)):
+            continue
+        if any(abs(tx - mx) <= 300 and abs(ty - my) <= 300 for tx, ty in tens):
+            edges.extend([ln.x1, ln.x2])
+    if not edges:
+        return None
+
+    def reaches(lines):
+        return any(min(abs(l.x1 - e), abs(l.x2 - e)) <= 1.0 for l in lines for e in edges)
+    best = None
+    for c in debug["candidates"]:
+        lines = _lines_for_length(tdf, c[0], gx0, gx1, y_ref, y_max, axis_deg)
+        if len(lines) >= 3 and reaches(lines) and (best is None or c[0] > best):
+            best = c[0]
+    return best if best is not None and best != current else None
+
+
 def _spanning_length(tdf, current, g_debug, gx0, gx1, y_ref, y_max):
     """現在の長さの直線が範囲の端から端までかからないとき、直線が8本以上で端から端までかかる別の候補を返す。"""
     if current is None or not g_debug.get("candidates"):
@@ -1210,6 +1246,8 @@ def _extract_small_beam(tdf: tb.TdfData, filename: str | None = None) -> list[di
                 alt = _spanning_length(tdf, length_value, debug, row.x_mark, row.x_next, row.y, tier_y_max)
                 if alt is None:
                     alt = _covering_length(tdf, length_value, debug, row.x_mark, row.x_next, row.y, tier_y_max)
+                if alt is None:
+                    alt = _splice_gap_length(tdf, length_value, debug, row.x_mark, row.x_next, row.y, tier_y_max)
                 if alt is not None:
                     length_value = alt
             if widened is not None and id(row) not in group_range:

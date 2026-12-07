@@ -818,6 +818,10 @@ def find_product_rows_no_size(
             continue
         code_rec, mark_rec = same_row[-1], same_row[-2]
         code_text = tdf.resolve_text(code_rec)
+        if re.match(r"^(G?PL|FB)-?\d", tdf.resolve_text(mark_rec).strip()):
+            # 板の表記(PL-9 など)は製品マークにしない(2026-12-07、K3Ab-3B-07。設計符号の欄が無い小さな表
+            # 「3Ab-3csb40M-1-1 | 1台」の左の引き出しの文字 PL-9 を製品マークとして読んでいた。ユーザー指示: 除外)
+            continue
         if _looks_like_size(code_text) and not _is_code_not_size(code_text):
             # サイズが実は描かれていた(3つ目が本来のサイズ)=4項目パターンの
             # 対象であり、既にfind_product_rowsで処理されているはず。ここでは
@@ -1806,7 +1810,19 @@ def determine_size_no_size(tdf: tb.TdfData, endpoints, left_jobj, right_jobj):
             # 梁の H-400x200x8x13 だけ)
             return _near_joints_in_range() or _wide_band()
         return scored[0][1]
-    return _near_joints_in_range() or _wide_band()
+    found = _near_joints_in_range() or _wide_band()
+    if found is None:
+        # 梁の範囲の中にサイズの文字が無く、継手の側のサイズが1種類だけで、長さの基準線から700以内にあるときは、
+        # それを使う(2026-12-07、K3Ab-3B-07 の 3Ab-3csb40M-2〜4。継ぎ目 BG40M の外側に BH-390x300x12x16 が書かれて
+        # いた。ユーザー確認: サイズはすべて BH-390x300x12x16)
+        # (H形の梁のサイズだけ。柱の図面を梁モードで読んだときの □- は使わない)
+        ref_texts = {p[2] for p in refs if _has_dims(p[2]) and re.match(r"^[A-Z]*H-", p[2])
+                     and abs(p[1] - (_ly + _ry) / 2.0) <= _SIZE_WIDE_Y_BAND}
+        if len(ref_texts) == 1 and not any(
+                x_lo <= r.x <= x_hi and abs(r.y - (_ly + _ry) / 2.0) <= _SIZE_WIDE_Y_BAND
+                and (lambda t: t and _looks_like_size(t))(tdf.resolve_text(r)) for r in tdf.texts):
+            found = next(iter(ref_texts))
+    return found
 
 
 # ---------------------------------------------------------------------------
@@ -3687,6 +3703,42 @@ def _length_line_axis(tdf, length_value, debug, gx0, gx1, y_ref, y_max):
     return axis_deg
 
 
+def _splice_gap_length(tdf, current, debug, gx0, gx1, y_ref, y_max):
+    """継ぎ目のすき間の寸法(文字「10」の付いた長さ10の水平な寸法線)が範囲にあるときは、
+    すき間の端に届く候補(直線3本以上)のうち、いちばん長いものを全長とする
+    (2026-12-07、K3Ab-3B-07。上の寸法が「2861.4 | 10 | 1000」「1100 | 10 | 1499.3」と並び、製品の長さはすき間の
+    隣の寸法。-1 はブラケットを除いた 2576.4(下の段の「2576.4 | 10 | 560」のすき間にも届く)、-4 は下の段の 1500 に
+    なっていた。ユーザー確認: 2.8614・1.4993)。"""
+    if current is None or not debug.get("candidates"):
+        return None
+    axis_deg = debug.get("main_axis_deg") or 0.0
+    # すき間は製品の端にあり、表の範囲の外のこともある(-1 は表の右端から約350外)ので、左右に1000広げて探す
+    tens = [(r.x, r.y) for r in tdf.texts if tdf.resolve_text(r) == "10" and gx0 - 1000 <= r.x <= gx1 + 1000 and r.y > y_ref
+            and (y_max is None or r.y < y_max)]
+    if not tens:
+        return None
+    edges = []
+    for ln in tdf.lines:
+        if abs(ln.length - 10.0) >= 0.05 or abs(ln.y1 - ln.y2) > 0.5:
+            continue
+        mx, my = (ln.x1 + ln.x2) / 2, (ln.y1 + ln.y2) / 2
+        if not (gx0 - 1000 <= mx <= gx1 + 1000 and my > y_ref and (y_max is None or my < y_max)):
+            continue
+        if any(abs(tx - mx) <= 300 and abs(ty - my) <= 300 for tx, ty in tens):
+            edges.extend([ln.x1, ln.x2])
+    if not edges:
+        return None
+
+    def reaches(lines):
+        return any(min(abs(l.x1 - e), abs(l.x2 - e)) <= 1.0 for l in lines for e in edges)
+    best = None
+    for c in debug["candidates"]:
+        lines = _lines_for_length(tdf, c[0], gx0, gx1, y_ref, y_max, axis_deg)
+        if len(lines) >= 3 and reaches(lines) and (best is None or c[0] > best):
+            best = c[0]
+    return best if best is not None and best != current else None
+
+
 def _spanning_length(tdf, current, g_debug, gx0, gx1, y_ref, y_max):
     """現在の長さの直線が範囲の端から端までかからないとき、直線が8本以上で端から端までかかる別の候補を返す。"""
     if current is None or not g_debug.get("candidates"):
@@ -3901,6 +3953,8 @@ def _extract_small_beam(tdf: tb.TdfData, filename: str | None = None) -> list[di
                 alt = _spanning_length(tdf, length_value, debug, row.x_mark, row.x_next, row.y, tier_y_max)
                 if alt is None:
                     alt = _covering_length(tdf, length_value, debug, row.x_mark, row.x_next, row.y, tier_y_max)
+                if alt is None:
+                    alt = _splice_gap_length(tdf, length_value, debug, row.x_mark, row.x_next, row.y, tier_y_max)
                 if alt is not None:
                     length_value = alt
             if widened is not None and id(row) not in group_range:
