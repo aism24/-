@@ -281,13 +281,31 @@
     const geoOK = outer.length > 2 && plMM.every(t => t > 0) && segMM.length === outer.length - 1 && segs.every(s => s[1] > 0);
     const distTo = j => geoOK ? Math.round((plMM.slice(j).reduce((a, v) => a + v, 0) + segMM.slice(j).reduce((a, v) => a + v, 0)) * 10) / 10
       : ch.slice(j).reduce((a, v) => a + v, 0);
-    if (outer.length > 2 && (geoOK || ch.length === outer.length - 1)) {
-      for (let j = outer.length - 2; j > 0; j--) dims.push({ dist: distTo(j), yb: ys[j] + ph[j], k0: j, cut: null });
+    // 上にテーパーが取り付く柱(b.taper_top。26-17 北伊丹 D2M3C-06 4FL。2026-12-08 ユーザー指示): 上から2段目の外ダイアの天端を基準に、
+    //   上へ いちばん上の板の上面まで(916)・下へ いちばん下の板の下面まで(806)・内ダイアの下面まで(394.5)、全体(1722)を描く。
+    //   寸法線の並べ方・数字の置き方は今までと同じ
+    const tTop = !!b.taper_top && geoOK;
+    const r1 = v => Math.round(v * 10) / 10;
+    if (tTop) {
+      const jb = outer.length - 2, yBase = ys[jb], yBot = ys[0] + ph[0];
+      const upMM = plMM.slice(jb + 1).reduce((a, v) => a + v, 0) + segMM.slice(jb).reduce((a, v) => a + v, 0);
+      const dnMM = plMM.slice(0, jb + 1).reduce((a, v) => a + v, 0) + segMM.slice(0, jb).reduce((a, v) => a + v, 0);
+      dims.push({ dist: r1(upMM), ya: ys[ys.length - 1], yb: yBase });
+      dims.push({ dist: r1(dnMM), ya: yBase, yb: yBot });
+      dims.push({ dist: r1(upMM + dnMM), ya: ys[ys.length - 1], yb: yBot });
+      plates.forEach((p, k) => {
+        const r = innerRect(k);
+        if (r && inAt[k] && inAt[k][1] > upMM) dims.push({ dist: r1(inAt[k][1] - upMM), ya: yBase, yb: r[2] });
+      });
+    } else {
+      if (outer.length > 2 && (geoOK || ch.length === outer.length - 1)) {
+        for (let j = outer.length - 2; j > 0; j--) dims.push({ dist: distTo(j), yb: ys[j] + ph[j], k0: j, cut: null });
+      }
+      plates.forEach((p, k) => {
+        const r = innerRect(k);
+        if (r && inAt[k] && inAt[k][1] > 0) dims.push({ dist: inAt[k][1], yb: r[2], k0: r[3] - 1, cut: r[2] });
+      });
     }
-    plates.forEach((p, k) => {
-      const r = innerRect(k);
-      if (r && inAt[k] && inAt[k][1] > 0) dims.push({ dist: inAt[k][1], yb: r[2], k0: r[3] - 1, cut: r[2] });
-    });
     // 内ダイアを基準にした寸法(イレギュラー。2026-12-02 ユーザー指示 26-17 北伊丹 B2M1C-13: 335.5・371.5):
     //   内ダイアの上面〜上の板の下面、内ダイアの下面〜下の板の上面。柱の内側の右に縦の寸法線、数字は線の左に縦書き(入らなければ横書き)。
     //   先に位置を決め、上の寸法の数字はこの線と数字を避ける(2026-12-03 ユーザー指摘 26-12 2節 C3F-6: 587.5 と 275.5 が重なっていた)
@@ -321,19 +339,25 @@
       const ou = [];
       plates.forEach((p, k) => { const r = innerRect(k); if (r) ou.push([r[0] - 2, r[2] + 2]); });
       x.font = FH + 'px sans-serif'; x.textAlign = 'center';
-      dims.forEach((d, i) => vlines.push([xs[i], ytop, d.yb]));
+      dims.forEach((d, i) => vlines.push([xs[i], Math.min(d.ya ?? ytop, d.yb), Math.max(d.ya ?? ytop, d.yb)]));
       // 数字の枠が他の数字・縦の寸法線(自分の線を除く)にかからないか
       const free = (bx, own) => !taken.some(t => bx[0] < t[2] - 0.5 && t[0] < bx[2] - 0.5 && bx[1] < t[3] - 0.5 && t[1] < bx[3] - 0.5)
         && !vlines.some(([lx, l0, l1]) => lx !== own && lx > bx[0] - 1 && lx < bx[2] + 1 && l0 < bx[3] && bx[1] < l1);
       dims.forEach((d, i) => {
-        const label = String(Math.round(d.dist * 10) / 10), xx = xs[i], yb = d.yb;
-        x.beginPath(); x.moveTo(xx, ytop); x.lineTo(xx, yb); x.stroke();
-        [ytop, yb].forEach(yy => { x.beginPath(); x.arc(xx, yy, 3, 0, Math.PI * 2); x.fill(); });
+        const label = String(Math.round(d.dist * 10) / 10), xx = xs[i];
+        const ya = Math.min(d.ya ?? ytop, d.yb), yb = Math.max(d.ya ?? ytop, d.yb);
+        x.beginPath(); x.moveTo(xx, ya); x.lineTo(xx, yb); x.stroke();
+        [ya, yb].forEach(yy => { x.beginPath(); x.arc(xx, yy, 3, 0, Math.PI * 2); x.fill(); });
         // 寸法の範囲の中の、板と板のすき間(上の板の下面〜下の板の上面。内ダイアの所は除く)。内ダイアまでの寸法は、その区間の内ダイアより上だけ
         let gaps = [];
-        for (let k = d.k0; k < outer.length - 1; k++) gaps.push([ys[k + 1] + ph[k + 1], k === d.k0 && d.cut !== null ? Math.min(ys[k], d.cut) : ys[k]]);
+        if (d.k0 === undefined) {   // 上にテーパーが取り付く柱の寸法: 板と板のすき間のうち、寸法の範囲に入る所
+          for (let k = 0; k < outer.length - 1; k++) {
+            const a = Math.max(ys[k + 1] + ph[k + 1], ya), c = Math.min(ys[k], yb);
+            if (c > a) gaps.push([a, c]);
+          }
+        } else for (let k = d.k0; k < outer.length - 1; k++) gaps.push([ys[k + 1] + ph[k + 1], k === d.k0 && d.cut !== null ? Math.min(ys[k], d.cut) : ys[k]]);
         ou.forEach(([o0, o1]) => { gaps = gaps.flatMap(([a, c]) => (o1 <= a || o0 >= c) ? [[a, c]] : [[a, o0], [o1, c]].filter(([u, v]) => v > u)); });
-        const wTxt = x.measureText(label).width, need = wTxt + 6, mid = (ytop + yb) / 2;
+        const wTxt = x.measureText(label).width, need = wTxt + 6, mid = (ya + yb) / 2;
         const near = arr => arr.reduce((p, q) => Math.abs((q[0] + q[1]) / 2 - mid) < Math.abs((p[0] + p[1]) / 2 - mid) ? q : p);
         const fit = gaps.filter(([a, c]) => c - a >= need);
         const vbox = g => { const m = (g[0] + g[1]) / 2; return [xx - 3 - FH, m - wTxt / 2, xx - 3, m + wTxt / 2]; };
@@ -525,7 +549,12 @@
         put(ws, `B${r}`, { formula: `IF(J${rr}="","",$P$1&$A$1&A${r})`, result: `${fl.replace(/L$/, '')}-${gi + 1}` });
         // 材質(大組図の柱サイズの左の印から。読めなければ空欄・黄色)
         // サイズが2つで3行の表を使うときは、空いた3行目には書かない(2026-11-26 ユーザー指示。26-16 2F-1)
-        if (/^(□|BH)/.test(String(b.size || ''))) for (let k = 0; k < Math.min(ns, sizes.length); k++) put(ws, `D${r + k}`, b.mat || null, b.mat ? null : YEL);
+        // 上にテーパーが取り付く柱(b.seg_mats。26-17 D2M3C-06: テーパー BCP325B・下の □-600x600x25 BCP325C)は、サイズの行ごとにその区間の材質
+        const rowMats = b.seg_mats && b.segs ? b.seg_mats.slice().reverse().filter((m, j) => j === 0 || segs[j][0] !== segs[j - 1][0]) : null;
+        if (/^(□|BH)/.test(String(b.size || ''))) for (let k = 0; k < Math.min(ns, sizes.length); k++) {
+          const mk = rowMats ? rowMats[k] || b.mat : b.mat;
+          put(ws, `D${r + k}`, mk || null, mk ? null : YEL);
+        }
         let sumQ = 0;
         if (!b.segs) {
           for (let k = r; k < rr; k++) put(ws, `J${k}`, null, ORG);

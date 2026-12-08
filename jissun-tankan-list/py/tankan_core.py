@@ -937,6 +937,7 @@ def extract(L, Z, full, sec, order_rows, progress=None):
             pls = [(secmark[s][0], secmark[s][1] or TMAP.get(secmark[s][0])) for y, s in zone]  # 下→上
             segs = [(size, Ln)]
             chainv = [fin]
+            taper_top, seg_mats = False, None
             main_by = main_m = None   # 主区間の決め方(D内々・梁+6・長い方・上から2番目)。推定は読み込み後の案内に出す
             if len(pls) > 2:
                 # 仕上がりの連なりの列(数字のいちばん多い列)だけを使う(隣の列の「200」等を拾わない。1節 1階)
@@ -966,6 +967,7 @@ def extract(L, Z, full, sec, order_rows, progress=None):
                     main_by = main_by or ("長い方" if n == 2 else "上から2番目")
                     main_m = m
                     segs = []
+                    recs = []   # 区間ごとに選んだサイズの表記(上にテーパーが取り付く柱で区間ごとの材質を読む)
                     for i, (cy_, v) in enumerate(chain):
                         gap = inner(i) if i == m else (v - pls[i][1] if i < m else v - pls[i + 1][1])
                         # 柱のサイズ表記の列(階のサイズ表記と同じ横位置)のものだけ(別の部材の□表記を拾わない。1節 1C-03 2階)
@@ -984,11 +986,21 @@ def extract(L, Z, full, sec, order_rows, progress=None):
                         s1 = _size_pick([a for a in view if a[0].startswith("□-") and _xok(a)], ldr, cy_ - v / 2, cy_ + v / 2, cy_)
                         sz = [s1] if s1 else ([] if (size or "").startswith("□") else [a for a in view if a[0].startswith("BH-") and abs(a[2] - cy_) < 600])
                         # 角形の柱で区間の近くにサイズが無ければ階のサイズ(梁のBH表記を柱のサイズにしない。1節 1C-21)
-                        sz = min(sz, key=lambda a: abs(a[2] - cy_))[0].replace("x", "*") if sz else size
+                        rec_ = min(sz, key=lambda a: abs(a[2] - cy_)) if sz else None
+                        recs.append(rec_)
+                        sz = rec_[0].replace("x", "*") if sz else size
                         segs.append((sz, gap - 10 if (sz or "").startswith("□") else gap))
                     # テーパーのある階: D内々の区間がテーパー、下は大きい側・上は小さい側の角形
                     tp = [sz for sz, l_ in segs if sz and re.fullmatch(r"□-\d+-\d+\*\d+-\d+\*\d+", sz)]
-                    tp = tp or [a[0].replace("x", "*") for a in view if re.fullmatch(r"□-\d+-\d+x\d+-\d+x\d+", a[0]) and yl - 300 < a[2] < yu + 1000]
+                    # 上にテーパーが取り付く柱(26-17 北伊丹 D2M3C-06 4FL: 主区間 B〜D=□-600x600x25(806=NBH-800+6)の上の D〜E が
+                    #   テーパー □-600-300、その上は □-300 の柱。2026-12-08 ユーザー指示): 区間ごとに選んだサイズ・材質をそのまま使い、
+                    #   長さ・仕上がりは角形の柱と同じく板の面から出す。Excel の絵の寸法は上から2段目のダイアの天端を基準にする(taper_top)
+                    tpi = [i for i, (sz, l_) in enumerate(segs) if sz and re.fullmatch(r"□-\d+-\d+\*\d+-\d+\*\d+", sz)]
+                    taper_top = bool(tpi) and min(tpi) > m and all(re.fullmatch(r"□-\d+\*\d+\*[\d.]+", segs[i][0] or "") for i in range(min(tpi)))
+                    if taper_top:
+                        tp = []
+                        seg_mats = [(material_of(L, f, T, r_)[0] if r_ else None) or mat for r_ in recs]
+                    tp = tp or ([] if taper_top else [a[0].replace("x", "*") for a in view if re.fullmatch(r"□-\d+-\d+x\d+-\d+x\d+", a[0]) and yl - 300 < a[2] < yu + 1000])
                     if tp:
                         A, B, t_ = re.fullmatch(r"□-(\d+)-(\d+)\*\d+-\d+\*(\d+)", tp[0]).groups()
                         segs = [(tp[0] if i == m else (f"□-{A}*{A}*{t_}" if i < m else f"□-{B}*{B}*{t_}"),
@@ -1019,6 +1031,9 @@ def extract(L, Z, full, sec, order_rows, progress=None):
                             gp = [round(fc[i + 1][0] - fc[i][1], 1) for i in range(n)]
                             if all(g > 0 for g in gp):
                                 segs = [(s_, g - 10) for (s_, l_), g in zip(segs, gp)]
+                                if taper_top:   # D2M3C-06: 連なり 900 は E(K300-16)の下面まで。仕上がりは B の下面〜E の上面 1722
+                                    fin = round(fc[-1][1] - fc[0][0], 1)
+                                    chainv = [round(fc[k + 1][0] - fc[k][0], 1) for k in range(len(fc) - 2)] + [round(fc[-1][1] - fc[-2][0], 1)]
                 else:
                     segs = None
             # 内ダイア(26-17 北伊丹 K65-32-19K。2026-12-03 から OUDY(26-12)も)の高さ: Excel の絵で実際の位置に描き、いちばん上の板の上面からその下面までの寸法を書く
@@ -1039,7 +1054,8 @@ def extract(L, Z, full, sec, order_rows, progress=None):
                 inner_at = inner_at[::-1]
             res.append(dict(dwg=dwg, L=Ln, syms=[s + "-" + suf for s in syms] if suf else syms, qty=qty, fl=fl, pos=pos, fin=fin, din=din, size=size, mat=mat, mat_mark=mat_mark,
                             inner_at=inner_at, chain=chainv, plates=[(secmark[s][0], secmark[s][1] or TMAP.get(secmark[s][0])) for y, s in allz][::-1], segs=segs,
-                            secs=sl + su, plate_secs=[s for y, s in allz][::-1], cands=cands, main_by=main_by, main_i=(len(segs) - 1 - main_m) if main_by else None, mid=round(mid), up=up, up_t=up_t, lo=lo, lo_t=lo_t))
+                            secs=sl + su, plate_secs=[s for y, s in allz][::-1], cands=cands, main_by=main_by, main_i=(len(segs) - 1 - main_m) if main_by else None, mid=round(mid), up=up, up_t=up_t, lo=lo, lo_t=lo_t,
+                            **(dict(taper_top=True, seg_mats=seg_mats) if taper_top and segs else {})))
     return res, log
 
 
@@ -1288,7 +1304,8 @@ def group_floors(blocks):
         # 長さ(区間・仕上がり)が 0.5 以内の違いなら同じ表(2026-12-04 ユーザー指示「まとめて」。26-16 3節 EA1-3C-01 の 300.2・1306.2 と
         #   EA1-3C-07 の 300.1・1306.1)。表に書く長さは先に出た柱(図番の若い方)のもの
         segs = b["segs"]
-        shape = json.dumps([[s for s, _ in segs] if segs else segs, b["plates"], b["size"], b.get("mat"), b.get("pos")], ensure_ascii=False)
+        shape = json.dumps([[s for s, _ in segs] if segs else segs, b["plates"], b["size"], b.get("mat"), b.get("pos")]
+                           + ([b["seg_mats"]] if b.get("seg_mats") else []), ensure_ascii=False)
         fl = floors.setdefault(b["fl"], collections.OrderedDict())
         key = next((k_ for k_, g_ in fl.items() if g_["shape"] == shape and _near(g_["block"], b)), None)
         if key is None:
