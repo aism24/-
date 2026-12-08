@@ -516,9 +516,10 @@ def _top_is_lower_face(t, p, th, fx, up=True):
 
 
 SIZE_LO, SIZE_UP, SIZE_BELOW = 120, 30, 3000   # 短管の中の範囲(断面記号から下へ)・直下を探す範囲
+COL_BELOW = 6000   # いちばん下の板のすぐ下の柱(col_below)の表記を探す範囲(D1M3C-02 は約3300下)
 
 
-def _size_pick(cands, ldr, lo, hi, ref):
+def _size_pick(cands, ldr, lo, hi, ref, below=None):
     """サイズ表記を選ぶ(2026-12-04 ユーザー指示)。高さは引き出し線があればその先、無ければ文字の位置。
     ① lo〜hi の中にあるもの(ref にいちばん近い) ② 無ければ lo より下で SIZE_BELOW 以内のいちばん上(直下)。上は見ない。無ければ None"""
     def ey(a):
@@ -527,7 +528,7 @@ def _size_pick(cands, ldr, lo, hi, ref):
     ins = [a for a in cands if lo <= ey(a) <= hi]
     if ins:
         return min(ins, key=lambda a: abs(ey(a) - ref))
-    bel = [a for a in cands if lo - SIZE_BELOW <= ey(a) < lo]
+    bel = [a for a in cands if lo - (below or SIZE_BELOW) <= ey(a) < lo]
     return max(bel, key=ey) if bel else None
 
 
@@ -986,7 +987,11 @@ def extract(L, Z, full, sec, order_rows, progress=None):
             # いちばん下の板のすぐ下の柱のサイズ(手配間違いの判定で、下の板に接する柱として見る)。
             #   26-17 北伊丹 D2M3C-18 4FL: 短管 □-550 の下の板 B(K600-40)は、下の柱 □-600x600x25 に合わせた板(□-550 に対して出寸法 55)。
             #   以前は短管の □-550 だけと比べて手配間違いの疑いと出していた(2026-12-08 ユーザー確認「下側のダイアフラムは正しい」)
-            cb = _size_pick([a for a in view if re.fullmatch(r"□-\d+(?:-\d+)?x.*", a[0])], ldr0, yl - SIZE_LO - 80, yl - SIZE_LO - 80, yl - SIZE_LO - 80)
+            #   26-17 北伊丹 D1工区3節 D1M3C-01・02・07 4FL(2026-12-08 ユーザー「マークも手配もOK、出寸法が55になるだけ」): 下の柱 □-600 の表記は
+            #   引き出し線の先が板より約3300下で、3000までしか探さず見つからなかった(-02)。柱でない □-100x100x3.2 を下の柱と読んでいた(-01・-07)。
+            #   → 柱の太さの表記(外寸200以上)だけを、6000下まで探す
+            cb = _size_pick([a for a in view if re.fullmatch(r"□-\d+(?:-\d+)?x.*", a[0]) and int(re.match(r"□-(\d+)", a[0]).group(1)) >= 200],
+                            ldr0, yl - SIZE_LO - 80, yl - SIZE_LO - 80, yl - SIZE_LO - 80, below=COL_BELOW)
             col_below = _side(cb[0].replace("x", "*"), False) if cb else None
             size = [sqs] if sqs else [a for a in view if a[0].startswith("BH-") and abs(a[2] - mid) < 1800]
             size_rec = min(size, key=lambda a: abs(a[2] - mid)) if size else None
