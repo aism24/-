@@ -829,8 +829,9 @@
           // 図番の頭が複数(26-16 EB1・EB2・EB3 を一緒に)のときは鍵が図番そのもの、1つのときは番号
           const no = mb.dwg in res.files.full ? mb.dwg : mb.dwg.split('-').pop(), fn = res.files.full[no], fa = res.files.sec[no];
           linkCell(ws, colName(cv) + q, mb.dwg, fn ? link(fn) : '');
-          // 断面図が立面図と同じファイルの中にある工事(26-16。A付きのファイルが1つも無い)は W列を空ける
-          if (fa || Object.keys(res.files.sec).length) linkCell(ws, colName(cv + 1) + q, mb.dwg + 'A', fa ? link(fa) : '');
+          // W列は A付きのファイルがある図面だけ(無い図面に架空の「図番A」を書かない。2026-12-09 ユーザー指摘)。
+          //   断面図が立面図と同じファイルの中にある工事(26-16。A付きのファイルが1つも無い)は W列が全部空く
+          if (fa) linkCell(ws, colName(cv + 1) + q, mb.dwg + 'A', fa ? link(fa) : '');
           linkCell(ws, colName(cv + 2) + q, mb.sym, fn ? link(fn) : '');
         });
       }
