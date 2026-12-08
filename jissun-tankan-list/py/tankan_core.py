@@ -278,6 +278,45 @@ def seam_of(L, f):
     return "・".join(v[1] for v in names)
 
 
+def seam_text_sides(L, f):
+    """「シーム」を含む文字(シーム・シーム方向・シーム面 など。工事で書き方も ▼●◎ などの記号も違う)が、いちばん近い柱の断面の
+    どちら側に書いてあるか(度、図面の右=0・上=90・左=180・下=270)。記号は見ず、文字の位置だけで判断する(2026-12-08 ユーザー指示)。
+    断面の中心 = 文字から 2500 以内で交わる長い縦線と横線(中心線。どちらも交点が端から 300 以上内側)のうち文字にいちばん近いもの。
+    26-17 北伊丹: 「シーム方向」が G-SEC の断面の真上 → 上の面。読めなければ空"""
+    T = L.texts(f)
+    sm = [a for a in T if "シーム" in unicodedata.normalize("NFKC", a[0])]
+    if not sm:
+        return []
+    t = L.load(f)
+    out = []
+    for s, x0, y0, *_ in sm:
+        V = [l for l in t.lines if abs(l.x1 - l.x2) < 0.5 and abs(l.y1 - l.y2) > 800 and abs(l.x1 - x0) < 2500]
+        H = [l for l in t.lines if abs(l.y1 - l.y2) < 0.5 and abs(l.x1 - l.x2) > 800 and abs(l.y1 - y0) < 2500]
+        best = None
+        for v in V:
+            for h in H:
+                cx, cy = v.x1, h.y1
+                if min(abs(v.y1 - cy), abs(v.y2 - cy)) > 300 and min(abs(h.x1 - cx), abs(h.x2 - cx)) > 300                         and min(v.y1, v.y2) < cy < max(v.y1, v.y2) and min(h.x1, h.x2) < cx < max(h.x1, h.x2):
+                    d = math.hypot(cx - x0, cy - y0)
+                    if best is None or d < best[0]:
+                        best = (d, cx, cy)
+        if best:
+            dx, dy = x0 - best[1], y0 - best[2]
+            side = (0 if dx > 0 else 180) if abs(dx) > abs(dy) else (90 if dy > 0 else 270)
+            if side not in out:
+                out.append(side)
+    return out
+
+
+def seam_name(sides, n):
+    """seam_text_sides の向きと北の向きから「北面」(1つ)/「南南西・北北東」(2つ。南寄りを先に)"""
+    if not sides or n is None:
+        return None
+    names = sorted(((n - a) % 360 for a in sides), key=lambda b: not (90 < b < 270))
+    names = [COMPASS[round(b / 22.5) % 16] for b in names]
+    return names[0] + "面" if len(names) == 1 else "・".join(names)
+
+
 def _seam_rhombus(t, T, x0, y0):
     """「シーム方向」の上か下の柱の平面図で、斜めの短い線4本で閉じたひし形(シームの印)が柱のどちら側かを「○面」で返す(26-14 心斎橋)。
     ひし形が2つ以上・読めなければ None"""
@@ -1114,6 +1153,33 @@ def _side(size, below):  # 板に接する角形の外寸
     return int(m.group(1)) if m else None
 
 
+def plate_size_ng(b, DIM):
+    """板マークの数字(K650-36 の 650 = その板を使う角形の外寸)が、板に接する上下の角形の外寸のどちらとも合わない板(手配間違いの疑い)。
+    26-17 北伊丹 2節 D1M2C-02: 上の2枚 E・F は上下とも □-600 なのに K650-36・K650-32(710x710 = □-650 用)。□-600 なら 660x660。
+    650→600 の切り替わりの K650-50T は下が □-650 なので正しい(2026-12-08 ユーザー指摘「完全な手配間違い」)。
+    戻り値: b["plates"](上→下)と同じ並びで、問題の無い板は None、問題の板は dict(mark, msize, cols, dim, expect)"""
+    pl, segs = b.get("plates") or [], b.get("segs") or []
+    out = [None] * len(pl)
+    if not segs or not all((s_ or "").startswith("□") for s_, l_ in segs):
+        return out
+    outer = [i for i in range(len(pl) - 1, -1, -1) if not _isinner(pl[i][0])]   # 下→上の、pl の番号
+    if len(outer) != len(segs) + 1:
+        return out
+    for k, i in enumerate(outer):
+        m = re.match(r"[A-Z]+(\d{3,4})-\d", pl[i][0] or "")
+        if not m:
+            continue
+        cols = [c for c in ([_side(segs[k - 1][0], False)] if k > 0 else []) + ([_side(segs[k][0], True)] if k < len(segs) else []) if c]
+        ms = int(m.group(1))
+        if not cols or ms in cols:
+            continue
+        d = DIM.get(pl[i][0])
+        dim = min(d) if d else None
+        out[i] = dict(mark=pl[i][0], msize=ms, cols=sorted(set(cols)), dim=dim,
+                      expect=(max(cols) + dim - ms) if dim else None)
+    return out
+
+
 def odd_plates(L, Z, full, sec, b, DIM):
     """draw_all.py の「PL形状注意」と同じ: 正方形でない板(手配書の縦≠横)と、その線画(SVG)。下→上の順"""
     plates, segs = b["plates"][::-1], b["segs"]
@@ -1339,6 +1405,21 @@ def run(files, orders_csv, setsu=None, progress=None):
         if len(r) > 17 and _isdia(r[12]):
             try: DIM.setdefault(r[12], (float(r[16]), float(r[17])))
             except ValueError: pass
+    # 板マークの数字と柱の外寸が合わない板(手配間違いの疑い): 短管リスト・照合・案内に出す
+    size_ng = []
+    for b in blocks:
+        b["plate_ng"] = plate_size_ng(b, DIM)
+        secs = b.get("plate_secs") or []
+        for i, ng in enumerate(b["plate_ng"]):
+            if ng:
+                sec_ = secs[i] if i < len(secs) and len(secs) == len(b["plates"]) else ""
+                size_ng.append(dict(ng, dwg=b["dwg"], fl=b["fl"], syms=b["syms"], sec=sec_))
+    for ng in size_ng:
+        v = ver.get(ng["mark"])
+        if v is not None:
+            txt = (f"□-{ng['msize']} 用の板が □-{'・'.join(str(c) for c in ng['cols'])} の柱に({ng['dwg']}" + (f" {ng['sec']}" if ng["sec"] else "") + ")。手配間違いの疑い")
+            if txt not in v["ng"]:
+                v["ng"].append(txt); v["kinds"].append("col"); v["ok"] = False
     floors = group_floors(blocks)
     allg = [g for gs in floors.values() for g in gs]
     for k_, g in enumerate(allg):
@@ -1346,7 +1427,7 @@ def run(files, orders_csv, setsu=None, progress=None):
         isbh = (g["block"].get("size") or "").startswith("BH")
         g["odd"] = odd_plates(L, Z, full, sec, g["block"], DIM) if g["block"]["segs"] and not isbh else []
         g["bhdia"] = bh_dia(g["block"], DIM) if isbh else []
-    seam, ndir = {}, {}   # 図番 → シーム方向・北の向き(大組図ごと)
+    seam, ndir, seam_txt = {}, {}, {}   # 図番 → シーム方向・北の向き(大組図ごと)・文字で読んだシームの側
     for g in allg:
         for mb in g["members"]:
             d = mb["dwg"]
@@ -1365,6 +1446,20 @@ def run(files, orders_csv, setsu=None, progress=None):
     for fl, gs in floors.items():
         c = collections.Counter(round(ndir[m["dwg"]], 1) for g in gs for m in g["members"] if ndir.get(m["dwg"]) is not None)
         north[fl] = c.most_common(1)[0][0] if c else None
+    # 平面図の印で読めなかった図面は、「シーム」の文字が柱の断面のどちら側かで読む(26-17 北伊丹)。北は階でいちばん多い向き
+    #   (図面1枚ごとの方位記号は読み違えることがある。26-17 B2M3C-03 は 247.5° と読んでいた)。
+    #   平面図の印で1枚でも読めた工事(26-12・26-16・26-14)は使わない(26-12 1節 1C-01 は印が読めず空欄が正しいが、文字では「東南東面」になる)
+    for fl, gs in (floors.items() if not any(seam.values()) else []):
+        for g in gs:
+            for m in g["members"]:
+                d = m["dwg"]
+                if seam.get(d) is None and d not in seam_txt:
+                    no = _key(full, d)
+                    try:
+                        seam_txt[d] = seam_text_sides(L, full[no]) if no in full else []
+                    except Exception:
+                        seam_txt[d] = []
+                    seam[d] = seam_name(seam_txt[d], north[fl] if north[fl] is not None else ndir.get(d))
     bh = sorted({(b["fl"], s) for b in blocks if (b.get("size") or "").startswith("BH") for s in b["syms"]})
     # 材質の印を読めなかった柱(□のみ)
     mat_ng = [f"{b['fl']} {s}: 印「{b.get('mat_mark') or '?'}」" for b in sorted(blocks, key=lambda b: (b["fl"], b["dwg"]))
@@ -1373,6 +1468,13 @@ def run(files, orders_csv, setsu=None, progress=None):
         caution = cautions(L, full, blocks, ver)
     except Exception as e:   # 注意の作成に失敗しても、表とExcelは出す
         caution = [("注意の確認ができませんでした", str(e))]
+    if size_ng:   # 板マークの数字(□-650 用)と柱の外寸(□-600)が合わない板(2026-12-08 ユーザー指示「アプリでも指摘」)
+        caution.insert(0, ("板マークが柱のサイズと合わない(手配間違いの疑い)", "\n".join(
+            [f"{ng['fl']} {ng['dwg']} {','.join(ng['syms'])}" + (f" {ng['sec']}断面" if ng["sec"] else "") +
+             f": 板マーク {ng['mark']} は □-{ng['msize']} 用" + (f"({ng['dim']:g}x{ng['dim']:g})" if ng["dim"] else "") +
+             f"ですが、この板の上下の柱は □-{'・'.join(str(c) for c in ng['cols'])} です" +
+             (f"(□-{max(ng['cols'])} なら {ng['expect']:g}x{ng['expect']:g})。" if ng["expect"] else "。") for ng in size_ng] +
+            ["  切板の手配を確かめてください。短管リストの板の行と照合シートにも書いています"])))
     nomark = [s.split(":")[0] for s in log if s.endswith(": 板マークが無い")]
     if nomark:   # 板マークが書かれていない図面は短管を作れない(2026-11-26 ユーザー指示: その旨を記載する)
         caution.insert(0, ("板マークが書かれていない図面", "\n".join(
