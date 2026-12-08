@@ -477,6 +477,20 @@ def _gap_chain(T, chain_all, zone, fx, lx):
     return out
 
 
+def _rect_plate(t, y, th, fx):
+    """立面図で板を四角(ポリライン)で描き、その厚さが板マークの板厚と少し違うもの(1〜8)。辺の1つが高さ y にあれば (下面, 上面) を返す。
+    26-17 北伊丹 D2工区1節 D2M1C-15 2FL: D(K650-28。断面図Dも PL-28)を立面図では 3323.4〜3348.4 の厚さ 25 で描いている。
+    連なり 821 は描いた D の下面まで。2026-12-08 ユーザー指示「直して」"""
+    for _, pts in t.polylines:
+        xs, ys = [q[0] for q in pts], [q[1] for q in pts]
+        lo_, hi_ = min(ys), max(ys)
+        if not (300 < max(xs) - min(xs) < 2000 and fx - 500 < min(xs) < fx + 16000 and 1 <= abs(hi_ - lo_ - th) <= 8):
+            continue
+        if min(abs(lo_ - y), abs(hi_ - y)) < 1.5 and all(min(abs(v - lo_), abs(v - hi_)) < 0.5 for v in ys):
+            return lo_, hi_
+    return None
+
+
 def _top_is_lower_face(t, p, th, fx, up=True):
     """連なりのいちばん上の境目(高さ p)が、上のダイアの下面か。その高さの横線と、板厚だけ上に同じ幅の横線があり、下には無いとき True。
     26-17 北伊丹 B2M1C-01: 連なり 806・808.4 の上の端は E(K650-28)の下面で、E の板厚が連なりに入っていない。
@@ -489,7 +503,11 @@ def _top_is_lower_face(t, p, th, fx, up=True):
     base = [h for h in hl if abs(h[0] - p) < 2]
     def mate(y):
         return any(abs(h[0] - y) < 1.5 and min(h[2], b_[2]) - max(h[1], b_[1]) > 200 for b_ in base for h in hl)
-    return bool(base) and mate(base[0][0] + th) and not mate(base[0][0] - th)
+    if bool(base) and mate(base[0][0] + th) and not mate(base[0][0] - th):
+        return True
+    # 板を板マークと違う厚さで描いた図面(_rect_plate)も、境目が四角のどちらの辺かで見る(D2M1C-15)
+    r = _rect_plate(t, p, abs(th), fx)
+    return bool(r) and abs((r[0] if up else r[1]) - p) < 1.5
 
 
 SIZE_LO, SIZE_UP, SIZE_BELOW = 120, 30, 3000   # 短管の中の範囲(断面記号から下へ)・直下を探す範囲
@@ -551,7 +569,7 @@ def _inner_face(t, ysec, th, fx):
     return max(prs, key=lambda q: q[1])[0] if prs else None
 
 
-def _plate_faces(t, chain, pls, fx):
+def _plate_faces(t, chain, pls, fx, odd=None):
     """連なりの境目ごとに、その高さの横線と板厚だけ上か下の同じ幅の横線から、ダイアの(下面, 上面)を出す(下→上)。どこか1つでも見分けられなければ None"""
     pts = [chain[0][0] - chain[0][1] / 2]
     for cy, v in chain:
@@ -566,6 +584,15 @@ def _plate_faces(t, chain, pls, fx):
     def vcount(y):
         return len({round(x, 1) for x, a, b in vl if min(abs(a - y), abs(b - y)) < 1})
     faces = []
+
+    def by_rect(y0, m_, th):   # 板を板マークと違う厚さで描いた図面(D2M1C-15): 四角の辺が境目なら、板マークの板厚で面を出す
+        r = _rect_plate(t, y0, th, fx)
+        if not r:
+            return False
+        faces.append((y0, y0 + th) if abs(r[0] - y0) < 1.5 else (y0 - th, y0))
+        if odd is not None and (m_, round(r[1] - r[0], 1), th) not in odd:
+            odd.append((m_, round(r[1] - r[0], 1), th))
+        return True
     for p, (m_, th) in zip(pts, pls):
         if not th:
             return None
@@ -574,6 +601,8 @@ def _plate_faces(t, chain, pls, fx):
         if not base:
             vu, vd = vcount(p + th), vcount(p - th)
             if vu == vd:
+                if by_rect(p, m_, th):
+                    continue
                 return None
             faces.append((p, p + th) if vu > vd else (p - th, p))
             continue
@@ -586,6 +615,8 @@ def _plate_faces(t, chain, pls, fx):
         if up == dn:
             vu, vd = vcount(base[0][0] + th), vcount(base[0][0] - th)
             if vu == vd:
+                if by_rect(base[0][0], m_, th):
+                    continue
                 return None
             up, dn = vu, vd
         up = up > dn
@@ -943,6 +974,7 @@ def extract(L, Z, full, sec, order_rows, progress=None):
             segs = [(size, Ln)]
             chainv = [fin]
             taper_top, seg_mats = False, None
+            th_ng = []
             main_by = main_m = None   # 主区間の決め方(D内々・梁+6・長い方・上から2番目)。推定は読み込み後の案内に出す
             if len(pls) > 2:
                 # 仕上がりの連なりの列(数字のいちばん多い列)だけを使う(隣の列の「200」等を拾わない。1節 1階)
@@ -1015,6 +1047,7 @@ def extract(L, Z, full, sec, order_rows, progress=None):
                         segs = [(bh, l_ if (s_ or "").startswith("□") is False else l_ + 10) for s_, l_ in segs]
                     chainv = [v for y_, v in chain]
                     fin = sum(v for y_, v in chain)
+                    th_ng = []   # 立面図で板マークと違う厚さで描いた板 [(板マーク, 描いた厚さ, 板マークの板厚)](D2M1C-15)
                     # 連なりの境目がダイアの外側の面でない図面(26-17 北伊丹: 上のダイア E の下面で区切る)は、線で見た内々と仕上がりにする
                     # 下の端も同じ(26-12 1節 1C-23 2階: 下の区間 247 → 279、仕上がり 2449 → 2481。2026-12-03 ユーザー指摘「再確認して」)。
                     #   絵の寸法は板厚とすき間から計算するので、連なりはいちばん下の数字に板厚を足すだけでよい
@@ -1024,14 +1057,14 @@ def extract(L, Z, full, sec, order_rows, progress=None):
                         segs[-1] = (segs[-1][0], segs[-1][1] + pls[-1][1]); fin += pls[-1][1]
                         # Excel の絵の寸法(いちばん上の板の上面〜途中の板の下面 = 連なりのその板から上の合計)が合うよう、
                         # 連なりを「板の下面〜次の板の下面、最後は上の板の上面まで」に直す(26-17 北伊丹 B2M1C-01: 808.4 → 876.4。2026-12-02 ユーザー指摘)
-                        fc = _plate_faces(L.load(f), chain, pls, fx)
+                        fc = _plate_faces(L.load(f), chain, pls, fx, th_ng)
                         if fc:
                             chainv = [round(fc[k + 1][0] - fc[k][0], 1) for k in range(len(fc) - 2)] + [round(fc[-1][1] - fc[-2][0], 1)]
                     # 連なりの境目が、主区間から見た外側の面でない図面(26-17 北伊丹 2節 D1M2C-11: 204・466 は D(K650-40)の下面で区切る。
                     #   主区間 B〜C の上は「下の板の上面〜上の板の上面」とみて D の板厚を引き、154・420 になっていた。正しくは 194・380。2026-12-07)は、
                     #   境目ごとの板の面を線で見分け(_plate_faces)、すき間を面から出す。見分けられなければ今までどおり
                     if not tp and all((s_ or "").startswith("□") for s_, l_ in segs):
-                        fc = _plate_faces(L.load(f), chain, pls, fx)
+                        fc = _plate_faces(L.load(f), chain, pls, fx, th_ng)
                         if fc:
                             gp = [round(fc[i + 1][0] - fc[i][1], 1) for i in range(n)]
                             if all(g > 0 for g in gp):
@@ -1060,7 +1093,7 @@ def extract(L, Z, full, sec, order_rows, progress=None):
             res.append(dict(dwg=dwg, L=Ln, syms=[s + "-" + suf for s in syms] if suf else syms, qty=qty, fl=fl, pos=pos, fin=fin, din=din, size=size, mat=mat, mat_mark=mat_mark,
                             inner_at=inner_at, chain=chainv, plates=[(secmark[s][0], secmark[s][1] or TMAP.get(secmark[s][0])) for y, s in allz][::-1], segs=segs,
                             secs=sl + su, plate_secs=[s for y, s in allz][::-1], cands=cands, main_by=main_by, main_i=(len(segs) - 1 - main_m) if main_by else None, mid=round(mid), up=up, up_t=up_t, lo=lo, lo_t=lo_t,
-                            col_below=col_below,
+                            col_below=col_below, **(dict(th_ng=th_ng) if th_ng else {}),
                             **(dict(taper_top=True, seg_mats=seg_mats) if taper_top and segs else {})))
     return res, log
 
@@ -1410,6 +1443,20 @@ def cautions(L, full, blocks, ver):
             lines.append(f"  {b['dwg']} {b['fl']}{pos} {'・'.join(b['syms'])}: 寸法(上から) {'・'.join(f'{v:g}' for v in ch)} の {ch[mi]:g} を主区間({how})"
                          f"  → コラム長さ(上から) {'・'.join(f'{l_:g}' for s_, l_ in b['segs'][::-1])}")
         out.append(("コラム長さの確認(主区間を推定)", "\n".join(lines)))
+    # 立面図で板を板マークと違う厚さで描いた柱(26-17 北伊丹 D2M1C-15 2FL: D の K650-28 を 25 で描いている。2026-12-08 ユーザー指示)。
+    #   コラム長さ・仕上がりは、連なりの境目を描いた板の面とし、板厚は板マークの数字で出している
+    gs = [b for b in sorted(blocks, key=lambda x: (x["fl"], x["dwg"])) if b.get("th_ng")]
+    if gs:
+        lines = ["次の柱は、立面図の板の厚さが板マーク(断面図)の板厚と違います。図面を確認してください。",
+                 "コラム長さ・仕上がりは、寸法の連なりを描かれた板の面までとし、板厚は板マークの数字で計算しています。"]
+        for b in gs:
+            pos = "(" + b["pos"] + ")" if b.get("pos") else ""
+            secs = dict(zip([m_ for m_, t_ in b["plates"]], b.get("plate_secs") or []))
+            for m_, drawn, th in b["th_ng"]:
+                sc = f" 断面{secs[m_]}" if secs.get(m_) else ""
+                lines.append(f"  {b['dwg']} {b['fl']}{pos} {'・'.join(b['syms'])}{sc}: {m_} は板厚 {th:g} ですが、立面図では {drawn:g} で描かれています"
+                             f"  → コラム長さ(上から) {'・'.join(f'{l_:g}' for s_, l_ in b['segs'][::-1])}・仕上がり {b['fin']:g}")
+        out.append(("図面間違いの可能性(板の厚さ)", "\n".join(lines)))
     return out
 
 
