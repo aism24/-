@@ -1538,7 +1538,7 @@ def run(files, orders_csv, setsu=None, progress=None):
     for ng in size_ng:
         v = ver.get(ng["mark"])
         if v is not None:
-            txt = (f"□-{ng['msize']} 用の板が □-{'・'.join(str(c) for c in ng['cols'])} の柱に({ng['dwg']}" + (f" {ng['sec']}" if ng["sec"] else "") + ")。手配間違いの疑い")
+            txt = (f"□-{ng['msize']} 用の板が □-{'・'.join(str(c) for c in ng['cols'])} の柱に({ng['dwg']}" + (f" {ng['sec']}" if ng["sec"] else "") + ")。マークor手配の間違い")
             if txt not in v["ng"]:
                 v["ng"].append(txt); v["kinds"].append("col"); v["ok"] = False
     floors = group_floors(blocks)
@@ -1590,12 +1590,12 @@ def run(files, orders_csv, setsu=None, progress=None):
     except Exception as e:   # 注意の作成に失敗しても、表とExcelは出す
         caution = [("注意の確認ができませんでした", str(e))]
     if size_ng:   # 板マークの数字(□-650 用)と柱の外寸(□-600)が合わない板(2026-12-08 ユーザー指示「アプリでも指摘」)
-        caution.insert(0, ("板マークが柱のサイズと合わない(手配間違いの疑い)", "\n".join(
+        caution.insert(0, ("板マークが柱のサイズと合わない(マークor手配の間違い)", "\n".join(
             [f"{ng['fl']} {ng['dwg']} {','.join(ng['syms'])}" + (f" {ng['sec']}断面" if ng["sec"] else "") +
              f": 板マーク {ng['mark']} は □-{ng['msize']} 用" + (f"({ng['dim']:g}x{ng['dim']:g})" if ng["dim"] else "") +
              f"ですが、この板の上下の柱は □-{'・'.join(str(c) for c in ng['cols'])} です" +
              (f"(□-{max(ng['cols'])} なら {ng['expect']:g}x{ng['expect']:g})。" if ng["expect"] else "。") for ng in size_ng] +
-            ["  切板の手配を確かめてください。短管リストの板の行と照合シートにも書いています"])))
+            ["  板マークの書き間違いか切板の手配間違いです(正しいマークで手配済みのこともあります)。板マークと切板の手配を確かめてください。短管リストの板の行と照合シートにも書いています"])))
     nomark = [s.split(":")[0] for s in log if s.endswith(": 板マークが無い")]
     if nomark:   # 板マークが書かれていない図面は短管を作れない(2026-11-26 ユーザー指示: その旨を記載する)
         caution.insert(0, ("板マークが書かれていない図面", "\n".join(
