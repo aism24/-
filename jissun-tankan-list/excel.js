@@ -216,6 +216,10 @@
     const x = cv.getContext('2d'); x.scale(S, S); x.lineWidth = 1; x.strokeStyle = '#000'; x.fillStyle = '#000';
     const plates = b.plates.slice().reverse(), segs = b.segs;   // 下→上
     const outer = plates.filter(p => !isInner(p[0]));
+    // 手配間違いの疑いの板(b.plate_ng。上→下)は、本来の大きさ(柱の外寸+出寸法)で描く(26-17 D1M2C-02 E: K650-36 は □-650 の所で測った
+    //   710 で描かれ、□-600 に対して 55 出て見えていた。660 で描く。2026-12-08 ユーザー指摘)
+    const ngOuter = [];
+    plates.forEach((p, j) => { if (!isInner(p[0])) ngOuter.push(b.plate_ng ? b.plate_ng[b.plates.length - 1 - j] : null); });
     const L0 = 1, W = Wpx - 3, T0 = 1, H = Hpx - 3;
     // 区間の外寸 [下端, 上端](mm)。テーパー「□-1000-900」は1つ目が下。BH は H(せい)
     const dimsOf = s => {
@@ -227,6 +231,7 @@
     const allD = segs.map(s => dimsOf(s[0]) || [0, 0]);
     const colNear = k => Math.max(k > 0 ? allD[k - 1][1] : 0, k < segs.length ? allD[k][0] : 0);   // 板 k(下から)に接する柱の外寸
     const plW = outer.map((p, k) => {
+      if (ngOuter[k] && ngOuter[k].expect) return ngOuter[k].expect;
       const d = verify && verify[p[0]] && verify[p[0]].dim;
       if (d && d[0] && d[1]) return isBH ? Math.max(d[0], d[1]) : Math.min(d[0], d[1]);
       return colNear(k) ? colNear(k) + 60 : 0;   // 手配書に無い板: 出寸法30として
