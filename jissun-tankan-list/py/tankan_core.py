@@ -477,14 +477,16 @@ def _gap_chain(T, chain_all, zone, fx, lx):
     return out
 
 
-def _rect_plate(t, y, th, fx):
+def _rect_plate(t, y, th, fx, eq=False):
     """立面図で板を四角(ポリライン)で描き、その厚さが板マークの板厚と少し違うもの(1〜8)。辺の1つが高さ y にあれば (下面, 上面) を返す。
     26-17 北伊丹 D2工区1節 D2M1C-15 2FL: D(K650-28。断面図Dも PL-28)を立面図では 3323.4〜3348.4 の厚さ 25 で描いている。
-    連なり 821 は描いた D の下面まで。2026-12-08 ユーザー指示「直して」"""
+    連なり 821 は描いた D の下面まで。2026-12-08 ユーザー指示「直して」。
+    eq=True は板厚どおりの厚さで描いた四角も(D2工区2節 D2M2C-04 4FL: D の K600-28 は 3073.4〜3101.4 の四角だけで横線が無く、
+    連なり 821 の上の端が D の下面だと分からず、仕上がりに D の板厚が入っていなかった。1627 → 1655)"""
     for _, pts in t.polylines:
         xs, ys = [q[0] for q in pts], [q[1] for q in pts]
         lo_, hi_ = min(ys), max(ys)
-        if not (300 < max(xs) - min(xs) < 2000 and fx - 500 < min(xs) < fx + 16000 and 1 <= abs(hi_ - lo_ - th) <= 8):
+        if not (300 < max(xs) - min(xs) < 2000 and fx - 500 < min(xs) < fx + 16000 and (0 if eq else 1) <= abs(hi_ - lo_ - th) <= (0.5 if eq else 8)):
             continue
         if min(abs(lo_ - y), abs(hi_ - y)) < 1.5 and all(min(abs(v - lo_), abs(v - hi_)) < 0.5 for v in ys):
             return lo_, hi_
@@ -506,8 +508,11 @@ def _top_is_lower_face(t, p, th, fx, up=True):
     if bool(base) and mate(base[0][0] + th) and not mate(base[0][0] - th):
         return True
     # 板を板マークと違う厚さで描いた図面(_rect_plate)も、境目が四角のどちらの辺かで見る(D2M1C-15)
-    r = _rect_plate(t, p, abs(th), fx)
-    return bool(r) and abs((r[0] if up else r[1]) - p) < 1.5
+    for eq in (False, True):
+        r = _rect_plate(t, p, abs(th), fx, eq)
+        if r and abs((r[0] if up else r[1]) - p) < 1.5:
+            return True
+    return False
 
 
 SIZE_LO, SIZE_UP, SIZE_BELOW = 120, 30, 3000   # 短管の中の範囲(断面記号から下へ)・直下を探す範囲
@@ -629,6 +634,47 @@ def _beam_depths(T, fx, lo, hi):
     """区間(lo〜hi)の近くに表記のある梁のせい(H-340・HY-1000 等)"""
     return [int(m.group(1)) for s, x, y, r, h in T for m in [re.match(r"[A-Z]*HY?-(\d+)(?:-\d+)?x", s)]
             if m and fx - 500 < x < fx + 16000 and h <= 100 and lo - 1000 < y < hi + 1000]
+
+
+def _beam_spans(t, T, chain, pls, fx):
+    """梁を挟む板の組 [(下の板, 上の板, 梁のせい)](板は外ダイアの下からの番号)。短管リストの絵に、梁を挟む板の外面どうしの寸法を描くため
+    (2026-12-08 ユーザー指示「取合う梁のサイズにダイアフラムが規定通り入っているか確認しやすく」)。
+    梁(H・SH・BH 等。ブラケット BT は除く)の上下のフランジの線(せいだけ離れた横線の組で、端が板の端の近く)を探し、
+    フランジの上の面より上で いちばん下の板・下の面より下で いちばん上の板を組にする(26-17 北伊丹 D1M2C-11 3FL: SH-700 は E の上面〜C の下面 720、
+    SH-800 は F の上面〜D の下面 806、BH-900 は C の上面〜B の下面 906)。線で見つからない梁は、板の外面どうしがせい+5〜+6 の組(1組だけのとき)"""
+    fc = _plate_faces(t, chain, pls, fx)
+    if not fc:
+        return []
+    lo_y, hi_y = fc[0][0] - 60, fc[-1][1] + 60
+    hl = [(l.y1, min(l.x1, l.x2), max(l.x1, l.x2)) for l in t.lines if abs(l.y1 - l.y2) < 0.5]
+    for _, pts in t.polylines:
+        hl += [(a[1], min(a[0], b[0]), max(a[0], b[0])) for a, b in zip(pts, pts[1:]) if abs(a[1] - b[1]) < 0.5]
+    hl = [h for h in hl if fx - 500 < h[1] < fx + 16000 and lo_y < h[0] < hi_y]
+    # 板の端(板の面の高さにある幅 300〜2000 の横線の両端)
+    edges = sorted({round(e, 1) for h in hl if 300 < h[2] - h[1] < 2000 and any(abs(h[0] - y) < 1 for f_ in fc for y in f_) for e in (h[1], h[2])})
+    near = lambda x_: any(abs(x_ - e) < 45 for e in edges)
+    out = []
+    for d in sorted(set(_beam_depths(T, fx, fc[0][0], fc[-1][1]))):
+        hit = None
+        for a in hl:
+            if a[2] - a[1] < 100 or not (near(a[1]) or near(a[2])):
+                continue
+            for b_ in hl:
+                if abs(a[0] - b_[0] - d) < 0.6 and min(a[2], b_[2]) - max(a[1], b_[1]) > 50 and (near(b_[1]) or near(b_[2])):
+                    up = [j for j in range(len(fc)) if fc[j][1] >= a[0] - 1]
+                    dn = [i for i in range(len(fc)) if fc[i][0] <= b_[0] + 1]
+                    if up and dn and dn[-1] < up[0] and 0 <= fc[up[0]][1] - fc[dn[-1]][0] - d <= 60:
+                        hit = (dn[-1], up[0])
+                        break
+            if hit:
+                break
+        if not hit:
+            # 梁せいに足す数は工事で違う(上3下3の+6・上2下4の+6・上2下3の+5 など。2026-12-08 ユーザー指摘)ので +5〜+6
+            fit = [(i, j) for i in range(len(fc)) for j in range(i + 1, len(fc)) if 4.5 < fc[j][1] - fc[i][0] - d < 6.5]
+            hit = fit[0] if len(fit) == 1 else None
+        if hit and hit not in [(i, j) for i, j, _ in out]:
+            out.append((hit[0], hit[1], d))
+    return sorted(out)
 
 
 def _bracket_depths(T, fx, lo, hi):
@@ -803,8 +849,9 @@ def extract(L, Z, full, sec, order_rows, progress=None):
             t_ = int(min(pl, key=lambda a: a[2] - y)[0][3:]) if pl else None
             for Lb, sx, sy in secs:
                 # 板マークは断面記号より上(26-16 EB2-1C-01 断面B は 77 上に書かれている。以前の下限 100 では結べず、ダイアが1枚抜けた)
-                # 断面記号と同じ高さ(±5)に書かれた板マークも(26-17 北伊丹 B2M1C-15 断面D の K650-28 は 0.3 下)
-                if -5 < y - sy < 2700 and -1700 < x - sx < 1700:
+                # 断面記号と同じ高さに書かれた板マークも(26-17 北伊丹 B2M1C-15 断面D の K650-28 は 0.3 下、
+                #   D2工区1節 D2M1C-04 断面E の K650-28 は 13 下。以前の下限 5 では結べず E が抜け、-05 と違う短管になっていた。2026-12-08 ユーザー指摘)
+                if -20 < y - sy < 2700 and -1700 < x - sx < 1700:
                     pairs_.append((math.hypot((x - sx) - 800, (y - sy) - 500), (round(x), round(y)), Lb, s_, t_))
         used = set()
         for d_, key, Lb, s_, t_ in sorted(pairs_):  # 近い組から順に、板マークと断面記号を1対1で結ぶ
@@ -975,6 +1022,7 @@ def extract(L, Z, full, sec, order_rows, progress=None):
             chainv = [fin]
             taper_top, seg_mats = False, None
             th_ng = []
+            beam_spans = []
             main_by = main_m = None   # 主区間の決め方(D内々・梁+6・長い方・上から2番目)。推定は読み込み後の案内に出す
             if len(pls) > 2:
                 # 仕上がりの連なりの列(数字のいちばん多い列)だけを使う(隣の列の「200」等を拾わない。1節 1階)
@@ -1072,6 +1120,8 @@ def extract(L, Z, full, sec, order_rows, progress=None):
                                 if taper_top:   # D2M3C-06: 連なり 900 は E(K300-16)の下面まで。仕上がりは B の下面〜E の上面 1722
                                     fin = round(fc[-1][1] - fc[0][0], 1)
                                     chainv = [round(fc[k + 1][0] - fc[k][0], 1) for k in range(len(fc) - 2)] + [round(fc[-1][1] - fc[-2][0], 1)]
+                    if all((s_ or "").startswith("□") for s_, l_ in segs):
+                        beam_spans = _beam_spans(L.load(f), T, chain, pls, fx)
                 else:
                     segs = None
             # 内ダイア(26-17 北伊丹 K65-32-19K。2026-12-03 から OUDY(26-12)も)の高さ: Excel の絵で実際の位置に描き、いちばん上の板の上面からその下面までの寸法を書く
@@ -1093,7 +1143,7 @@ def extract(L, Z, full, sec, order_rows, progress=None):
             res.append(dict(dwg=dwg, L=Ln, syms=[s + "-" + suf for s in syms] if suf else syms, qty=qty, fl=fl, pos=pos, fin=fin, din=din, size=size, mat=mat, mat_mark=mat_mark,
                             inner_at=inner_at, chain=chainv, plates=[(secmark[s][0], secmark[s][1] or TMAP.get(secmark[s][0])) for y, s in allz][::-1], segs=segs,
                             secs=sl + su, plate_secs=[s for y, s in allz][::-1], cands=cands, main_by=main_by, main_i=(len(segs) - 1 - main_m) if main_by else None, mid=round(mid), up=up, up_t=up_t, lo=lo, lo_t=lo_t,
-                            col_below=col_below, **(dict(th_ng=th_ng) if th_ng else {}),
+                            col_below=col_below, **(dict(th_ng=th_ng) if th_ng else {}), **(dict(beam_spans=beam_spans) if beam_spans else {}),
                             **(dict(taper_top=True, seg_mats=seg_mats) if taper_top and segs else {})))
     return res, log
 

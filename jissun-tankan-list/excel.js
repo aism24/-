@@ -220,7 +220,38 @@
     //   710 で描かれ、□-600 に対して 55 出て見えていた。660 で描く。2026-12-08 ユーザー指摘)
     const ngOuter = [];
     plates.forEach((p, j) => { if (!isInner(p[0])) ngOuter.push(b.plate_ng ? b.plate_ng[b.plates.length - 1 - j] : null); });
-    const L0 = 1, W = Wpx - 3, T0 = 1, H = Hpx - 3;
+    // 梁を挟む板の外面どうしの寸法(b.beam_spans [下の板, 上の板, 梁のせい]、板は外ダイアの下からの番号。2026-12-08 ユーザー指示
+    //   「取合う梁のサイズにダイアフラムが規定通り入っているか確認しやすく」26-17 北伊丹 D1M2C-11 3FL: 720(SH-700)・906(BH-900))。
+    //   ブラケットは出さない。今の寸法(いちばん上の板の上面から・仕上がり)と同じ値は出さない。絵の左(仕上がりと短管の間)に、
+    //   重なる寸法は別の列にして寸法線が交差しないようにする
+    const bms = [];
+    {
+      const tk = outer.map(p => p[1] || 0), sm = segs.map(s => (s[1] || 0) + ((s[0] || '').startsWith('□') ? 10 : 0));
+      if (outer.length > 2 && tk.every(t => t > 0) && sm.length === outer.length - 1 && segs.every(s => s[1] > 0)) {
+        const span = (i, j) => Math.round((tk.slice(i, j + 1).reduce((a, v) => a + v, 0) + sm.slice(i, j).reduce((a, v) => a + v, 0)) * 10) / 10;
+        const top = outer.length - 1, have = [span(0, top)];
+        if (b.taper_top) {
+          const jb = outer.length - 2;
+          have.push(span(0, jb), Math.round((tk.slice(jb + 1).reduce((a, v) => a + v, 0) + sm.slice(jb).reduce((a, v) => a + v, 0)) * 10) / 10);
+        } else for (let j = 1; j < top; j++) have.push(span(j, top));
+        (b.beam_spans || []).forEach(([i, j]) => {
+          if (!(i >= 0 && j <= top && i < j)) return;
+          const v = span(i, j);
+          if (!have.some(h => Math.abs(h - v) < 0.6) && !bms.some(m => m.i === i && m.j === j)) bms.push({ i, j, v });
+        });
+        // 列: 板を共有する寸法も重なるとみる(906 の上端 = C の上面、720 の下端 = C の下面)
+        bms.sort((a, c) => (c.j - c.i) - (a.j - a.i) || a.i - c.i);
+        const lanes = [];
+        bms.forEach(m => {
+          let l = lanes.findIndex(ls => ls.every(o => m.j < o.i || o.j < m.i));
+          if (l < 0) { l = lanes.length; lanes.push([]); }
+          lanes[l].push(m); m.lane = l;
+        });
+        bms.nl = lanes.length;
+      }
+    }
+    const BLW = 15, LM = bms.length ? bms.nl * BLW + 4 : 0;   // 梁の寸法の1列の幅(px)
+    const L0 = 1 + LM, W = Wpx - 3 - LM, T0 = 1, H = Hpx - 3;
     // 区間の外寸 [下端, 上端](mm)。テーパー「□-1000-900」は1つ目が下。BH は H(せい)
     const dimsOf = s => {
       let m = /^□-(\d+)(?:-(\d+))?\*/.exec(s || ''); if (m) return [+m[1], +(m[2] || m[1])];
@@ -419,6 +450,30 @@
       if (vert) { x.textAlign = 'center'; x.translate(xr - 3, (a + c) / 2); x.rotate(-Math.PI / 2); x.fillText(label, 0, 0); }
       else { x.textAlign = 'right'; x.textBaseline = 'middle'; x.fillText(label, xr - 4, (a + c) / 2); }
       x.restore();
+    });
+    // 梁を挟む板の外面どうしの寸法(位置は上で決めた列)。外側の列ほど左。板の左端から寸法線まで細い引き出し線
+    const bx = m => 1 + LM - 6 - m.lane * BLW, bya = m => ys[m.j], byb = m => ys[m.i] + ph[m.i];
+    bms.forEach(m => {
+      const xx = bx(m), ya = bya(m), yb = byb(m);
+      const pl = k => cx - (plW[k] || maxMM) * sx / 2;
+      x.lineWidth = 0.5;
+      // 引き出し線は、右の列の寸法線を横切る所で切る(寸法線と交差させない)
+      [[ya, m.j], [yb, m.i]].forEach(([yy, k]) => {
+        const cut = bms.filter(o => o !== m && bx(o) > xx && bya(o) < yy - 0.5 && yy + 0.5 < byb(o)).map(o => bx(o)).sort((p, q) => p - q);
+        let x0 = xx - 2;
+        cut.concat([pl(k) - 1]).forEach((c, n) => {
+          const x1 = n < cut.length ? c - 3 : c;
+          if (x1 > x0) { x.beginPath(); x.moveTo(x0, yy); x.lineTo(x1, yy); x.stroke(); }
+          x0 = c + 3;
+        });
+      });
+      x.lineWidth = 1;
+      x.beginPath(); x.moveTo(xx, ya); x.lineTo(xx, yb); x.stroke();
+      [ya, yb].forEach(yy => { x.beginPath(); x.arc(xx, yy, 2.5, 0, Math.PI * 2); x.fill(); });
+      const label = String(m.v);
+      let fs = 11; x.font = fs + 'px sans-serif';
+      while (fs > 8 && x.measureText(label).width + 4 > yb - ya) { fs--; x.font = fs + 'px sans-serif'; }
+      x.save(); x.textAlign = 'center'; x.translate(xx - 3, (ya + yb) / 2); x.rotate(-Math.PI / 2); x.fillText(label, 0, 0); x.restore();
     });
     return cv.toDataURL('image/png');
   }
