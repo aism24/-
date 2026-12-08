@@ -295,7 +295,8 @@
       dims.push({ dist: r1(upMM + dnMM), ya: ys[ys.length - 1], yb: yBot });
       plates.forEach((p, k) => {
         const r = innerRect(k);
-        if (r && inAt[k] && inAt[k][1] > upMM) dims.push({ dist: r1(inAt[k][1] - upMM), ya: yBase, yb: r[2] });
+        // 内ダイアまでの寸法は数字を線の左に縦書きで置く(右の 335.5 と並んで、どの線の数字か分かりにくかった。2026-12-08 ユーザー指摘)
+        if (r && inAt[k] && inAt[k][1] > upMM) dims.push({ dist: r1(inAt[k][1] - upMM), ya: yBase, yb: r[2], left: true });
       });
     } else {
       if (outer.length > 2 && (geoOK || ch.length === outer.length - 1)) {
@@ -363,7 +364,22 @@
         const vbox = g => { const m = (g[0] + g[1]) / 2; return [xx - 3 - FH, m - wTxt / 2, xx - 3, m + wTxt / 2]; };
         const byNear = arr => arr.slice().sort((p, q) => Math.abs((p[0] + p[1]) / 2 - mid) - Math.abs((q[0] + q[1]) / 2 - mid));
         const gv = byNear(fit).find(g => free(vbox(g), xx));
-        if (gv) {   // 縦書き(線の左。左の線との間に入る)
+        // 線の左に置く寸法(上にテーパーが取り付く柱の内ダイアまでの寸法): すき間に縦書きが入らなければ、内ダイアの点線にかかってもよいので
+        //   寸法の範囲(板を除く)の真ん中に縦書き。それでも長ければ字を小さくする(最小 8px)
+        let lv = null;
+        if (!gv && d.left) {
+          const span = [Math.min(...gaps.map(g => g[0]).concat([yb])), yb];
+          const hh = span[1] - span[0];
+          let fs = FH;
+          x.font = fs + 'px sans-serif';
+          while (fs > 8 && x.measureText(label).width + 4 > hh) { fs--; x.font = fs + 'px sans-serif'; }
+          lv = { fs, m: (span[0] + span[1]) / 2, w: x.measureText(label).width };
+          x.font = FH + 'px sans-serif';
+        }
+        if (lv) {   // 線の左に縦書き(内ダイアの点線にかかってもよい)
+          taken.push([xx - 3 - lv.fs, lv.m - lv.w / 2, xx - 3, lv.m + lv.w / 2]);
+          x.save(); x.font = lv.fs + 'px sans-serif'; x.translate(xx - 3, lv.m); x.rotate(-Math.PI / 2); x.fillText(label, 0, 0); x.restore();
+        } else if (gv) {   // 縦書き(線の左。左の線との間に入る)
           const g = gv;
           taken.push(vbox(g));
           x.save(); x.translate(xx - 3, (g[0] + g[1]) / 2); x.rotate(-Math.PI / 2); x.fillText(label, 0, 0); x.restore();
