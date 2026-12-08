@@ -905,6 +905,11 @@ def extract(L, Z, full, sec, order_rows, progress=None):
             #   板の高さは断面記号より 40〜100 下(全工事で測った)なので、短管の中 = 下の記号−120 〜 上の記号−30
             ldr0 = _leader_targets(L, f)
             sqs = _size_pick([a for a in view if a[0].startswith("□-")], ldr0, yl - SIZE_LO, yu - SIZE_UP, mid)
+            # いちばん下の板のすぐ下の柱のサイズ(手配間違いの判定で、下の板に接する柱として見る)。
+            #   26-17 北伊丹 D2M3C-18 4FL: 短管 □-550 の下の板 B(K600-40)は、下の柱 □-600x600x25 に合わせた板(□-550 に対して出寸法 55)。
+            #   以前は短管の □-550 だけと比べて手配間違いの疑いと出していた(2026-12-08 ユーザー確認「下側のダイアフラムは正しい」)
+            cb = _size_pick([a for a in view if re.fullmatch(r"□-\d+(?:-\d+)?x.*", a[0])], ldr0, yl - SIZE_LO - 80, yl - SIZE_LO - 80, yl - SIZE_LO - 80)
+            col_below = _side(cb[0].replace("x", "*"), False) if cb else None
             size = [sqs] if sqs else [a for a in view if a[0].startswith("BH-") and abs(a[2] - mid) < 1800]
             size_rec = min(size, key=lambda a: abs(a[2] - mid)) if size else None
             size = size_rec[0].replace("x", "*") if size else None
@@ -1055,6 +1060,7 @@ def extract(L, Z, full, sec, order_rows, progress=None):
             res.append(dict(dwg=dwg, L=Ln, syms=[s + "-" + suf for s in syms] if suf else syms, qty=qty, fl=fl, pos=pos, fin=fin, din=din, size=size, mat=mat, mat_mark=mat_mark,
                             inner_at=inner_at, chain=chainv, plates=[(secmark[s][0], secmark[s][1] or TMAP.get(secmark[s][0])) for y, s in allz][::-1], segs=segs,
                             secs=sl + su, plate_secs=[s for y, s in allz][::-1], cands=cands, main_by=main_by, main_i=(len(segs) - 1 - main_m) if main_by else None, mid=round(mid), up=up, up_t=up_t, lo=lo, lo_t=lo_t,
+                            col_below=col_below,
                             **(dict(taper_top=True, seg_mats=seg_mats) if taper_top and segs else {})))
     return res, log
 
@@ -1187,7 +1193,8 @@ def plate_size_ng(b, DIM):
             continue
         cols = [c for c in ([_side(segs[k - 1][0], False)] if k > 0 else []) + ([_side(segs[k][0], True)] if k < len(segs) else []) if c]
         ms = int(m.group(1))
-        if not cols or ms in cols:
+        # いちばん下の板は、すぐ下の柱(b.col_below)に合わせた板でもよい(D2M3C-18 B: K600-40 は下の柱 □-600 用。2026-12-08 ユーザー確認)
+        if not cols or ms in cols or (k == 0 and b.get("col_below") == ms):
             continue
         d = DIM.get(pl[i][0])
         dim = min(d) if d else None
