@@ -47,11 +47,13 @@
   // 小数第2位に丸める。Python の round と同じ結果にするため、v*100 を Math.round せず toFixed を使う(366.885 → 366.88)
   const r2 = v => Number(v.toFixed(2));
   function sizesOf(segs) { return segs.map(s => s[0]).filter((s, j, a) => j === 0 || s !== a[j - 1]); }
-  // 短管の重量: サイズ1つなら 単重×長さの合計、サイズが複数なら区間ごと
+  // 短管の重量: サイズ(sizesOf の行)ごとに 単重×そのサイズの区間の長さの合計。表のサイズの行と同じ数・同じ順
+  //   以前はサイズが複数だと区間ごとに返していて、同じサイズの区間が続く柱(26-17 北伊丹 D1M2C-02: □-600 が2区間・□-650 が2区間)では
+  //   3つ目・4つ目の単重がコラム長さの行(P列)に上書きされ(610 → 580)、重量も区間1つ分になっていた(2026-12-08 ユーザー指摘)
   function pipeWeights(segs) {
-    const sizes = sizesOf(segs);
-    if (sizes.length === 1) { const uw = unitW(sizes[0]); return [{ uw, w: uw ? r2(uw * segs.reduce((a, s) => a + (s[1] || 0), 0) / 1000) : null }]; }
-    return segs.map(s => { const uw = unitW(s[0]); return { uw, w: uw ? r2(uw * (s[1] || 0) / 1000) : null }; });
+    const runs = [];
+    segs.forEach((s, j) => { if (j === 0 || s[0] !== segs[j - 1][0]) runs.push([s[0], 0]); runs[runs.length - 1][1] += s[1] || 0; });
+    return runs.map(([sz, len]) => { const uw = unitW(sz); return { uw, w: uw ? r2(uw * len / 1000) : null }; });
   }
   // ダイア出寸法 = (図面で測った板の外形 − 接する角形の外寸) ÷ 2。板の並び(上→下)と同じ順に返す。
   //   図面の「30」「80」の文字は書き間違いがありうるので使わない。測れない板・内ダイア(OUDY)・形の違う板(PL形状注意の絵で示す)は null
@@ -63,15 +65,27 @@
     m = /^□-(\d+)\*/.exec(size || '');
     return m ? +m[1] : null;
   }
+  //   サイズの変わる所の板は、接する上下の角形の大きい方に対しての出寸法(26-17 北伊丹 D1M2C-02: □-650→□-600 の K650-50T は 30。
+  //   小さい方の □-600 に対しては 55 だが、短管リストは 30 でよい。2026-12-08 ユーザー指示)。
+  //   板マークの数字と柱の外寸が合わない板(b.plate_ng。手配間違いの疑い)は出寸法に数えない
   function diaOut(b, verify, odd) {
     const segs = b.segs || [], pl = b.plates || [], n = segs.length;
     if (!n) return pl.map(() => null);
     const skip = new Set((odd || []).map(o => o.mark));
+    const outer = [];   // 下→上の、外ダイアの pl の番号
+    for (let i = pl.length - 1; i >= 0; i--) if (!isInner(String(pl[i][0]))) outer.push(i);
     return pl.map(([m], i) => {
       const k = pl.length - 1 - i;   // 下から何枚目か
-      if (isInner(String(m)) || skip.has(m)) return null;
-      const col = sideOf((k < n ? segs[k] : segs[n - 1])[0], k < n);
-      const d = verify[m] && verify[m].dim;
+      if (isInner(String(m)) || skip.has(m) || (b.plate_ng && b.plate_ng[i])) return null;
+      let col = sideOf((k < n ? segs[k] : segs[n - 1])[0], k < n);
+      const ko = outer.indexOf(i);
+      if (outer.length === n + 1 && ko >= 0) {
+        const cs = [ko > 0 ? sideOf(segs[ko - 1][0], false) : null, ko < n ? sideOf(segs[ko][0], true) : null].filter(c => c);
+        if (cs.length) col = Math.max(...cs);
+      }
+      // 手配間違いの疑いの板マークは、図面で測った形(間違えて描いた所で測っていることがある)ではなく手配書の形で
+      //   (D1M2C-02 F の K650-32 は 660 に描かれ、正しく □-650 に使っているほかの柱で出寸法 5 になっていた)
+      const v = verify[m], d = v && (v.kinds || []).includes('col') && v.ab && v.ab.length === 1 ? v.ab[0] : v && v.dim;
       if (!col || !d) return null;
       return Math.round((Math.min(d[0], d[1]) - col) / 2);
     });
@@ -545,9 +559,12 @@
         const pos = platePos(b.plates.length, b);
         const markRow = {};   // 板マーク → 行(同じ板マークが上下にあれば両方)
         const notes = [];     // [行, 出寸法] 特記外と違う板
+        const sizeNg = [];    // [行, 文] 板マークの数字と柱の外寸が合わない板(手配間違いの疑い。2026-12-08 ユーザー指示)
         b.plates.forEach(([m, t], k) => {
-          const dv = outs[gi][k];
-          if (k < pos.length && dv !== null && dflt !== null && dv !== dflt) notes.push([rr + 2 + e + pos[k], dv]);
+          const dv = outs[gi][k], ng = b.plate_ng && b.plate_ng[k];
+          if (k < pos.length && ng) sizeNg.push([rr + 2 + e + pos[k], `←手配間違い：${m} は□-${ng.msize}用` + (ng.dim ? `(${ng.dim}x${ng.dim})` : '') +
+            `。柱は□-${ng.cols.join('・')}` + (ng.expect ? `(${ng.expect}x${ng.expect})` : '')]);
+          else if (k < pos.length && dv !== null && dflt !== null && dv !== dflt) notes.push([rr + 2 + e + pos[k], dv]);
           if (k >= pos.length) return;
           const q = rr + 2 + e + pos[k], pi = plateInfo(m, t, res.verify);
           (markRow[m] = markRow[m] || []).push(q);
@@ -577,7 +594,7 @@
           });
           put(ws, `O${f2}`, { formula: mem.length > 6 ? `COUNTA(R${r}:R${r + nr - 1},T${r}:T${r + nr - 1})` : `COUNTA(R${r}:R${r + nr - 1})`, result: mem.length });
         } else if (blk.kind === 'all') {
-          const two = mem.length > 6 || (notes.length > 0 && mem.length > room);
+          const two = mem.length > 6 || ((notes.length > 0 || sizeNg.length > 0) && mem.length > room);
           nr = two ? (mem.length > 6 ? 6 : Math.ceil(mem.length / 2)) : mem.length;
           mem.forEach((mb, i) => {
             symCell(`${i < nr ? 'R' : 'S'}${r + (i % nr)}`, mb.sym);
@@ -609,6 +626,13 @@
           if (c.value) continue;
           c.value = '←シーム方向：' + sv;
           c.font = { name: 'ＭＳ Ｐ明朝', size: 9, color: { argb: 'FFFF0000' } };
+          c.alignment = { horizontal: 'left', vertical: 'middle' };
+        }
+        if (blk.kind === 'names') sizeNg.length = 0;
+        for (const [q, tx] of sizeNg) {   // 赤の太字(←ダイア出寸法より目立たせる)
+          const c = ws.getCell(`R${q}`);
+          c.value = tx;
+          c.font = { name: 'ＭＳ Ｐ明朝', size: 10, bold: true, color: { argb: 'FFFF0000' } };
           c.alignment = { horizontal: 'left', vertical: 'middle' };
         }
         for (const [q, dv] of notes) {   // 赤字・ＭＳ Ｐ明朝 10(提出済みExcelと同じ)
@@ -737,6 +761,7 @@
       if (k.has('t')) cols.push(2, 3);
       if (k.has('dim')) cols.push(4, 5);
       if (k.has('n')) cols.push(6, 7, 8);
+      if (k.has('col')) cols.push(1);   // 板マークの数字と柱の外寸が合わない(手配間違いの疑い)
       if (!v.ok) cols.push(11);
       cols.forEach(ci => { const c = row.getCell(ci); c.fill = BAD.fill; c.font = BAD.font; });
     });
