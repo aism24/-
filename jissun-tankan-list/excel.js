@@ -313,7 +313,8 @@
     const distTo = j => geoOK ? Math.round((plMM.slice(j).reduce((a, v) => a + v, 0) + segMM.slice(j).reduce((a, v) => a + v, 0)) * 10) / 10
       : ch.slice(j).reduce((a, v) => a + v, 0);
     // 上にテーパーが取り付く柱(b.taper_top。26-17 北伊丹 D2M3C-06 4FL。2026-12-08 ユーザー指示): 上から2段目の外ダイアの天端を基準に、
-    //   上へ いちばん上の板の上面まで(916)・下へ いちばん下の板の下面まで(806)・内ダイアの下面まで(394.5)、全体(1722)を描く。
+    //   上へ いちばん上の板の上面まで(916)・下へ いちばん下の板の下面まで(806)・内ダイアの下面まで(394.5)を描く。
+    //   全体(1722)は左の「仕上がり」と同じなので描かない(2026-12-08 ユーザー指摘「仕上がりが2か所。短管内は不要」26-17 D1M3C 4F-1〜4)。
     //   寸法線の並べ方・数字の置き方は今までと同じ
     const tTop = !!b.taper_top && geoOK;
     const r1 = v => Math.round(v * 10) / 10;
@@ -323,7 +324,6 @@
       const dnMM = plMM.slice(0, jb + 1).reduce((a, v) => a + v, 0) + segMM.slice(0, jb).reduce((a, v) => a + v, 0);
       dims.push({ dist: r1(upMM), ya: ys[ys.length - 1], yb: yBase });
       dims.push({ dist: r1(dnMM), ya: yBase, yb: yBot });
-      dims.push({ dist: r1(upMM + dnMM), ya: ys[ys.length - 1], yb: yBot });
       plates.forEach((p, k) => {
         const r = innerRect(k);
         // 内ダイアまでの寸法は数字を線の左に縦書きで置く(右の 335.5 と並んで、どの線の数字か分かりにくかった。2026-12-08 ユーザー指摘)
