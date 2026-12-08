@@ -51,8 +51,10 @@ def _corner(sm, x, y, r):
     return any(abs(c.cx - x) < 1 and abs(c.cy - y) < 1 and abs(c.r - r) < 0.5 for c in sm)
 
 
-def _outline(t, mark, cx, cy):
-    """中心から右へ伸ばした線が当たる辺から、角ごとに一番左に曲がる線を選んで外周をたどる"""
+def _outline(t, mark, cx, cy, want=None):
+    """中心から右へ伸ばした線が当たる辺から、角ごとに一番左に曲がる線を選んで外周をたどる。
+    want(手配書の縦横): いつもの選び方の輪が手配書の大きさと合わず、この板の線でたどれた別の輪が手配書の大きさ(±1)なら、そちらを使う
+    (26-14 N棟2節 N2C-17 の F断面 ADF1A: 正方形の辺の線と、手配書と同じ 760x841 の形の違う板の外形の線の両方が描かれている。2026-12-08)"""
     inbox = lambda x, y: abs(x - cx) <= R and abs(y - cy) <= R
     cand = [l for l in t.lines if inbox(l.x1, l.y1) and inbox(l.x2, l.y2) and l.length > 1]
     oudy = mark.startswith("OUDY")
@@ -117,6 +119,44 @@ def _outline(t, mark, cx, cy):
     if not loops:
         raise ValueError("板の外形がたどれません")
     path = min(loops)[2]   # 左回りでたどれた輪を優先、無ければ右回り
+    if want:
+        bb = lambda pth: sorted([max(p[0] for p in pth) - min(p[0] for p in pth), max(p[1] for p in pth) - min(p[1] for p in pth)])
+        fit = lambda pth: abs(bb(pth)[0] - min(want)) <= 1 and abs(bb(pth)[1] - max(want)) <= 1
+        if not fit(path):
+            # 分かれ道ではどの線も試し(外側へ曲がる線から)、手配書の大きさ(±1)をはみ出した道はやめる。
+            #   手配書の大きさで閉じる外形がこの板の線にあるときだけ見つかる(無理に手配書に合わせない)
+            def dfs(pth, budget):
+                if budget[0] <= 0 or len(pth) > 60:
+                    return None
+                budget[0] -= 1
+                d = bb(pth)
+                if d[0] > min(want) + 1 or d[1] > max(want) + 1:
+                    return None
+                u, v = pth[-2], pth[-1]
+                din = math.atan2(v[1] - u[1], v[0] - u[0])
+                opts = []
+                for i, k, p_, q in nexts(v):
+                    if math.hypot(p_[0] - v[0], p_[1] - v[1]) < SNAP and math.hypot(q[0] - u[0], q[1] - u[1]) > SNAP:
+                        turn = (math.atan2(q[1] - v[1], q[0] - v[0]) - din + math.pi) % (2 * math.pi) - math.pi
+                        if abs(turn) <= math.radians(160) and not any(math.hypot(q[0] - w[0], q[1] - w[1]) < SNAP for w in pth[1:]):
+                            opts.append((turn, q))
+                for turn, q in sorted(opts, key=lambda o: o[0]):
+                    if math.hypot(q[0] - pth[0][0], q[1] - pth[0][1]) < SNAP:
+                        if len(pth) >= 4 and fit(pth) and min(p[0] for p in pth) < cx < max(p[0] for p in pth) and min(p[1] for p in pth) < cy < max(p[1] for p in pth):
+                            return pth
+                        continue
+                    r_ = dfs(pth + [q], budget)
+                    if r_:
+                        return r_
+                return None
+            for xh, l in sorted(hits, key=lambda h: -h[0]):
+                a, b = ((l.x1, l.y1), (l.x2, l.y2)) if l.y2 > l.y1 else ((l.x2, l.y2), (l.x1, l.y1))
+                found = dfs([a, b], [3000])
+                if found:
+                    _outline.alt = [round(v, 1) for v in bb(path)]   # いつもの選び方の輪の大きさ(案内に出す)
+                    _outline.old = path                                 # その輪(直し漏れの線。絵には描かない)
+                    path = found
+                    break
     out = []                # 一直線上の頂点をまとめる
     for i, p in enumerate(path):
         o_, n_ = path[i - 1], path[(i + 1) % len(path)]
@@ -147,8 +187,9 @@ def _inside(H, x, y, tol=1.0):
     return c
 
 
-def measure(t, mark, colsize):
-    """板の外形を測る。戻り値 dict(H=外形の頂点, cx, cy, dim=[短辺,長辺], ...) / 測れないときは None"""
+def measure(t, mark, colsize, want=None):
+    """板の外形を測る。戻り値 dict(H=外形の頂点, cx, cy, dim=[短辺,長辺], ...) / 測れないときは None。
+    want: 手配書の縦横(_outline)。手配書の大きさの輪を選んだときは戻り値の alt にいつもの選び方の輪の大きさ"""
     lab = [r for r in t.texts if t.resolve_text(r) in (mark, "<" + mark + ">")]   # 「<ADF1>」(26-14 心斎橋。山かっこで囲んで書く)
     if not lab:   # 印の付いた文字の板マーク(26-16 WA2 の M900-50H 等。tdf_binary.flagged_texts)
         lab = [type("F", (), dict(x=x, y=y))() for s, x, y, rot, h in getattr(t, "flagged_texts", []) if s == mark]
@@ -156,11 +197,12 @@ def measure(t, mark, colsize):
         return None
     for cen in _centers(t, mark, lab):
         try:
-            H, cand = _outline(t, mark, cen.cx, cen.cy)
+            _outline.alt = _outline.old = None
+            H, cand = _outline(t, mark, cen.cx, cen.cy, want)
         except (ValueError, TypeError):
             continue
         if len(H) >= 4:
-            return dict(t=t, mark=mark, colsize=colsize, H=H, cand=cand, cx=cen.cx, cy=cen.cy)
+            return dict(t=t, mark=mark, colsize=colsize, H=H, cand=cand, cx=cen.cx, cy=cen.cy, alt=_outline.alt, old=_outline.old)
     return None
 
 
@@ -181,6 +223,9 @@ def write_svg(r, out):
     edge = lambda l: all(_onedge(H, x, y) for x, y in ((l.x1, l.y1), (l.x2, l.y2), ((l.x1 + l.x2) / 2, (l.y1 + l.y2) / 2)))
     ring = lambda l: (abs(l.y2 - l.y1) < 0.5 and abs((l.x1 + l.x2) / 2 - cx) < 5) or (abs(l.x2 - l.x1) < 0.5 and abs((l.y1 + l.y2) / 2 - cy) < 5)
     keep_lines = [l for l in inner if edge(l) or ring(l)]
+    if r.get("old"):   # 手配書の大きさの外形を選んだとき、いつもの選び方の輪(直し漏れの線)の辺で、外形の辺でない線は描かない(26-14 N2C-17 F断面)
+        O = r["old"]
+        keep_lines = [l for l in keep_lines if edge(l) or not all(_onedge(O, x, y) for x, y in ((l.x1, l.y1), (l.x2, l.y2), ((l.x1 + l.x2) / 2, (l.y1 + l.y2) / 2)))]
     keep_arcs = []
     for a in t.arcs:
         if a.r < 300 and _inside(H, a.cx, a.cy) and math.hypot(a.cx - cx, a.cy - cy) < R:
