@@ -799,6 +799,9 @@ def extract(L, Z, full, sec, order_rows, progress=None):
         if progress: progress("図面を読んでいます", k_, len(full), f)
         T = L.texts(f)
         TA = L.texts(sec[key]) if key in sec else T
+        # めっきの製品(図面に「製品めっき」。26-14 心斎橋 N1C-11)。短管リストに「メッキ製品」と書く(2026-12-08 ユーザー指示)。
+        #   「めっき範囲」「溶融亜鉛めっき」だけの一部めっき(N1C-15)は含めない
+        plating = any(re.search(r"製品\s*(?:めっき|メッキ|ﾒｯｷ)", s) for s, x, y, r, h in T)
         ZH = head.split("-")[-1]   # 柱符号の頭(「WA1-1C」の図面でも「1C」)
         syms = sorted({s for s, x, y, r, h in T if re.fullmatch(ZH + r"(?:-[A-Z])?[A-Z0-9]+", s) and h >= 110})
         if not syms and re.match(r"[A-Z]+\d+C$", ZH):   # 図番の頭「N1C」・柱符号「1CN1NA」(26-14 心斎橋 N棟)
@@ -1149,7 +1152,7 @@ def extract(L, Z, full, sec, order_rows, progress=None):
                             inner_at=inner_at, chain=chainv, plates=[(secmark[s][0], secmark[s][1] or TMAP.get(secmark[s][0])) for y, s in allz][::-1], segs=segs,
                             secs=sl + su, plate_secs=[s for y, s in allz][::-1], cands=cands, main_by=main_by, main_i=(len(segs) - 1 - main_m) if main_by else None, mid=round(mid), up=up, up_t=up_t, lo=lo, lo_t=lo_t,
                             col_below=col_below, **(dict(th_ng=th_ng) if th_ng else {}), **(dict(beam_spans=beam_spans) if beam_spans else {}),
-                            **(dict(taper_top=True, seg_mats=seg_mats) if taper_top and segs else {})))
+                            **(dict(taper_top=True, seg_mats=seg_mats) if taper_top and segs else {}), **(dict(plating=True) if plating else {})))
     return res, log
 
 
@@ -1399,7 +1402,11 @@ def group_floors(blocks):
         # 長さ(区間・仕上がり)が 0.5 以内の違いなら同じ表(2026-12-04 ユーザー指示「まとめて」。26-16 3節 EA1-3C-01 の 300.2・1306.2 と
         #   EA1-3C-07 の 300.1・1306.1)。表に書く長さは先に出た柱(図番の若い方)のもの
         segs = b["segs"]
-        shape = json.dumps([[s for s, _ in segs] if segs else segs, b["plates"], b["size"], b.get("mat"), b.get("pos")]
+        # 場所つきの短管(2F上・2F下等)どうしは、上・下が違っても同じ形なら1つの表(S列は「2F上-1」「2F下-1」。2026-12-08 ユーザー指示 26-14 N1C-15 の 346)。
+        #   場所の無い(階の線にかかる)短管とは分けたまま
+        #   めっきの製品は、めっきでない柱と別の表(2026-12-08)
+        shape = json.dumps([[s for s, _ in segs] if segs else segs, b["plates"], b["size"], b.get("mat"), bool(b.get("pos"))]
+                           + (["めっき"] if b.get("plating") else [])
                            + ([b["seg_mats"]] if b.get("seg_mats") else []), ensure_ascii=False)
         fl = floors.setdefault(b["fl"], collections.OrderedDict())
         key = next((k_ for k_, g_ in fl.items() if g_["shape"] == shape and _near(g_["block"], b)), None)

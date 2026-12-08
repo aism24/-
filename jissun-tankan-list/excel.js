@@ -748,6 +748,15 @@
           c.alignment = { horizontal: 'left', vertical: 'middle' };
         }
         put(ws, `Q${f2}`, blk.kind === 'all' || bi === 0 ? { formula: `Q${f1}*O${f2}`, result: r2(sumQ * nm) } : null);
+        // めっきの製品: 台数の2行の R〜S(柱符号・注記・絵を置かない所)に「メッキ製品」を紫の太字で大きめに(2026-12-08 ユーザー指示 26-14 N1C-11。
+        //   文字が切れないよう2行×2列をつなげ、縮小して全体を表示)
+        if (b.plating && (blk.kind === 'all' || bi === 0)) {
+          ws.mergeCells(`R${f1}:S${f2}`);
+          const c = ws.getCell(`R${f1}`);
+          c.value = 'メッキ製品';
+          c.font = { name: 'ＭＳ Ｐゴシック', size: 16, bold: true, color: { argb: 'FF7030A0' } };
+          c.alignment = { horizontal: 'center', vertical: 'middle', shrinkToFit: true };
+        }
         // PL形状注意(odd は下→上)。番号は提出済みExcelと同じ: ①=いちばん下の板、②③…=その上の板の順
         //   置き場所: 1枚=T列 / 2枚=①R・②T(同じ高さ) / 3枚以上=①R(下段)・②T(上段)・③T(下段)・④R(上段)
         // BH柱: 板は出寸法に関係なく必ず「ダイア出寸法注意」の絵(同じ出寸法の板は1枚の絵にまとめ、※は全部の板に)。
