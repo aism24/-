@@ -58,11 +58,15 @@ def _index(files):
         (sec if m.group(3) else full)[(m.group(1), m.group(2))] = name
     if not heads:
         raise ValueError("大組図のファイル名(例 2C-01　261002.tdf・3C-01.tdf)が見つかりません")
-    zh = collections.Counter()
-    for h, c in heads.items():
-        zh[h.split("-")[-1]] += c
-    z1 = zh.most_common(1)[0][0]                      # 節の頭(例 1C)
-    use = sorted(h for h in heads if h.split("-")[-1] == z1)
+    # 節の頭(1C・N1C・D1M3C の形)の図面は、節が違っても全部読む(1〜3節をいっぺんに取り込んで、切板手配を全部の節で照合する。
+    #   2026-12-08 ユーザー指示)。節の頭の形でないもの(KP-01 等)は読まない。節の頭の形が1つも無ければ、今までどおりいちばん多い頭
+    use = sorted(h for h in heads if re.search(r"\d+C$", h.split("-")[-1]))
+    if not use:
+        zh = collections.Counter()
+        for h, c in heads.items():
+            zh[h.split("-")[-1]] += c
+        z1 = zh.most_common(1)[0][0]
+        use = sorted(h for h in heads if h.split("-")[-1] == z1)
     skipped += sorted(n for (h, no), n in list(full.items()) + list(sec.items()) if h not in use)
     if len(use) == 1:
         z = use[0]
@@ -1162,7 +1166,7 @@ def _drawing(Z, full, sec, dwg):
     return sec.get(k) or full.get(k)
 
 
-def check(L, Z, full, sec, blocks, progress=None):
+def check(L, Z, full, sec, blocks, progress=None, DIM=None):
     """check.py と同じ(正解Excelとの照合は除く): 板ごとに断面図で外形を測る"""
     rows, seen = [], set()
     for k_, b in enumerate(blocks):
@@ -1172,7 +1176,7 @@ def check(L, Z, full, sec, blocks, progress=None):
         for m, t in b["plates"]:
             if (m, b["dwg"]) in seen: continue
             seen.add((m, b["dwg"]))
-            r = plate.measure(L.load(_drawing(Z, full, sec, b["dwg"])), m, 650)
+            r = plate.measure(L.load(_drawing(Z, full, sec, b["dwg"])), m, 650, (DIM or {}).get(m))
             dim = plate.summary(r) if r else None
             # 柱の外寸以下に測れたもの(柱の線をたどった。26-14 心斎橋の形の違う板 ADF4 等が 700)は測れなかったものとする
             cols = [int(x) for s_ in [b.get("size") or ""] + [g[0] or "" for g in (b.get("segs") or [])] for m2 in re.findall(r"□-(\d+)(?:-(\d+))?", s_) for x in m2 if x]   # テーパー「□-1000-900」は両方
@@ -1180,7 +1184,10 @@ def check(L, Z, full, sec, blocks, progress=None):
                 dim = None
             if dim and cols and _isinner(m) and max(dim) >= min(cols) - 1:   # 内ダイアで柱の外寸以上に測れたもの(柱の線。26-17 B2M1C-13 K65-32-19K が 650)も測れなかったものとする
                 dim = None
-            rows.append(dict(mark=m, dwg=b["dwg"], fl=b["fl"], sym=b["syms"][0] if b["syms"] else "", t_dwg=t, dim=dim))
+            secs_ = b.get("plate_secs") or []
+            sec_ = secs_[[p[0] for p in b["plates"]].index(m)] if len(secs_) == len(b["plates"]) else ""
+            rows.append(dict(mark=m, dwg=b["dwg"], fl=b["fl"], sym=b["syms"][0] if b["syms"] else "", t_dwg=t, dim=dim,
+                             **(dict(alt=r["alt"], sec=sec_) if dim and r.get("alt") else {})))
     return rows
 
 
@@ -1195,7 +1202,8 @@ def verify(blocks, checks, header, order_rows, setsu):
     for c in checks:
         meas.setdefault(c["mark"], c)
     # この節の柱ダイアの行(以前の選び方。節の「1節【夢前】」は「1節」、工種「柱_通しDPL」もダイア(26-16))
-    this = lambda r: re.sub(r"【.*?】", "", r[9].replace(" ", "")) == setsu and ("ダイア" in r[10] or "DPL" in r[10].upper())
+    setsus = {setsu} if isinstance(setsu, str) else set(setsu)   # いくつかの節を一緒に読んだときは節の集まり
+    this = lambda r: re.sub(r"【.*?】", "", r[9].replace(" ", "")) in setsus and ("ダイア" in r[10] or "DPL" in r[10].upper())
     # 図面で使う板は、節・工種を見ずに手配書の全部の行から「全く同じ切板」(板マーク・板厚・縦横・材質が同じ)を集める
     #   (次の節の注文で不足分を手配することがある。26-16 1節 ND18H: 77(1節)のほか 012(0節)・083(2節)・218(0-2節、工種「1006差替え_柱付き」)。
     #   2026-12-04 ユーザー指示)。同じ板マークで板厚・縦横・材質の違う行があれば、図面で測った板厚・形状に合う行だけ
@@ -1304,7 +1312,7 @@ def odd_plates(L, Z, full, sec, b, DIM):
             col = _side(seg[0], k < len(segs))
             svg = None
             if col:
-                r = plate.measure(L.load(_drawing(Z, full, sec, b["dwg"])), m, col)
+                r = plate.measure(L.load(_drawing(Z, full, sec, b["dwg"])), m, col, DIM.get(m))
                 if r:
                     plate.write_svg(r, None); svg = r["svg"]
             odd.append(dict(mark=m, col=col, svg=svg))
@@ -1525,19 +1533,28 @@ def cautions(L, full, blocks, ver):
 def run(files, orders_csv, setsu=None, progress=None):
     """progress(段階, 何番目, 全体の数, 図番) … 進み具合を画面に出すため(省略可)"""
     Z, full, sec, skipped = _index(files)
-    zh = Z.split("-")[-1]   # 「WA1-1C」→「1C」
-    _ms = re.search(r"(\d+)C$", zh)   # 「1C」→1節、「N1C」(26-14 心斎橋 N棟)→1節
-    setsu = setsu or (_ms.group(1) + "節" if _ms else "")
+    # 節: 図番の頭ごとに「WA1-1C」→「1C」→1節、「N1C」(26-14 心斎橋 N棟)→1節。いくつかの節を一緒に読んだときは「1〜3節」(続かなければ「1・3節」)
+    nums = sorted({int(_ms.group(1)) for h in Z.split("・") for _ms in [re.search(r"(\d+)C$", h.split("-")[-1])] if _ms})
+    setsus = {f"{n}節" for n in nums}
+    if not setsu:
+        setsu = ("" if not nums else f"{nums[0]}節" if len(nums) == 1 else
+                 f"{nums[0]}〜{nums[-1]}節" if nums == list(range(nums[0], nums[-1] + 1)) else "・".join(map(str, nums)) + "節")
+    else:
+        setsus = {setsu}
     header, order_rows = _orders(orders_csv)
     L = _Loader(files)
     blocks, log = extract(L, Z, full, sec, order_rows, progress)
-    checks = check(L, Z, full, sec, blocks, progress)
-    ver, plate_rows = verify(blocks, checks, header, order_rows, setsu)
     DIM = {}
     for r in order_rows:
         if len(r) > 17 and _isdia(r[12]):
             try: DIM.setdefault(r[12], (float(r[16]), float(r[17])))
             except ValueError: pass
+    checks = check(L, Z, full, sec, blocks, progress, DIM)
+    nf = lambda v: "%g" % v
+    shape_ng = [f"{c['fl']} {c['dwg']} {c['sym']}" + (f" {c['sec']}断面" if c.get("sec") else "") +
+                f": 板マーク {c['mark']} の断面図に、{nf(c['alt'][0])}x{nf(c['alt'][1])} の線と、手配書と同じ {nf(c['dim'][0])}x{nf(c['dim'][1])} の外形の線の両方が描かれています。"
+                f"手配書と同じ形の外形を使いました(図面の直し漏れの可能性)" for c in checks if c.get("alt")]
+    ver, plate_rows = verify(blocks, checks, header, order_rows, setsus)
     # 板マークの数字と柱の外寸が合わない板(手配間違いの疑い): 短管リスト・照合・案内に出す
     size_ng = []
     for b in blocks:
@@ -1601,6 +1618,8 @@ def run(files, orders_csv, setsu=None, progress=None):
         caution = cautions(L, full, blocks, ver)
     except Exception as e:   # 注意の作成に失敗しても、表とExcelは出す
         caution = [("注意の確認ができませんでした", str(e))]
+    if shape_ng:
+        caution.insert(0, ("図面間違いの可能性(板の形)", "\n".join(shape_ng + ["  図面の板の形を確かめてください"])))
     if size_ng:   # 板マークの数字(□-650 用)と柱の外寸(□-600)が合わない板(2026-12-08 ユーザー指示「アプリでも指摘」)
         caution.insert(0, ("板マークが柱のサイズと合わない(マークor手配の間違い)", "\n".join(
             [f"{ng['fl']} {ng['dwg']} {','.join(ng['syms'])}" + (f" {ng['sec']}断面" if ng["sec"] else "") +
@@ -1615,7 +1634,7 @@ def run(files, orders_csv, setsu=None, progress=None):
             ["  (ダイアフラムの無い部材(柱脚だけの柱など)なら問題ありません。最新の図面で板マークが外されていることがあるので、「旧」「旧図」フォルダの同じ図面も確かめてください。書き漏れなら、記入してから読み込み直してください)"])))
     if skipped:   # 選んだのに読まなかったTDF(別の節の図面・大組図のファイル名の形でないもの)。黙って外さない(2026-11-26 ユーザー指示)
         caution.insert(0, ("読まなかったファイル", "\n".join(
-            [f"次の {len(skipped)} 個のTDFは、図番の頭が {Z} と違う(別の節)か、大組図のファイル名の形でないため読んでいません。"] +
+            [f"次の {len(skipped)} 個のTDFは、図番の頭が節の形(1C・N1C 等)でないか、大組図のファイル名の形でないため読んでいません。"] +
             [f"  {n}" for n in skipped])))
     kc = collections.Counter()   # 図面の表題欄の工事名(図面でいちばん多いもの)
     for f in full.values():
