@@ -667,7 +667,7 @@
         const sizeNg = [];    // [行, 文] 板マークの数字と柱の外寸が合わない板(手配間違いの疑い。2026-12-08 ユーザー指示)
         b.plates.forEach(([m, t], k) => {
           const dv = outs[gi][k], ng = b.plate_ng && b.plate_ng[k];
-          if (k < pos.length && ng) sizeNg.push([rr + 2 + e + pos[k], `←手配間違い：${m} は□-${ng.msize}用` + (ng.dim ? `(${ng.dim}x${ng.dim})` : '') +
+          if (k < pos.length && ng) sizeNg.push([rr + 2 + e + pos[k], `←マークor手配の間違い：${m} は□-${ng.msize}用` + (ng.dim ? `(${ng.dim}x${ng.dim})` : '') +
             `。柱は□-${ng.cols.join('・')}` + (ng.expect ? `(${ng.expect}x${ng.expect})` : '')]);
           else if (k < pos.length && dv !== null && dflt !== null && dv !== dflt) notes.push([rr + 2 + e + pos[k], dv]);
           if (k >= pos.length) return;
