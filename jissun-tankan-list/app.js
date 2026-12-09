@@ -5,7 +5,7 @@
 // GAS のウェブアプリ URL(スプレッドシート「短管リスト」の gas/Code.gs をデプロイしたもの)
 const GAS_URL = 'https://script.google.com/macros/s/AKfycbziB1nE6QDN_ADEwtrSo6o3WE06uqIgvRLdpQ1JJqhY35Vj_Btk7TIJ_xvpkw1zfHYHTQ/exec';
 const PYODIDE_URL = 'https://cdn.jsdelivr.net/pyodide/v0.26.4/full/pyodide.js';   // tdf-master-web と同じ版
-const PY_FILES = ['tdf_binary.py', 'plate.py', 'tankan_core.py'], PY_VER = '20261209i';
+const PY_FILES = ['tdf_binary.py', 'plate.py', 'tankan_core.py'], PY_VER = '20261209j';
 const LS_KEY = 'jissun-tankan-list:last';
 const LS_SETTINGS = 'jissun-tankan-list:settings';
 
@@ -418,7 +418,35 @@ function loadPy(onProgress) {
   }
   return pyPromise;
 }
-function preloadPy() { setTimeout(() => { loadPy().catch(() => {}); }, 300); }
+// 図面の読み取りは Web Worker(py-worker.js)で動かす: 画面の処理で動かすと読み取りの間は画面を描き直せず、
+//   進み具合のバーが 25% で止まって見えた(2026-12-09 ユーザー指摘)。Worker を作れないときだけ、今までどおり画面の処理で動かす
+let pyWorker = null, pyWorkerReady = null, pyMsgId = 0;
+function callPyWorker(msg, onMsg, transfer) {
+  if (!pyWorker) pyWorker = new Worker('py-worker.js?v=' + PY_VER);
+  const w = pyWorker, id = ++pyMsgId;
+  return new Promise((resolve, reject) => {
+    const h = e => {
+      const d = e.data;
+      if (!d || d.id !== id) return;
+      if (d.type === 'done') { w.removeEventListener('message', h); resolve(d.out); }
+      else if (d.type === 'error') { w.removeEventListener('message', h); reject(new Error(d.message)); }
+      else if (onMsg) onMsg(d);
+    };
+    w.addEventListener('message', h);
+    w.addEventListener('error', ev => reject(new Error(ev.message || 'Worker を起動できませんでした')), { once: true });
+    w.postMessage(Object.assign({ id, url: PYODIDE_URL, ver: PY_VER, files: PY_FILES }, msg), transfer || []);
+  });
+}
+function loadPyWorker(onProgress) {
+  if (!pyWorkerReady) {
+    const p = callPyWorker({ type: 'init' }, d => { if (d.type === 'tick' && onProgress) onProgress(d.r); });
+    pyWorkerReady = p;
+    p.catch(() => { if (pyWorkerReady === p) pyWorkerReady = null; });
+  }
+  return pyWorkerReady;
+}
+function canUseWorker() { return typeof Worker !== 'undefined' && location.protocol !== 'file:'; }
+function preloadPy() { setTimeout(() => { (canUseWorker() ? loadPyWorker() : loadPy()).catch(() => {}); }, 300); }
 
 async function readDrawings(items) {
   items = items.filter(it => /\.tdf$/i.test(it.file.name));
@@ -433,23 +461,44 @@ async function readDrawings(items) {
     busy('図面を読んでいます…', 0.1);
     const ordersP = apiGet({ action: 'orders', koji: state.kojiNo }).catch(e => ({ error: e.message }));
     const excelP = TankanExcel.prepare().catch(() => null);   // 単重表(画面の重量に使う)とひな形
-    const py = await loadPy(r => busy('図面を読む準備をしています…(初回だけ数秒かかります)', 0.1 + r * 0.05));
-    for (const [i, it] of items.entries()) { py.FS.writeFile('/tdf/' + it.file.name, new Uint8Array(await it.file.arrayBuffer())); busy('図面を読んでいます…', 0.15 + 0.1 * (i + 1) / items.length); }
-    const o = await ordersP;
-    state.orders = o.error ? { name: '', updated: '', csv: '', error: o.error } : o;
-    const files = {}; items.forEach(it => { files[it.file.name] = '/tdf/' + it.file.name; });
-    // 段階ごとの重み(図面の読み取りがいちばん重い)
+    const prep = r => busy('図面を読む準備をしています…(初回だけ数秒かかります)', 0.1 + r * 0.05);
+    // 段階ごとの重み(図面の読み取りがいちばん重い)。各段階は「i 個目を始める」ときに呼ばれるので、終わった数 i/n で進める
     const W = { '図面を読んでいます': [0.25, 0.65], '板の外形を測っています': [0.65, 0.9], '板の絵を作っています': [0.9, 1.0] };
     const progress = (stage, i, n, name) => { const w = W[stage] || [0, 1]; busy(`${stage}…\n${name}`, w[0] + (w[1] - w[0]) * (i / Math.max(n, 1))); };
-    py.globals.set('tk_files', JSON.stringify(files));
-    py.globals.set('tk_orders', state.orders.csv || '');
-    py.globals.set('tk_progress', progress);
-    await new Promise(r => setTimeout(r, 30));   // 進み具合の表示を先に出す
-    const out = await py.runPythonAsync('tankan_core.run_json(tk_files, tk_orders, "", tk_progress)');
+    let out = null;
+    if (canUseWorker()) {
+      try {
+        await loadPyWorker(prep);
+        const tdf = [];
+        for (const [i, it] of items.entries()) { tdf.push([it.file.name, await it.file.arrayBuffer()]); busy('図面を読んでいます…', 0.15 + 0.1 * (i + 1) / items.length); }
+        const o = await ordersP;
+        state.orders = o.error ? { name: '', updated: '', csv: '', error: o.error } : o;
+        out = await callPyWorker({ type: 'run', tdf, orders: state.orders.csv || '' },
+          d => { if (d.type === 'progress') progress(d.stage, d.i, d.n, d.name); }, tdf.map(x => x[1]));
+      } catch (e) {
+        if (pyWorkerReady) throw e;   // 準備はできていた = 図面の読み取りの失敗。準備ができなかったときだけ画面の処理でやり直す
+        try { if (pyWorker) pyWorker.terminate(); } catch (e2) { /* なし */ }
+        pyWorker = null;
+      }
+    }
+    if (out === null) {
+      const py = await loadPy(prep);
+      for (const [i, it] of items.entries()) { py.FS.writeFile('/tdf/' + it.file.name, new Uint8Array(await it.file.arrayBuffer())); busy('図面を読んでいます…', 0.15 + 0.1 * (i + 1) / items.length); }
+      const o = await ordersP;
+      state.orders = o.error ? { name: '', updated: '', csv: '', error: o.error } : o;
+      const files = {}; items.forEach(it => { files[it.file.name] = '/tdf/' + it.file.name; });
+      py.globals.set('tk_files', JSON.stringify(files));
+      py.globals.set('tk_orders', state.orders.csv || '');
+      py.globals.set('tk_progress', progress);
+      await new Promise(r => setTimeout(r, 30));   // 進み具合の表示を先に出す
+      out = await py.runPythonAsync('tankan_core.run_json(tk_files, tk_orders, "", tk_progress)');
+      for (const it of items) { try { py.FS.unlink('/tdf/' + it.file.name); } catch (e) { /* なし */ } }
+    }
     state.res = JSON.parse(out);
     await excelP;
     TankanExcel.sortFloors(state.res);   // 表の並び(画面とExcelで同じ番号)
-    for (const it of items) { try { py.FS.unlink('/tdf/' + it.file.name); } catch (e) { /* なし */ } }
+    busy('読み込みが終わりました', 1);   // 100% を見せてから閉じる(2026-12-09 ユーザー指示)
+    await new Promise(r => setTimeout(r, 400));
   } catch (e) {
     idle(); render();
     await notice('図面を読めませんでした', String(e && e.message || e));
