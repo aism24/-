@@ -483,9 +483,16 @@ def _gap_chain(T, chain_all, zone, fx, lx):
     out = []
     for (y0, _a), (y1, _b) in zip(zone, zone[1:]):
         g = y1 - y0
-        c = [(cy, v) for cy, v in chain_all if y0 - 40 < cy < y1 + 40 and abs(v - g) < 0.1 * g + 50]
-        if not c:
-            c = [(cy, v) for cy, v, x in sorted(other, key=lambda o: abs(o[2] - fx)) if y0 - 40 < cy < y1 + 40 and abs(v - g) < 0.1 * g + 50]
+        c = []
+        # 断面記号が板の線より上に書かれた図面(26-14 N棟4節 N4C-1: 記号は線の約95上)は、区間の数字の真ん中が下の記号より下になる。
+        #   記号の高さ ±40 で見つからなければ、下の記号から 区間の半分(150まで)下 〜 上の記号 で探す(使った数字は使わない)
+        for lo, hi in ((y0 - 40, y1 + 40), (y0 - min(150, g / 2), y1)):
+            ok = lambda cy, v: lo < cy < hi and abs(v - g) < 0.1 * g + 50 and (cy, v) not in out
+            c = [(cy, v) for cy, v in chain_all if ok(cy, v)]
+            if not c:
+                c = [(cy, v) for cy, v, x in sorted(other, key=lambda o: abs(o[2] - fx)) if ok(cy, v)]
+            if c:
+                break
         if not c:
             return None
         out.append(min(c, key=lambda c_: abs(c_[1] - g)))
@@ -1240,8 +1247,13 @@ def check(L, Z, full, sec, blocks, progress=None, DIM=None):
                 dim = None
             secs_ = b.get("plate_secs") or []
             sec_ = secs_[[p[0] for p in b["plates"]].index(m)] if len(secs_) == len(b["plates"]) else ""
+            # もう一方の線が柱の外形(柱の外寸の正方形)なら直し漏れではない(26-14 N棟4節 N4C-1 E断面: 700x700 は □-700 の柱。
+            #   板 ADF22 760x760 は手配書どおり。2026-12-09 ユーザー承認)
+            alt = r.get("alt") if r else None
+            if alt and cols and any(abs(alt[0] - c_) <= 1 and abs(alt[1] - c_) <= 1 for c_ in cols):
+                alt = None
             rows.append(dict(mark=m, dwg=b["dwg"], fl=b["fl"], sym=b["syms"][0] if b["syms"] else "", t_dwg=t, dim=dim,
-                             **(dict(alt=r["alt"], sec=sec_) if dim and r.get("alt") else {})))
+                             **(dict(alt=alt, sec=sec_) if dim and alt else {})))
     return rows
 
 
