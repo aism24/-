@@ -2985,6 +2985,9 @@
       result.products.forEach(function (p) { if (pr.rows.some(function (r) { return r.column && r.name === p.name; })) p.items = colItems.map(function (it) { return { size: it.size, name: it.name, n: it.n, note: it.note }; }); });   // 製品ごとに別の行(画面で1台だけ直せるように)
       if (!colItems.length) result.warnings.push('柱の詳細図です。製品は読みましたが、GENレイヤのマークが見つからないため金物は抽出していません');
     }
+    // 「図示」の行が無い柱の図面(2026-12-09 ユーザー指摘、26-14 N1P-1「1階間柱詳細図」): 図面名が「…柱詳細図」なら、長さだけ柱モード(tdf_column)で読む。
+    // tdf-master-web で柱モードを選ぶのと同じ(梁モードの 4733 は柱の 12 の板を除いた長さ、柱モードの 4745 が正しい)。金物の拾い出しは今までどおり
+    if (!result.columnDrawing && T.some(function (t) { return /柱\s*詳細図/.test(t.text) && !/参照/.test(t.text); })) result.columnLength = true;
     // ---------- 柱の金物(2026-11-20 ユーザー指示、EB1-0C-04): レイヤ GEN のマークとその数量 ----------
     //  - マーク = GEN レイヤの文字(ND9H・N-R61K など。L-270 のような寸法の書き方は除く)。サイズ = マークのそば(800以内)で一番近い板の表記(PL-50・R.PL-28・PL-36・PL-50xφ1750・FB-90x12x4面)
     //  - 数量 = GEN レイヤに書かれたそのマークの数(十文字補強: N-R10BK・N-R70BK は2か所、N-R10AK・N-R70AK は1か所 = ユーザー確認)。「FB-90x12x4面」は ×4(NCKE1 = 4枚、ユーザー確認)
