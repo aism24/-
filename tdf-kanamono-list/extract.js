@@ -2674,6 +2674,28 @@
         });
         add(t.text, parseFloat(lq.text.slice(2)), nb, sag ? '下がり止め' : (left || T.some(function (u) { return /デッキ受け/.test(u.text); }) ? 'デッキ受け' : undefined));
       });
+      // LGS下地の断面の「FB-9x100 / (L=100)」(長さが表記の右下。かっこは読み込みで外れる。断面図は図の範囲の外。2026-12-09 ユーザー指摘「D断面のLGS下地FB-9が漏れている」、桜島 3G-16):
+      // 切板名 = 長さ、備考 LGS下地。本数 = LGS下地のレイヤの 幅x板厚 の箱(立面図。断面図の中の絵は除く)の数、無ければ1
+      var lgsLayer = P.layers.indexOf('LGS下地') + 1;
+      T.forEach(function (t) {
+        var m = /^FB-([0-9.]+)x([0-9.]+)$/.exec(t.text);
+        if (!m) return;
+        var sec = sectionOf(t, titles); if (!sec || sec.sub !== 'LGS下地') return;
+        // 断面図は図の範囲の外にあるので、その断面の旗がこの図にあるものだけ
+        if (!inView(v, t) && !T.some(function (f) { return f.text === sec.letter && f !== sec && Math.hypot(f.x - sec.x, f.y - sec.y) > 50 && inView(v, f); })) return;
+        var lq = T.find(function (u) { return /^\(?L=[0-9.]+\)?$/.test(u.text) && t.y - u.y > 30 && t.y - u.y < 180 && u.x - t.x > 0 && u.x - t.x < 600; });
+        if (!lq) return;
+        var th = parseFloat(m[1]), w = parseFloat(m[2]), xs = [];
+        if (lgsLayer) L.forEach(function (h) {
+          if (h[4] !== lgsLayer || Math.abs(h[1] - h[3]) > 0.5 || Math.abs(Math.abs(h[2] - h[0]) - w) > 0.5) return;
+          var x0 = Math.min(h[0], h[2]);
+          if (Math.abs(h[1] - sec.y) < 3000 && Math.abs(x0 - (sec.x + sec.sx) / 2) < 2000) return;   // 断面図の中の絵
+          if (!inView(v, { x: x0 + w / 2, y: h[1] })) return;
+          var mate = L.some(function (g) { return g !== h && g[4] === lgsLayer && Math.abs(g[1] - g[3]) <= 0.5 && Math.abs(g[1] - h[1] - th) < 0.5 && Math.abs(Math.min(g[0], g[2]) - x0) < 0.5 && Math.abs(Math.abs(g[2] - g[0]) - w) < 0.5; });
+          if (mate && !xs.some(function (x) { return Math.abs(x - x0) < 1; })) xs.push(x0);
+        });
+        add(t.text, parseFloat(lq.text.replace(/[^0-9.]/g, '')), xs.length || 1, 'LGS下地');
+      });
       // スリーブの補強リング(2026-11-27 ユーザー指示「500φ の孔だけは拾わない。EGリングやハイリングは拾う」、26-14 N2G-01 の「EGリングZタイプ-500ZN」):
       // リングの表記1つ = 1個、サイズ = 表記のまま、備考 スリーブ。孔の径だけの「500φ」・リングの孔の径「580φ」は数えない
       T.forEach(function (t) {
