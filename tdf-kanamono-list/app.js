@@ -687,7 +687,7 @@ async function masterLengths(buf, name, onProgress, column) {
 async function applyMasterLengths(buf, name, res, step) {
   const PREP = '長さを読む準備をしています…(初回だけ数秒かかります)';
   step(0.3, pyPromise ? '長さを読んでいます…' : PREP);
-  const ml = await masterLengths(buf, name, r => step(0.3 + 0.6 * r, PREP), res.columnDrawing);
+  const ml = await masterLengths(buf, name, r => step(0.3 + 0.6 * r, PREP), res.columnDrawing || res.columnLength);   // columnLength = 図示の行が無い柱の図面(間柱 N1P-1。2026-12-09)
   res.products.forEach(p => { const m = ml.find(x => x[0] === p.name); if (m && m[1]) p.length = Math.round(m[1] * 10000) / 10; });
   // 製品名・サイズ・台数・設計符号も tdf-master-web の結果に合わせる(2026-11-27 ユーザー指示「製品名、サイズ、長さ、台数も同じように取り込める方が良い。
   // 片方が取り込めて、もう片方がNGは困る」。26-14 N2G-01 の HY-1000x250x19x28 が金物リストだけ空欄だった)。
@@ -706,7 +706,7 @@ async function applyMasterLengths(buf, name, res, step) {
     if (m[4]) p.fugo = m[4];
   });
 }
-const PY_VER = '20261207e';
+const PY_VER = '20261209a';
 // 長さを読む Python の部品(約5MB。初回の準備に数秒)を、工場・工事を選んで開始したときに裏で読み始める(2026-11-21)。
 // 最初のTDFを取り込むときの待ちを短くするため。失敗しても何も出さない(取り込むときに読み直す)
 function preloadPy() { setTimeout(() => { loadPy().catch(() => {}); }, 300); }
