@@ -5,7 +5,7 @@
 // GAS のウェブアプリ URL(スプレッドシート「短管リスト」の gas/Code.gs をデプロイしたもの)
 const GAS_URL = 'https://script.google.com/macros/s/AKfycbziB1nE6QDN_ADEwtrSo6o3WE06uqIgvRLdpQ1JJqhY35Vj_Btk7TIJ_xvpkw1zfHYHTQ/exec';
 const PYODIDE_URL = 'https://cdn.jsdelivr.net/pyodide/v0.26.4/full/pyodide.js';   // tdf-master-web と同じ版
-const PY_FILES = ['tdf_binary.py', 'plate.py', 'tankan_core.py'], PY_VER = '20261209j';
+const PY_FILES = ['tdf_binary.py', 'plate.py', 'tankan_core.py'], PY_VER = '20261209k';
 const LS_KEY = 'jissun-tankan-list:last';
 const LS_SETTINGS = 'jissun-tankan-list:settings';
 
@@ -425,15 +425,18 @@ function callPyWorker(msg, onMsg, transfer) {
   if (!pyWorker) pyWorker = new Worker('py-worker.js?v=' + PY_VER);
   const w = pyWorker, id = ++pyMsgId;
   return new Promise((resolve, reject) => {
+    // 終わったら受け取りの関数を両方外す(error を外し忘れると、取り込むたびに1つずつ増えていた。2026-12-09)
+    const off = () => { w.removeEventListener('message', h); w.removeEventListener('error', he); };
     const h = e => {
       const d = e.data;
       if (!d || d.id !== id) return;
-      if (d.type === 'done') { w.removeEventListener('message', h); resolve(d.out); }
-      else if (d.type === 'error') { w.removeEventListener('message', h); reject(new Error(d.message)); }
+      if (d.type === 'done') { off(); resolve(d.out); }
+      else if (d.type === 'error') { off(); reject(new Error(d.message)); }
       else if (onMsg) onMsg(d);
     };
+    const he = ev => { off(); reject(new Error(ev.message || 'Worker を起動できませんでした')); };
     w.addEventListener('message', h);
-    w.addEventListener('error', ev => reject(new Error(ev.message || 'Worker を起動できませんでした')), { once: true });
+    w.addEventListener('error', he);
     w.postMessage(Object.assign({ id, url: PYODIDE_URL, ver: PY_VER, files: PY_FILES }, msg), transfer || []);
   });
 }

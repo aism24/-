@@ -28,7 +28,6 @@ from __future__ import annotations
 import math
 import re
 import struct
-import unicodedata
 from dataclasses import dataclass, field
 
 HEADER_LEN = 52
@@ -40,8 +39,6 @@ _SIZE_ARC_ANGLE = -2147483616   # 0x80000020 = 32
 _PAT_LINE = struct.pack("<i", _SIZE_LINE)
 _PAT_ARC_CENTER = struct.pack("<i", _SIZE_ARC_CENTER)
 _PAT_VAL16 = struct.pack("<i", 16)
-
-DAI_PATTERN = re.compile(r"^[0-9]+台$")
 
 # 直線・円弧の座標として読む値の上限(壊れた値を除くため)。当初1,000,000だったが、
 # N2B-40〜42等(26-14 N棟の小梁、23ファイル)はx=1,000,000を超える位置に描かれており、
@@ -272,12 +269,3 @@ def load(path: str) -> TdfData:
             seen.add(key); tdf.flagged_texts.append((t, r.x, r.y, rot, r.h))
     return tdf
 
-
-def is_dai_cell(text: str | None) -> bool:
-    """「N台」形式のセルかどうか(全角/半角ゆれを吸収)。"""
-    if not text:
-        return False
-    # 前後の空白は無視する(2026-11-13、26-17 B2M4B-05 の B2M4TH489-5A。本数が「 1台」と
-    # 先頭に空白付きで書かれていて、行ごと抜けていた)
-    normalized = unicodedata.normalize("NFKC", text).strip()
-    return bool(DAI_PATTERN.match(normalized))
