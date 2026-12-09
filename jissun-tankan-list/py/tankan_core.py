@@ -824,7 +824,10 @@ def extract(L, Z, full, sec, order_rows, progress=None):
         fx = min(x for s, x, y in fl_all)
         fls = sorted([(y, s) for s, x, y in fl_all if abs(x - fx) < 500])
         _fy0, _fy1 = min(y for y, s in fls) - 2500, max(y for y, s in fls) + 2500   # 表題欄の文字(26-14 心斎橋の「H」「B」)を断面記号にしない
-        lx = [round(x) for s, x, y, r, h in T if re.fullmatch(r"[A-Z]", s) and fx - 700 < x <= fx and _fy0 < y < _fy1]
+        # 高さの違う記号が2つ以上ある列だけ(26-14 心斎橋 N棟2節 N2C-5・N2C-12: 2FL が図面の下の方にあり、表題欄の「B」「H」「T」(同じ高さ)を
+        #   断面記号の列と読んで短管が1つも出なかった。2026-12-09 ユーザー指摘)
+        _lxy = [(round(x), round(y)) for s, x, y, r, h in T if re.fullmatch(r"[A-Z]", s) and fx - 700 < x <= fx and _fy0 < y < _fy1]
+        lx = [x for x, y in _lxy] if len({y for x, y in _lxy}) >= 2 else []
         if not lx:   # 断面記号の列が階ラベルより右(26-14 心斎橋: 階ラベルの右 約1900)。断面図の「○ SEC」にある記号だけ
             _sp = [(b[1], b[2]) for b in TA if b[0] == "SEC"]
             _sl = {a[0] for a in TA if re.fullmatch(r"[A-Z]", a[0]) and any(abs(a[2] - sy) < 5 and 0 < sx - a[1] < 400 for sx, sy in _sp)}
