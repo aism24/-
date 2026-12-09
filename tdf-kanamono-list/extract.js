@@ -1619,7 +1619,7 @@
             planV.forEach(function (b) {
               if (b.x - a.x < tt - 0.3 || b.x - a.x > tt + 0.3 || Math.abs(a.y0 - b.y0) > 0.5 || Math.abs(a.y1 - b.y1) > 0.5) return;
               var k = a.x.toFixed(1) + '|' + a.y0.toFixed(0); if (seen[k]) return; seen[k] = 1;
-              out.push({ x: (a.x + b.x) / 2, len: a.y1 - a.y0, y0: a.y0 });
+              out.push({ x: (a.x + b.x) / 2, len: a.y1 - a.y0, y0: a.y0, lay: a.lay === b.lay ? a.lay : -1 });
             });
           });
           return out;
@@ -1671,6 +1671,12 @@
               var mw = /x([0-9.]+)x([0-9.]+)$/.exec((v.products[0] || {}).main || ''), tw = mw ? parseFloat(mw[1]) : 0;
               var webOk = function (q) { return tw && si.dims.some(function (d) { return Math.abs(q.len - (d - tw / 2)) <= 1; }); };
               near = ps.filter(function (q) { return Math.abs(q.x - lf.fx) <= 500 && webOk(q); }).sort(function (a, b) { return Math.abs(a.x - lf.fx) - Math.abs(b.x - lf.fx); })[0];
+            }
+            // デッキ受けの断面で、断面図の寸法と長さの合う組が無いとき(2026-12-09 ユーザー指示「3G-18 の OGDK38 は6か所」、桜島 3G-18: 平面図のリブは
+            // 長さ249、断面図の寸法は 200・275): デッキ受けのレイヤの、板厚だけ離れた組。旗に一番近い組と同じ長さ・高さのものを数える
+            if (!near && !flagsBySec[lf.L1].matched.length && /デッキ受け/.test(si.title.sub || '')) {
+              near = ps.filter(function (q) { return q.lay > 0 && /デッキ受け/.test(P.layers[q.lay - 1] || '') && Math.abs(q.x - lf.fx) <= 3000; }).sort(function (a, b) { return Math.abs(a.x - lf.fx) - Math.abs(b.x - lf.fx); })[0];
+              if (near) ps = ps.filter(function (q) { return q.lay === near.lay; });
             }
             if (!near) return false;
             var grp = ps.filter(function (q) { return Math.abs(q.len - near.len) <= 0.5 && Math.abs(q.y0 - near.y0) <= 1; });

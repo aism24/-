@@ -86,6 +86,7 @@ main { flex: 1; display: flex; flex-direction: column; gap: 14px; padding: 16px 
 /* 幅は下の表に合わせる(一覧自身は幅を広げない。width:0 + min-width:100%)。長いフォルダ名は折り返す */
 #tdf-list { background: #fff; border-radius: 8px; padding: 10px 14px; font-size: 13px; width: 0; min-width: 100%; }
 #tdf-list td.path { white-space: normal; word-break: break-all; }
+#tdf-list .kid-note { color: #666; font-size: 12px; }
 #tdf-list table { border-collapse: collapse; }
 #tdf-list th, #tdf-list td { padding: 4px 10px; border-bottom: 1px solid #eee; text-align: left; white-space: nowrap; }
 .rm-btn { border: 1px solid #e0a0a0; color: #c0392b; background: #fff; border-radius: 4px; cursor: pointer; padding: 2px 8px; }

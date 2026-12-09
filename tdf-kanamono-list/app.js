@@ -445,19 +445,118 @@ async function importWithNotice(items) {
   if (noLink.length) await notice('リンクを付けられなかったTDF', noLink.join('\n') + '\n\n選んだサーバーの「①進行中工事」の中のファイルではないため、場所が分かりません。図番を押しても実寸法師は開きません(Excelにもリンクは付きません)。\n「リセット」を押してから ① で正しいサーバー(このTDFがあるサーバー)を選び、「② ファイル選択」から選び直してください。');
 }
 
+// ---------- 断面図だけの図面(2026-12-09 ユーザー指示。桜島 3G-17A) ----------
+// 製品の行が無く断面図だけの図面(extract の sectionOnly)は、図番の末尾の文字(A・B・a・あ など)を取った図番の図面(元の図面)に付けて、1枚として読む。
+// 元の図面が取り込んだ中に無ければ、サーバーの「①進行中工事」の中で同じフォルダ → 上のフォルダ(工事のフォルダまで)の順に図番で探す。
+// 元の図面だけを取り込んだときも、同じフォルダの断面図だけの図面(元の図番 + 末尾の文字)を探して付ける
+const zkey = z => nk(z).toUpperCase();
+const RE_SUFFIX = /^(?:[A-Za-z]|[ぁ-ゖ]|[ァ-ヶ]){1,2}$/;
+const isKidOf = (kidZuban, parentZuban) => { const k = zkey(kidZuban), p = zkey(parentZuban); return !!p && k.startsWith(p) && RE_SUFFIX.test(k.slice(p.length)); };
+// サーバーの場所(「\\srv\…\①進行中工事\工事\…」)→「①進行中工事」からのフォルダの並び
+function segsOfPath(path) {
+  if (!path || !state.server) return null;
+  const base = state.server.path.replace(/[\\/]+$/, '');
+  if (!path.startsWith(base)) return null;
+  return path.slice(base.length).split(/[\\/]+/).filter(Boolean);
+}
+// フォルダの中の TDF(下のフォルダは見ない)で、図番が want(zkey)に合うもの。同じ図番は日付の新しいもの
+async function tdfsInDir(dir, want) {
+  const out = {};
+  for await (const e of dir.values()) {
+    if (e.kind !== 'file') continue;
+    const z = zubanOf(e.name); if (!z || !want(z.zuban)) continue;
+    if (!out[z.zuban] || z.date > out[z.zuban].date) out[z.zuban] = { name: e.name, date: z.date, h: e };
+  }
+  return Object.values(out);
+}
+// 元の図面の同じフォルダの、断面図だけの図面 → [{name, buf}]
+async function kidsInDir(segs, parentZuban, skipNames) {
+  if (!state.root || !segs) return [];
+  let dir; try { dir = await dirAt(state.root, segs); } catch (e) { return []; }
+  const out = [];
+  for (const c of await tdfsInDir(dir, z => isKidOf(z, parentZuban))) {
+    if (skipNames.includes(c.name)) continue;
+    try {
+      const buf = await (await c.h.getFile()).arrayBuffer();
+      if (KanamonoExtract.extract(buf, c.name).sectionOnly) out.push({ name: c.name, buf });
+    } catch (e) { /* 読めないファイルは飛ばす */ }
+  }
+  return out;
+}
+// 断面図だけの図面の元の図面を、同じフォルダ → 上のフォルダ(工事のフォルダまで)の順に探す → {file, path} | null
+async function findParent(segs, parentZuban) {
+  if (!state.root || !segs || !segs.length) return null;
+  const want = z => zkey(z) === zkey(parentZuban);
+  for (let n = segs.length; n >= 1; n--) {
+    let dir; try { dir = await dirAt(state.root, segs.slice(0, n)); } catch (e) { continue; }
+    const out = {};
+    if (n === segs.length) (await tdfsInDir(dir, want)).forEach(c => { out[zkey(parentZuban)] = [{ segs: segs.concat(c.name), date: c.date }]; });
+    else await indexTdfs(dir, segs.slice(0, n), out, () => {}, null, () => !!out[zkey(parentZuban)]);
+    const c = (out[zkey(parentZuban)] || []).slice().sort((a, b) => b.date.localeCompare(a.date))[0];
+    if (c) {
+      const file = await (await fileAt(state.root, c.segs)).getFile();
+      return { file, path: [state.server.path.replace(/[\\/]+$/, '')].concat(c.segs.slice(0, -1)).join('\\') };
+    }
+  }
+  return null;
+}
+
 async function importItems(items) {
-  const total = items.length;
-  // 進み具合: 1枚の中で 図面の読み取り=0〜0.3、長さ(初回は Python の準備を含む)=0.3〜1
-  const step = (i, r, msg) => busy(`${msg}\n${i + 1}/${total}枚目 ${items[i].file.name}`, (i + r) / total);
-  step(0, 0, 'TDFを読み込んでいます…');
-  const errors = [], excluded = new Set(), included = new Set(), warns = [];
+  const errors = [], excluded = new Set(), included = new Set(), warns = [], infos = [];
+  // 1. 全部を読み、断面図だけの図面(kids)と、それ以外(元の図面になりうるもの)に分ける
+  busy('TDFを読み込んでいます…', 0);
+  const reads = [];
   try {
-    for (const [i, { file: f, path }] of items.entries()) {
+    for (const { file: f, path } of items) {
+      try {
+        if (state.tdfs.some(t => (t.fileName === f.name || (t.kids || []).includes(f.name)) && t.path === path)) { errors.push(`${f.name}: すでに取り込んでいます`); continue; }
+        const buf = await f.arrayBuffer();
+        reads.push({ f, path, buf, res0: KanamonoExtract.extract(buf, f.name), kids: [] });
+      } catch (e) { errors.push(`${f.name}: 読めませんでした(${e.message})`); }
+    }
+    const kidZ = r => r.res0.zuban || (zubanOf(r.f.name) || {}).zuban || '';
+    const parentZ = r => r.res0.parentZuban || KanamonoExtract.parentZubanOf((zubanOf(r.f.name) || {}).zuban || '');
+    const kids = reads.filter(r => r.res0.sectionOnly), mains = reads.filter(r => !r.res0.sectionOnly);
+    const redo = [];   // 取り込み済みの図面に断面図だけの図面を足したもの
+    for (const k of kids) {
+      const pz = parentZ(k);
+      const m = mains.find(r => zkey(r.res0.zuban || (zubanOf(r.f.name) || {}).zuban) === zkey(pz));
+      if (m) { m.kids.push({ name: k.f.name, buf: k.buf }); continue; }
+      const t = state.tdfs.find(x => x.buf && zkey(x.res.zuban) === zkey(pz));
+      if (t) { t.kidBufs = (t.kidBufs || []).concat([{ name: k.f.name, buf: k.buf }]); if (!redo.includes(t)) redo.push(t); continue; }
+      busy(`${k.f.name} は断面図だけの図面です。元の図面(${pz})をサーバーで探しています…`, 0);
+      let found = null;
+      try { found = pz ? await findParent(segsOfPath(k.path), pz) : null; } catch (e) { found = null; }
+      if (!found) { errors.push(`${k.f.name}: 断面図だけの図面です。元の図面(${pz || '図番不明'})が見つからないため取り込めません。元の図面も一緒に取り込んでください`); continue; }
+      const buf = await found.file.arrayBuffer();
+      const r = { f: found.file, path: found.path, buf, res0: KanamonoExtract.extract(buf, found.file.name), kids: [{ name: k.f.name, buf: k.buf }] };
+      if (state.tdfs.some(t => t.fileName === r.f.name && t.path === r.path)) { errors.push(`${k.f.name}: 元の図面 ${r.f.name} はもう取り込んでいます。元の図面を「外す」で外してから、2つを一緒に取り込んでください`); continue; }
+      mains.push(r);
+      infos.push(`${k.f.name}(断面図だけの図面)の元の図面 ${r.f.name} をサーバーで見つけ、一緒に読みました`);
+    }
+    // 元の図面だけを取り込んだとき: 同じフォルダの断面図だけの図面を探して付ける
+    for (const m of mains) {
+      if (m.res0.sectionOnly || !m.path) continue;
+      const z = m.res0.zuban || (zubanOf(m.f.name) || {}).zuban; if (!z) continue;
+      const more = await kidsInDir(segsOfPath(m.path), z, m.kids.map(k => k.name).concat(kids.map(k => k.f.name)));
+      more.forEach(k => { m.kids.push(k); infos.push(`${m.f.name} の断面図だけの図面 ${k.name} を同じフォルダで見つけ、一緒に読みました`); });
+    }
+    // 取り込み済みの図面に断面図を足して読み直す(枚数・備考の手直しは消える)
+    for (const t of redo) {
+      t.res = KanamonoExtract.extract(t.buf, t.fileName, t.kidBufs.map(k => k.buf));
+      try { await applyMasterLengths(t.buf, t.fileName, t.res, (r, msg) => busy(`${msg}\n${t.fileName}`, r)); } catch (e) { /* 長さは図面の寸法から読んだもの */ }
+      t.res.products.forEach(p => p.items.forEach(it => { it.n0 = it.n; }));
+      t.kids = t.kidBufs.map(k => k.name);
+      infos.push(`${t.fileName} に断面図だけの図面 ${t.kids.join('・')} を付けて読み直しました(この図面の枚数・備考の手直しは元に戻ります)`);
+    }
+    // 2. 元の図面ごとに(断面図だけの図面を付けて)取り込む
+    const total = mains.length || 1;
+    const step = (i, r, msg) => busy(`${msg}\n${i + 1}/${total}枚目 ${mains[i].f.name}`, (i + r) / total);
+    for (const [i, rd] of mains.entries()) {
+      const { f, path, buf } = rd;
       step(i, 0, 'TDFを読み込んでいます…');
       try {
-        if (state.tdfs.some(t => t.fileName === f.name && t.path === path)) { errors.push(`${f.name}: すでに取り込んでいます`); continue; }
-        const buf = await f.arrayBuffer();
-        const res = KanamonoExtract.extract(buf, f.name);
+        const res = rd.kids.length ? KanamonoExtract.extract(buf, f.name, rd.kids.map(k => k.buf)) : rd.res0;
         // 工事名が違うTDFは取り込まないので、長さ(Python)を読む前に止める(2026-11-21。以前は長さを読んでから止めていた)
         const base = state.tdfs[0];
         if (base && base.res.koji !== res.koji) { errors.push(`${f.name}: 工事名が違うため取り込みません(「${res.koji || '不明'}」。取り込み済みは「${base.res.koji}」)`); continue; }
@@ -468,7 +567,7 @@ async function importItems(items) {
         if (!res.products.length) { errors.push(`${f.name}: 製品(「製品名 符号 N台」の行)が見つかりませんでした`); continue; }
         step(i, 1, 'TDFを読み込んでいます…');
         res.products.forEach(p => p.items.forEach(it => { it.n0 = it.n; }));
-        state.tdfs.push({ id: nextId++, fileName: f.name, path: path || '', res });
+        state.tdfs.push({ id: nextId++, fileName: f.name, path: path || '', res, buf, kids: rd.kids.map(k => k.name), kidBufs: rd.kids });
         // 文言(2026-11-30 ユーザー指示「図面内の工事番号が相違(ポップアップで図番を報告)」、26-14 N2B-07 の表題欄「26-N14」)
         if (res.kojiNo && res.kojiNo !== state.kojiNo) warns.push(`${f.name}: 図面内の工事番号が相違(図番 ${res.zuban || '不明'}: 図面 ${res.kojiNo}・選んだ工事 ${state.kojiNo})`);
         res.excluded.forEach(x => excluded.add(x));
@@ -478,6 +577,7 @@ async function importItems(items) {
     }
   } finally { idle(); }
   render();
+  if (infos.length) await notice('断面図だけの図面', infos.join('\n'));
   // 除外することもある金物(サヤ管)を図面から拾えたときは「抽出しました」と出す(2026-11-20 ユーザー指示)。拾えた図面と拾えなかった図面が混ざるときは「一部の図面で」
   const msg = [];
   const exOnly = Array.from(excluded).filter(x => !included.has(x)), both = Array.from(excluded).filter(x => included.has(x));
@@ -486,9 +586,7 @@ async function importItems(items) {
   if (exOnly.length) msg.push(exOnly.join('・') + 'は対象外のため入れていません');
   if (both.length) msg.push(both.join('・') + 'は一部の図面で入れていません(図面から長さなどが読めなかったため)');
   if (msg.length) await notice('お知らせ', msg.join('\n'));
-  // 取り込めなかったTDFがあるときは、対象外の図面の説明を添える(2026-11-19 ユーザー指示。2G-07A のような断面だけの補助図面は対象外)
-  const NOTE_UNSUPPORTED = '断面だけの補助図面がある場合（a付など）は、抽出できません';
-  if (errors.length || warns.length) await notice('取り込めなかったTDF・確認が必要なこと', errors.concat(warns).join('\n') + (errors.length ? '\n\n' + NOTE_UNSUPPORTED : ''));
+  if (errors.length || warns.length) await notice('取り込めなかったTDF・確認が必要なこと', errors.concat(warns).join('\n'));
 }
 $('btn-files').addEventListener('click', pickFiles);
 $('file-input').addEventListener('change', e => { const fs = Array.from(e.target.files); e.target.value = ''; importWithNotice(fs.map(f => ({ file: f, path: '' }))); });
@@ -527,7 +625,7 @@ function render() {
   const listOrder = [];
   prods.forEach(({ t }) => { if (!listOrder.includes(t)) listOrder.push(t); });
   $('tdf-list').innerHTML = has ? '<table><tr><th>図面番号</th><th>工事名(図面)</th><th>ファイル名</th><th></th></tr>' +
-    listOrder.map(t => `<tr><td>${esc(t.res.zuban)}</td><td>${esc(t.res.koji)}</td><td title="${esc(t.path || 'リンクなし')}">${esc(t.fileName)}${t.path ? '' : '(リンクなし)'}</td><td><button type="button" class="rm-btn" data-rm="${t.id}">外す</button></td></tr>`).join('') + '</table>' : '';
+    listOrder.map(t => `<tr><td>${esc(t.res.zuban)}</td><td>${esc(t.res.koji)}</td><td title="${esc(t.path || 'リンクなし')}">${esc(t.fileName)}${(t.kids || []).length ? '<br><span class="kid-note">+ 断面図 ' + esc(t.kids.join('・')) + '</span>' : ''}${t.path ? '' : '(リンクなし)'}</td><td><button type="button" class="rm-btn" data-rm="${t.id}">外す</button></td></tr>`).join('') + '</table>' : '';
   const R = $('result');
   if (!has) { R.innerHTML = state.started ? '<div class="empty-msg">TDFを取り込むと、製品ごとの金物リストがここに出ます。<br>枚数(本数)と備考は直してからExcelに出せます。</div>' : ''; return; }
   // 重量と注文書の照合(工事ごと)。不足(注文書の合計より使う枚数が多い符号)は枚数を赤に
@@ -935,7 +1033,11 @@ async function runPlan(plan) {
       try {
         const file = await (await fileAt(root, f.segs)).getFile();
         const buf = await file.arrayBuffer();
-        const res = KanamonoExtract.extract(buf, file.name);
+        let res = KanamonoExtract.extract(buf, file.name);
+        // 同じフォルダに断面図だけの図面(図番 + A など)があれば付けて読む(2026-12-09)
+        const kz = res.zuban || (zubanOf(file.name) || {}).zuban;
+        const kids = kz && !res.sectionOnly ? await kidsInDir(f.segs.slice(0, -1), kz, []) : [];
+        if (kids.length) { res = KanamonoExtract.extract(buf, file.name, kids.map(k => k.buf)); f.kids = kids.map(k => k.name); }
         try { await applyMasterLengths(buf, file.name, res, step); } catch (e) { /* 長さは図面の寸法から読んだもの */ }
         f.fileName = file.name; f.res = res;
         f.dir = [sv.path.replace(/[\\/]+$/, '')].concat(f.segs.slice(0, -1)).join('\\');
@@ -972,7 +1074,7 @@ async function runPlan(plan) {
     // 予定の行ごとに1つの製品(同じ製品が2行あっても、Excel と同じく2つ出す。2026-11-25。以前は1つにまとまり、画面から作り直すと1行消えた)
     const res = Object.assign({}, f.res, { products: g.products.filter(gp => gp.f === f).map(gp =>
       Object.assign({}, gp.src, { ord: gp.ord, dai: gp.dai, items: gp.src.items.map(it => Object.assign({}, it, { n: it.n * gp.dai, n0: it.n * gp.dai })) })) });
-    state.tdfs.push({ id: nextId++, fileName: f.fileName, path: f.dir, res, koji: g.head.kojiNo });
+    state.tdfs.push({ id: nextId++, fileName: f.fileName, path: f.dir, res, koji: g.head.kojiNo, kids: f.kids || [] });
   }));
   const minOrd = t => Math.min(...t.res.products.map(p => p.ord));
   state.tdfs.sort((a, b) => minOrd(a) - minOrd(b));
