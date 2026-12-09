@@ -1704,6 +1704,9 @@
             var rest = h.n - others.reduce(function (a, L2) { return a + cntOf(L2); }, 0);
             if (rest > cntOf(L1)) f.unmatched = rest - f.matched.length;
           } else if (h.n > cntOf(L1)) f.unmatched = h.n - f.matched.length;
+          // デッキ受けの断面で、立面図の板に当たらない旗だけのものは、旗が多くても平面図の板の数(2026-12-09 ユーザー指示「OGDK34 = 6枚」、桜島 3G-17:
+          // DK1 平面図5か所・DK2 平面図1か所(旗は2つ)= 6)
+          else if (h.n && h.n < cntOf(L1) && !f.matched.length && /デッキ受け/.test(secInfo[L1].title.sub || '')) f.unmatched = h.n;
         });
       }
       // 旗の無い板 → 同じ板厚で旗のある場所の断面を引き継ぐ
@@ -2476,12 +2479,19 @@
             // LGS下地の C で、この製品の図にその断面の旗が無ければ、平面図では数えない(2026-12-01、26-16 EB3-3B-08: B792 に旗の無い あ断面の 150 を C 150 と数え、
             // い断面(300)を読んでいなかった)
             var flv = flagsBySec[L1], noFlagHere = shape.charAt(0) === 'C' && si.title.sub === 'LGS下地' && !(flv && flv.matched.length + flv.unmatched);
-            if (!noFlagHere) si.dims.forEach(function (len) {
+            // LGS下地の断面の溝形鋼で、平面図に LGS下地 のレイヤの線があれば、そのレイヤの線だけで数え、長さの候補に100未満の寸法も入れる
+            // (2026-12-09 ユーザー指示「R断面の LGS下地 [-75x40x5x7 = 2本(平面図を見ればわかる)」、桜島 3G-17: 平面図の 40x80 の箱2つ。
+            //  今までは別のレイヤの長さ150の線を数えて 150 1本にしていた)
+            var lgsLay = si.title.sub === 'LGS下地' ? P.layers.indexOf('LGS下地') + 1 : 0;
+            if (lgsLay && !vlines.some(function (l) { return l.lay === lgsLay && inView(v, { x: l.x, y: (l.y0 + l.y1) / 2 }); })) lgsLay = 0;
+            var lens0 = si.dims.slice();
+            if (lgsLay) (si.dimT2 || []).forEach(function (d) { var x = parseFloat(d.text); if (x < 100 && lens0.indexOf(x) < 0) lens0.push(x); });
+            if (!noFlagHere) lens0.forEach(function (len) {
               if (shape.charAt(0) === '[' && secSz.indexOf(len) >= 0) return;
               // 同じ形鋼・同じ長さをほかの断面ですでに平面図で数えていれば、この断面も数え済み(WB1-3G-06 の さ・す の [-100x50x5x7.5 295)
               if (doneShape[shape + '@' + len]) { if (doneShape[shape + '@' + len + '#cnt']) doneShape[shape + '#plan' + L1] = 1; return; }
               doneShape[shape + '@' + len] = 1;
-              var vs = vlines.filter(function (l) { return inView(v, { x: l.x, y: (l.y0 + l.y1) / 2 }) && Math.abs(l.y1 - l.y0 - len) < 0.6; }).sort(function (a, b) { return a.x - b.x; });
+              var vs = vlines.filter(function (l) { return inView(v, { x: l.x, y: (l.y0 + l.y1) / 2 }) && Math.abs(l.y1 - l.y0 - len) < 0.6 && (!lgsLay || l.lay === lgsLay); }).sort(function (a, b) { return a.x - b.x; });
               var used = new Set(), cnt = 0;
               var prs = [];
               // 組の幅は形鋼のウェブの厚さ(C-100x50x20x3.2 → 3.2、[-100x50x5x7.5 → 5)。その幅の組が1つも無い図面は今までどおり40以内
