@@ -2049,6 +2049,31 @@
           lens2.forEach(function (ln) { add(saya.size, parseFloat(ln), byLen[ln], note2); sayaCounted = true; });
           nSaya = 0; others = {};
         }
+        // 立面図に描かれていない管(2026-12-10 ユーザー指摘「-17図のさや管は5つ(H断面分が漏れているのでは？)」、桜島 3G-17 + 3G-17A):
+        // 断面図の中に「サヤ管」の書き込みがあり、その断面の旗がこの図にあれば、断面図の中にサヤ管のレイヤ以外の線で描かれた管
+        // (外径だけ離れた長さ L の縦2本)を、旗の数だけ足す。サヤ管のレイヤの管(A断面の2本)は立面図の管と同じものなので足さない
+        if (nSaya && saya.layers.length) {
+          // 断面図が大きく、見出しから2800より上に描かれることがある(H断面は約3450上)。近くに断面が無いときだけ上へ5000・横1900まで
+          var secAt = function (o) {
+            var s0 = sectionOf(o, titles); if (s0) return s0;
+            var best = null, bs = Infinity, cx = o.x + (o.text ? 18 * o.text.length : 0);
+            titles.forEach(function (s) { var dy = o.y - s.y, dx = Math.abs(cx - (s.x + s.sx) / 2); if (dy <= 0 || dy > 5000 || dx > 1900) return; var sc = dy + 2 * dx; if (sc < bs) { bs = sc; best = s; } });
+            return best;
+          };
+          titles.forEach(function (s) {
+            if (!T.some(function (t) { return t.text === 'サヤ管' && secAt(t) === s; })) return;
+            var nFlag = T.filter(function (f) { return f.text === s.letter && Math.hypot(f.x - s.x, f.y - s.y) > 50 && inView(v, f) && !sectionOf(f, titles); }).length;
+            if (!nFlag) return;
+            var vv = L.filter(function (l) { return saya.layers.indexOf(l[4]) < 0 && Math.abs(l[0] - l[2]) < 0.5 && Math.abs(Math.abs(l[3] - l[1]) - saya.len) < 0.6 && secAt({ x: l[0], y: (l[1] + l[3]) / 2 }) === s; })
+              .map(function (l) { return { p: l[0], a: Math.min(l[1], l[3]) }; });
+            var seenS = {}, nIn = 0;
+            vv.forEach(function (a) {
+              if (!vv.some(function (b2) { return Math.abs(b2.p - a.p - saya.od) < 0.6 && Math.abs(b2.a - a.a) < 0.6; })) return;
+              var k = a.p.toFixed(1) + ',' + a.a.toFixed(1); if (seenS[k]) return; seenS[k] = 1; nIn++;
+            });
+            nSaya += nIn * nFlag;
+          });
+        }
         var multi = Object.keys(others).length > 0, sNote = multi ? 'サヤ管・要確認(長さ)' : 'サヤ管';
         if (nSaya) { add(saya.size, saya.len, nSaya, sNote); sayaCounted = true; }
         Object.keys(others).forEach(function (ln) { add(saya.size, parseFloat(ln), others[ln], sNote); });
