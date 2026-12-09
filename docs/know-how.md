@@ -259,6 +259,9 @@
 - **pdf.js の pdfjsLib.getDocument は代入で差し替えられない(2026-12-07)**: モジュールの読み取り専用プロパティで、代入は黙って無視される(継承した Object.create も同じ)。試験で取り出す文字を加工するときは `Object.defineProperty(Object.create(pdfjsLib), 'getDocument', {value: …})` で包んだものを渡す。
   Before: 化けを加えた試験が全部「化けなし」と同じ結果になり気づきにくい → After: 包んだものを渡して3通り(化けなし・漢字型・英数字型)を比べられた。
 
+- **Pyodide の重い処理は Web Worker で動かす(2026-12-09、短管リスト)**: メインスレッドで `runPythonAsync` すると、Python から進み具合の JS 関数を呼んでも画面が描き直されず、進捗バーが処理の直前の値で止まって見える。Worker で Pyodide を読み、進み具合は `postMessage` で返す(図面は ArrayBuffer を transfer)。Worker を作れないときだけ従来どおり画面側で動かす。
+  Before: 毎回 25% で止まり完了と同時に閉じる → After: 25→35→…→100% と進み 100% を見せて閉じる(26-14 5節 4図面、結果は同じ)。
+
 ## ユーザーがよく出す指示(繰り返し・訂正が多いもの)
 - アプリは完全無料で実装し、URLで配布する(常に最新版)。
 - Geminiを使うときのモデル名は `gemini-3.5-flash-lite` に固定。
