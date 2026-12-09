@@ -130,7 +130,8 @@
   // 「MGR156切断流用」(別の板を切って使う。2026-11-21 WB1-3G-06 の す断面)も符号
   // 番号のあとの「MK」(めっき+K)も符号(2026-11-21、EA1-RG-01 の「GPL-25 NHG143MK」)
   // 「NG-D1」(腰折れの梁のダイアフラム。2026-11-21 ユーザー指示、EA1-RG-05)= 英字2〜5文字-英字1文字+番号
-  var RE_MARK = /^(?:KG[0-9A-Z]+|[A-Z]{2,5}-?[0-9]+(?:M[A-Z]|[A-Z]M|[A-Z])?|[A-Z]{2,5}-[A-Z][0-9]+|[A-Z]-[A-Z]{1,4}[0-9]+[A-Z]?)(?:切断流用)?$/;   // OGALR7(英字5文字。2026-11-19)・O-KZ109(1G-01)
+  // 「OGD-R19K」「OGD-G3K」(英字-英字+番号+K。2026-12-09、桜島 3G-17A の D・L断面)も符号
+  var RE_MARK = /^(?:KG[0-9A-Z]+|[A-Z]{2,5}-?[0-9]+(?:M[A-Z]|[A-Z]M|[A-Z])?|[A-Z]{2,5}-[A-Z][0-9]+|[A-Z]{2,5}-[A-Z][0-9]+K|[A-Z]-[A-Z]{1,4}[0-9]+[A-Z]?)(?:切断流用)?$/;   // OGALR7(英字5文字。2026-11-19)・O-KZ109(1G-01)
   var RE_NOT_MARK = /^(?:E?SP|EP|E?S?PJ|PD|BJ|VJ|THJ?|TS?PJ|EPJ?|PJ|DCJ|GJ|CL|BT|BTJ?B?|RB|KB|BCR|BCP|SN|SM|SS|STK|TMCP|EHB)[0-9]/;   // EHB250 = EV の梁の名前(2026-11-21、WB3-3G-12)
   var RE_SHAPE = /^([LC])-[0-9.]+x[0-9.x]+$/;           // L-50x50x6 / C-60x30x10x2.3
   var RE_CHAN = /^\[-[0-9.]+x[0-9.x]+$/;                // [-100x50x5x7.5(溝形鋼の別の書き方。断面図の表記だけで使う。2026-11-21 WB1-3G-05)
@@ -605,14 +606,55 @@
   }
 
   // ---------- メイン ----------
-  function extract(buf, fileName) {
-    var P = parse(buf), T = P.texts, L = P.lines;
+  // ---------- 断面図だけの図面(2026-12-09 ユーザー指示「A付に製品名が無い場合は断面の図面と判断」、26-xx 桜島 3G-17A) ----------
+  // = 製品の行(「製品名 符号 N台」)が無く、断面の見出し(「A SEC」など)が2つ以上ある図面(extract の sectionOnly)。キープランの製品名は製品の行ではない
+  // 付いている元の図面の図番の候補: 末尾の英字・ひらがな・カタカナ(1〜2文字)を取ったもの(3G-17A → 3G-17。A・B・C・a・b・あ・い など。ユーザー説明)
+  function parentZubanOf(zuban) {
+    var m = /^(.*?[0-9])(?:[A-Za-z]|[ぁ-ゖ]|[ァ-ヶ]){1,2}$/.exec(String(zuban || '').trim());
+    return m ? m[1] : '';
+  }
+  // 断面図だけの図面の文字と線を、元の図面の下に並べる(同じファイルの中に断面図がある図面 3G-16 などと同じ形にして読む)。
+  // 表題欄(「変更日」の行より下)・キープラン(「KEY PLAN」と通り芯の記号の範囲)・図面の枠(15000より長い線)は持ち込まない。レイヤは名前で合わせる
+  function attachSections(P, Q) {
+    var tb = Q.texts.filter(function (t) { return t.text === '変更日'; }).map(function (t) { return t.y + 200; });
+    var tbTop = tb.length ? Math.max.apply(null, tb) : -Infinity;
+    var kp = Q.texts.find(function (t) { return /^KEY ?PLAN$/i.test(t.text); }), box = null;
+    if (kp) {
+      var g = Q.texts.filter(function (t) { return /^C[XY][0-9]+$/.test(t.text) && dist(t, kp) < 6000; }).concat([kp]);
+      box = { x0: Math.min.apply(null, g.map(function (t) { return t.x; })) - 600, x1: Math.max.apply(null, g.map(function (t) { return t.x; })) + 1500,
+        y0: Math.min.apply(null, g.map(function (t) { return t.y; })) - 600, y1: Math.max.apply(null, g.map(function (t) { return t.y; })) + 800 };
+    }
+    var drop = function (x, y) { return y < tbTop || (box && x > box.x0 && x < box.x1 && y > box.y0 && y < box.y1); };
+    var lay = function (n) {
+      if (n < 1 || !Q.layers[n - 1]) return n;
+      var k = P.layers.indexOf(Q.layers[n - 1]);
+      if (k < 0) { P.layers.push(Q.layers[n - 1]); k = P.layers.length - 1; }
+      return k + 1;
+    };
+    var ys = P.lines.map(function (l) { return Math.min(l[1], l[3]); }).concat(P.texts.map(function (t) { return t.y; }));
+    var qy = Q.lines.map(function (l) { return Math.max(l[1], l[3]); }).concat(Q.texts.map(function (t) { return t.y; }));
+    var dy = Math.min.apply(null, ys) - Math.max.apply(null, qy) - 3000;
+    Q.texts.forEach(function (t) { if (!drop(t.x, t.y)) P.texts.push({ text: t.text, id: t.id, x: t.x, y: t.y + dy, lay: lay(t.lay) }); });
+    Q.lines.forEach(function (l) {
+      if (Math.hypot(l[2] - l[0], l[3] - l[1]) > 15000 || (drop(l[0], l[1]) && drop(l[2], l[3]))) return;
+      P.lines.push([l[0], l[1] + dy, l[2], l[3] + dy, lay(l[4])]);
+    });
+  }
+
+  // attach = 断面図だけの図面(ArrayBuffer)の並び。元の図面の下に並べて1枚として読む
+  function extract(buf, fileName, attach) {
+    var P = parse(buf);
+    var info = titleInfo(P.texts);   // 図番・工事名は元の図面の表題欄から
+    (attach || []).forEach(function (b) { attachSections(P, parse(b)); });
+    var T = P.texts, L = P.lines;
     // サイズの表記の全角の「×」を「x」にそろえる(2026-11-30、26-14 NM2B-02〜05: 「GPL-12×95×140」「PL-6×110×163」「P-60.5φ×3.2」を板・管として読めていなかった)
     // 「ファスナーPL-16×350」「捨てPL-12×…」も(2026-12-01、26-14 N2B-13・15・31: ABER8・ABER3・ABER15・ABER6 が漏れていた)
     T.forEach(function (t) { if (/^(G\.?PL|PL|FB|P|L|C|\[|H|BH|BT|2PL|2L|リブPL|ファスナーPL|捨てPL)-?[0-9.]+φ?×[0-9.]/.test(t.text)) t.text = t.text.replace(/×/g, 'x'); });
-    var info = titleInfo(T);
+    // 括弧付きの長さ「(L=100)」も「L=100」と同じ(2026-12-09、桜島 3G-17A の A・B断面の外装ALC下地 L-75x75x6)
+    T.forEach(function (t) { var m = /^[(（](L=[0-9.]+)[)）]$/.exec(t.text); if (m) t.text = m[1]; });
     var titles = sectionTitles(T);
     var pr = productRows(T, L);
+    var sectionOnly = !(attach || []).length && pr.rows.length === 0 && titles.length >= 2;
     // 製品の行を、図(立面図・平面図)ごとにまとめる。行の高さが近く(600以内)、横にも近い(5000以内)ものは同じ図。
     // 図の範囲: 縦 = 製品の行より上で、上の図の行まで。横 = 左右に並ぶ図の間で分け、右に断面図があればその手前まで
     var prods = pr.rows.slice().sort(function (a, b) { return b.y - a.y || a.x - b.x; });
@@ -1051,11 +1093,54 @@
       if (!a.length || a.length !== b.length) return;
       a.forEach(function (s, i) { elevLabels.push({ size: sz, mark: mk, cnt: plateCount(s.text), x: b[i].x, y: b[i].y, sx: s.x, sy: s.y }); });
     });
+    // 2026-12-09 ユーザー指摘(桜島 3G-17。立面図・平面図の中の板で漏れていたもの):
+    // ① デッキ受け: 右端の「デッキ受け / PL-9」の寸法の段の、寸法の数字のすぐ上下(300以内)の符号(OGDK35・OGDK36・OGDK51)。1つ1枚・備考 デッキ受け。
+    //    「<OGDK51>切断流用」と「7mm切断」があれば備考に「7mm切断」
+    T.filter(function (t) { return t.text === 'デッキ受け' && isLeft(t); }).forEach(function (t) {
+      var pl = T.filter(function (u) { return /^PL-[0-9.]+$/.test(u.text) && t.y - u.y > 0 && t.y - u.y < 200 && Math.abs(u.x - t.x) < 400; })[0];
+      if (!pl) return;
+      var dims = T.filter(function (u) { return /^[0-9]+(\.[0-9]+)?$/.test(u.text) && Math.abs(u.y - t.y) < 40 && u.x < t.x; });
+      T.filter(function (m) { return RE_MARK.test(m.text) && !RE_NOT_MARK.test(m.text) && !usedAt(m) && isLeft(m) && dims.some(function (d) { return Math.abs(m.x - d.x) < 100 && Math.abs(m.y - d.y) < 300; }); }).forEach(function (m) {
+        var nt = 'デッキ受け', cut = T.find(function (u) { return u.text === '<' + m.text + '>切断流用'; });
+        var mm = cut && T.find(function (u) { return /^[0-9]+mm切断$/.test(u.text) && dist(u, cut) < 400; });
+        if (cut) nt += '・' + (mm ? mm.text : '切断流用');
+        elevLabels.push({ size: pl.text, mark: m.text, cnt: 1, x: m.x, y: m.y, sx: pl.x, sy: pl.y, note: nt });
+      });
+    });
+    // ② 部材(BH-450x350x22x28)を切板で作るもの: そばの「OGD-H1FK / OGD-H1WK / OGD-H1FAK」(英字-H番号 + W・F○ + K)。W = ウェブ(板厚 = サイズの3つ目)、
+    //    F・FA = フランジ(4つ目)。フランジの符号が1つなら2枚、2つ以上なら1枚ずつ
+    (function () {
+      var bh = T.filter(function (u) { return /^BH-[0-9.]+x[0-9.]+x[0-9.]+x[0-9.]+$/.test(u.text) && isLeft(u); });
+      var ms = T.filter(function (m) { return /^[A-Z]{2,5}-[A-Z]*H[0-9]+(W|F[A-Z]?)K?$/.test(m.text) && !usedAt(m) && isLeft(m); });
+      var grp = new Map();
+      ms.forEach(function (m) {
+        var b = bh.filter(function (u) { return m.y - u.y < 400 && u.y - m.y < 400 && Math.abs(u.x - m.x) < 1500; }).sort(function (p, q) { return dist(p, m) - dist(q, m); })[0];
+        if (b) { if (!grp.has(b)) grp.set(b, []); grp.get(b).push(m); }
+      });
+      grp.forEach(function (g, b) {
+        var d = /^BH-[0-9.]+x[0-9.]+x([0-9.]+)x([0-9.]+)$/.exec(b.text);
+        var nf = g.filter(function (m) { return /(F[A-Z]?)K?$/.test(m.text) && !/WK?$/.test(m.text); }).length;
+        g.forEach(function (m) {
+          var web = /WK?$/.test(m.text);
+          elevLabels.push({ size: 'PL-' + (web ? d[1] : d[2]), mark: m.text, cnt: web || nf > 1 ? 1 : 2, x: m.x, y: m.y, sx: b.x, sy: b.y, note: b.text });
+        });
+      });
+    })();
+    // ③ スリーブ補強の板: 「2 PL-22x1036x1036」(枚数 + 空白 + 板)のそば(300以内)の符号(OGS11)。備考 スリーブ補強(そばに孔の径「φ400」があるとき)
+    T.filter(function (u) { return /^[0-9]+\s+PL-[0-9.]+(x[0-9.]+){0,2}$/.test(u.text) && isLeft(u); }).forEach(function (u) {
+      var m = T.filter(function (t) { return RE_MARK.test(t.text) && !RE_NOT_MARK.test(t.text) && !usedAt(t) && dist(t, u) < 700; }).sort(function (p, q) { return dist(p, u) - dist(q, u); })[0];
+      if (!m) return;
+      var hole = T.some(function (t) { return /φ|Φ/.test(t.text) && dist(t, u) < 400; });
+      elevLabels.push({ size: u.text.replace(/^[0-9]+\s+/, ''), mark: m.text, cnt: parseInt(u.text, 10), x: m.x, y: m.y, sx: u.x, sy: u.y, note: hole ? 'スリーブ補強' : '' });
+    });
     var outsideStrict = function (o) { return !views.some(function (v) { return o.y > v.yMin && o.y < v.yMax && o.x > v.x0 && o.x < v.x1s; }); };
     T.forEach(function (t) {
       // DK・カタカナの断面に入る文字は、図の範囲の中でも断面の文字として読む(英字1文字の断面は今までどおり)
       if (isLeft(t) && /^[A-Za-z]$/.test((sectionOf(t, titles) || {}).letter || 'A')) return;
-      var s = sectionOf(t, titles); if (!s) return;
+      var s = sectionOf(t, titles);
+      // 形鋼の表記が断面の見出しから横に離れていても(2026-12-09、桜島 3G-17A の B断面の L-75x75x6 は約1950)、引出線の先が断面図の中ならその断面
+      if (!s && (RE_SHAPE.test(t.text) || RE_CHAN.test(t.text)) && shapeAnchor(t) !== t) s = sectionOf(shapeAnchor(t), titles);
+      if (!s) return;
       var si = secInfo[s.letter];
       // 形鋼の表記は引出線の先(断面図の中)で断面を決める(2026-11-21、WB1-3G-05: あ断面の「C-75x45x15x2.3」が右の さ断面の近くに書かれていた)。
       // 溝形鋼は「[-100x50x5x7.5」の書き方も(WB1-3G-05 の さ・す断面。ユーザー指摘「長さ295の21本は [-100x50x5x7.5」)
@@ -1087,19 +1172,39 @@
         });
       });
     }
+    function obliqueFlag(t) {
+      var len = function (l) { return Math.hypot(l[2] - l[0], l[3] - l[1]); };
+      var same = function (p, q) { return Math.abs(p[0] - q[0]) < 2 && Math.abs(p[1] - q[1]) < 2; };
+      var ends = function (l) { return [[l[0], l[1]], [l[2], l[3]]]; };
+      var nl = L.filter(function (l) { return Math.hypot((l[0] + l[2]) / 2 - t.x, (l[1] + l[3]) / 2 - t.y) < 450 && len(l) < 600; });
+      var a = nl.filter(function (l) { return Math.abs(len(l) - 126) < 3; }), b = nl.filter(function (l) { return Math.abs(len(l) - 145) < 4; });
+      return a.some(function (p) { return b.some(function (q) {
+        var shared = null; ends(p).forEach(function (e) { ends(q).forEach(function (f) { if (same(e, f)) shared = e; }); });
+        if (!shared) return false;
+        var pa = ends(p).find(function (e) { return !same(e, shared); }), qa = ends(q).find(function (e) { return !same(e, shared); });
+        // 3つ目の辺 = 残りの2つの角を通る線(旗の竿の線が角の先まで伸びていてもよい)
+        var onSeg = function (r, e) { var dx = r[2] - r[0], dy = r[3] - r[1], k = Math.max(0, Math.min(1, ((e[0] - r[0]) * dx + (e[1] - r[1]) * dy) / (dx * dx + dy * dy || 1))); return Math.hypot(r[0] + k * dx - e[0], r[1] + k * dy - e[1]) < 2; };
+        // 横向きの旗(竿360が横・短い辺が縦。N1P-2 の B)は今までの読み方のまま(ここでは数えない)
+        var axis = Math.abs(p[0] - p[2]) < 0.5 || Math.abs(p[1] - p[3]) < 0.5;
+        return nl.some(function (r) { return r !== p && r !== q && onSeg(r, pa) && onSeg(r, qa) && !(axis && len(r) >= 300); });
+      }); });
+    }
     T.forEach(function (t) {
       if (isLeft(t) || !RE_SECKEY.test(t.text) || !secInfo[t.text] || titles.some(function (x) { return x.letter === t.text && Math.abs(x.y - t.y) < 10; })) return;
       // 鋼材の印「N B」「N C」「T C」(SN490B など)の B・C は断面記号ではない(2026-11-21、EA2-RG-07: C断面の「N B GPL-25」の B を入れ子の B断面と読み、NG21・NG22 を5枚にしていた)
       if (T.some(function (u) { return /^[NT]$/.test(u.text) && Math.abs(u.y - t.y) < 15 && t.x - u.x > 0 && t.x - u.x < 160; })) return;   // 120 → 160(2026-11-24、EB3-RG-01 の「N B」は 144 離れていた)
       // 製品の行の材質の印「N B」の B(2026-11-27、26-14 N2G-05: 製品 R の行の B を D断面の中の B の旗と読み、b の板を多く数えていた)は断面記号ではない
       if (pr.rows.some(function (r) { return Math.abs(r.y - t.y) < 200 && t.x > r.x - 500 && t.x < r.xr + 500; })) return;
+      // 板の表記のすぐ左の「C」(丸C = 材質 SN490C の印。2026-12-09、桜島 3G-17A ウ・エ・オ断面の「C PL-40」)は断面記号ではない
+      if (T.some(function (u) { return /^[0-9]*G?PL-/.test(u.text) && Math.abs(u.y - t.y) < 30 && u.x - t.x > 0 && u.x - t.x < 200; })) return;
       var best = null, bs = Infinity, cx = t.x + 18 * t.text.length, rf = rightFlag(t);
       // 上へ3500までに無ければ5000まで(2026-11-27、26-14 N2G-19: C断面の大きな詳細図の中の b・E・c・d の旗は見出しから約4500上)
-      [3500, 5000].forEach(function (lim) {
-        if (best) return;
+      // それでも無く、右向きの旗(竿が文字の左)なら上3500・横2300まで(2026-12-09、桜島 3G-17A: 大きな H断面の左端に縦に並ぶ ウ・エ・エ・オ の旗は見出しから横に約2050)
+      [[3500, 1900], [5000, 1900], [3500, 2300]].forEach(function (lim) {
+        if (best || (lim[1] > 1900 && !rf)) return;
         titles.forEach(function (s) {
           var c = (s.x + s.sx) / 2, dy = t.y - s.y, dx = Math.abs(cx - c);
-          if (dy <= 0 || dy > lim || dx > 1900 || s.letter === t.text || (rf && c < t.x)) return;
+          if (dy <= 0 || dy > lim[0] || dx > lim[1] || s.letter === t.text || (rf && c < t.x)) return;
           var sc = dy + 2 * dx;
           if (sc < bs) { bs = sc; best = s; }
         });
@@ -1356,6 +1461,7 @@
     T.forEach(function (t) { var m = RE_FB.exec(t.text); if (m) { var k = m[1] + 'x' + m[2] + 'x' + m[3]; if (!fbDims.some(function (f) { return f.key === k; })) fbDims.push({ key: k, t: m[1], w: parseFloat(m[2]), l: parseFloat(m[3]) }); } });
 
     var result = { fileName: fileName || '', koji: info.koji, kojiNo: info.kojiNo, zuban: info.zuban, products: [], excluded: [], included: [], warnings: [] };
+    if (sectionOnly) { result.sectionOnly = true; result.parentZuban = parentZubanOf(info.zuban); }
 
     views.forEach(function (v) {
       var items = {};   // key → {size, name, n, notes:Set}
@@ -1396,6 +1502,20 @@
           if (Math.abs(a.y - b.y - depth) < 1.5 && Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0) > 2000) { elev = { top: a.y, bot: b.y, x0: Math.max(a.x0, b.x0), x1: Math.min(a.x1, b.x1) }; break; }
         }
       }
+      // フランジの線が途中で切れている梁(2026-12-09、桜島 3G-17: 斜めの小梁の取り合いで下フランジの線が切れ、右の旗 H・J・K・R・DK2 を梁の外としていた):
+      // 上下どちらかのフランジの線が、同じ高さで間隔1500以内に続いていれば、そこまでを梁とする。
+      // 製品の長さが分かり、見つけた梁がそれより1000以上短いときだけ。広げるのは製品の長さの分まで(WB3-3G-12 の EV の拡大図の旗は数えないまま)
+      if (elev && length && elev.x1 - elev.x0 < length - 1000) {
+        [elev.top, elev.bot].forEach(function (fy) {
+          var segs = hlines.filter(function (h) { return Math.abs(h.y - fy) < 1 && inView(v, { x: (h.x0 + h.x1) / 2, y: h.y }); }).sort(function (p, q) { return p.x0 - q.x0; });
+          var c = segs.find(function (h) { return h.x0 <= elev.x0 + 1 && h.x1 >= elev.x0 + 1; });
+          if (!c) return;
+          var x0 = c.x0, x1 = c.x1, grown = true;
+          while (grown) { grown = false; segs.forEach(function (h) { if (h.x0 <= x1 + 1500 && h.x1 > x1) { x1 = h.x1; grown = true; } if (h.x1 >= x0 - 1500 && h.x0 < x0) { x0 = h.x0; grown = true; } }); }
+          x0 = Math.max(x0, elev.x1 - length - 50); x1 = Math.min(x1, elev.x0 + length + 50);
+          elev.x0e = Math.min(elev.x0e === undefined ? Infinity : elev.x0e, x0); elev.x1e = Math.max(elev.x1e === undefined ? -Infinity : elev.x1e, x1);
+        });
+      }
       // 立面図の梁が見つからない(傾いた梁など)ときは、旗の数×断面の表記の数で数える(お知らせは出さない。2026-11-19)
 
       // 立面図で、梁の中に描かれた板(縦線の組。間隔=板厚)
@@ -1435,7 +1555,7 @@
         if (fx === null) return;
         normalFlag[t.text] = 1;
         // 梁の長さの外の旗(拡大図の旗)は数えない(2026-11-21、WB3-3G-12: EV の拡大図にも旗 G・H があり、2倍に数えていた)
-        if (elev && (fx < elev.x0 - 500 || fx > elev.x1 + 500)) return;
+        if (elev && (fx < Math.min(elev.x0, elev.x0e === undefined ? Infinity : elev.x0e) - 500 || fx > Math.max(elev.x1, elev.x1e === undefined ? -Infinity : elev.x1e) + 500)) return;
         var si = secInfo[t.text];
         flagsBySec[t.text] = flagsBySec[t.text] || { matched: [], unmatched: 0 };
         var hit = null;
@@ -1499,7 +1619,7 @@
             planV.forEach(function (b) {
               if (b.x - a.x < tt - 0.3 || b.x - a.x > tt + 0.3 || Math.abs(a.y0 - b.y0) > 0.5 || Math.abs(a.y1 - b.y1) > 0.5) return;
               var k = a.x.toFixed(1) + '|' + a.y0.toFixed(0); if (seen[k]) return; seen[k] = 1;
-              out.push({ x: (a.x + b.x) / 2, len: a.y1 - a.y0, y0: a.y0 });
+              out.push({ x: (a.x + b.x) / 2, len: a.y1 - a.y0, y0: a.y0, lay: a.lay === b.lay ? a.lay : -1 });
             });
           });
           return out;
@@ -1552,6 +1672,12 @@
               var webOk = function (q) { return tw && si.dims.some(function (d) { return Math.abs(q.len - (d - tw / 2)) <= 1; }); };
               near = ps.filter(function (q) { return Math.abs(q.x - lf.fx) <= 500 && webOk(q); }).sort(function (a, b) { return Math.abs(a.x - lf.fx) - Math.abs(b.x - lf.fx); })[0];
             }
+            // デッキ受けの断面で、断面図の寸法と長さの合う組が無いとき(2026-12-09 ユーザー指示「3G-18 の OGDK38 は6か所」、桜島 3G-18: 平面図のリブは
+            // 長さ249、断面図の寸法は 200・275): デッキ受けのレイヤの、板厚だけ離れた組。旗に一番近い組と同じ長さ・高さのものを数える
+            if (!near && !flagsBySec[lf.L1].matched.length && /デッキ受け/.test(si.title.sub || '')) {
+              near = ps.filter(function (q) { return q.lay > 0 && /デッキ受け/.test(P.layers[q.lay - 1] || '') && Math.abs(q.x - lf.fx) <= 3000; }).sort(function (a, b) { return Math.abs(a.x - lf.fx) - Math.abs(b.x - lf.fx); })[0];
+              if (near) ps = ps.filter(function (q) { return q.lay === near.lay; });
+            }
             if (!near) return false;
             var grp = ps.filter(function (q) { return Math.abs(q.len - near.len) <= 0.5 && Math.abs(q.y0 - near.y0) <= 1; });
             // 立面図の板に当たった旗の断面(コン止めは除く=EA1-3B-03)は、平面図の同じ板の組のそば(500以内)に、同じ板厚の別の断面の旗があれば数え直さない
@@ -1584,6 +1710,9 @@
             var rest = h.n - others.reduce(function (a, L2) { return a + cntOf(L2); }, 0);
             if (rest > cntOf(L1)) f.unmatched = rest - f.matched.length;
           } else if (h.n > cntOf(L1)) f.unmatched = h.n - f.matched.length;
+          // デッキ受けの断面で、立面図の板に当たらない旗だけのものは、旗が多くても平面図の板の数(2026-12-09 ユーザー指示「OGDK34 = 6枚」、桜島 3G-17:
+          // DK1 平面図5か所・DK2 平面図1か所(旗は2つ)= 6)
+          else if (h.n && h.n < cntOf(L1) && !f.matched.length && /デッキ受け/.test(secInfo[L1].title.sub || '')) f.unmatched = h.n;
         });
       }
       // 旗の無い板 → 同じ板厚で旗のある場所の断面を引き継ぐ
@@ -1727,7 +1856,8 @@
         if (depth > 5) return;
         // 自分の符号付きの板が1つも無い断面(継手の断面)の中の入れ子の旗で、入れ子の断面に符号付きの板があるもの(2026-11-27 ユーザー指摘、26-14 N2G-05:
         // B断面(小梁の継手。間仕切用捨てPL の C-100 だけ)の中の b の旗が塞ぎPL の b断面を指していて食い違う。本当は d の旗と思われる)は、備考に「図面の断面？？」
-        var parentNoPl = !Object.keys(secInfo[L1].plates).some(function (m) { return m; });
+        // 入れ子の旗が3つ以上ある大きな詳細図の断面(2026-12-09、桜島 3G-17A の H断面: 柱と梁の取り合いの中に ウ・エ・エ・オ)は除く
+        var parentNoPl = !Object.keys(secInfo[L1].plates).some(function (m) { return m; }) && secInfo[L1].nested.length < 3;
         secInfo[L1].nested.forEach(function (N) { addSecPlatesOnce([N], cnt, parentNoPl && Object.keys(secInfo[N].plates).some(function (m) { return m; })); addNested(N, cnt, depth + 1); });
       }
       Object.keys(secInfo).forEach(function (L1) { if (secCount[L1]) addNested(L1, secCount[L1], 0); });
@@ -1763,6 +1893,10 @@
           var si = secInfo[L1];
           if (flagsBySec[L1] || !Object.keys(si.plates).length) return;
           if (Object.keys(secInfo).some(function (L2) { return secInfo[L2].nested.indexOf(L1) >= 0; })) return;
+          // 斜めに描かれた旗(2026-12-09、桜島 3G-17: 平面図の斜めの外装ALC下地の M・N、斜めの小梁の L): 文字のそば(450以内)の、
+          // 長さ126と145の辺が角を共有する三角。旗1つずつ数える(立面図の場所は決めない)。今まではお知らせも無く板が漏れていた
+          var nObl = T.filter(function (u) { return u.text === L1 && isLeft(u) && flagLineX(u) === null && obliqueFlag(u); }).length;
+          if (nObl) { addSecPlatesOnce([L1], nObl); return; }
           if (T.some(function (u) { return u.text === L1 && isLeft(u) && RE_SECKEY.test(u.text); })) return;   // 図の中に記号はある(旗の形でないだけ)
           // 立面図の外の別の小さな図の上に旗があれば、旗の数だけ(図面NG にしない)(2026-11-27 ユーザー指示、26-14 N2G-13: 小梁の取り付きの図の上の旗 L・M・a)
           var nOut = T.filter(function (u) { return u.text === L1 && !titles.some(function (x) { return x.letter === L1 && Math.abs(x.y - u.y) < 10 && Math.abs(x.x - u.x) < 10; }) && flagLineX(u) !== null; }).length;
@@ -2059,6 +2193,41 @@
         add(lb.size, lb.mark, c, nt);
       });   // lb.note = 継手・マーク漏れ(2026-11-27)
 
+      // 平面図の仕口の上の外装ALC下地(2026-12-09 ユーザー指示、桜島 3G-17: CSb596 仕口上(M断面)= 171、CSb582 仕口上(N断面)= 242 の計2本。スタッドは [150 1本につき1本):
+      // 「外装ALC下地 [150」の書き込みと同じ行(上下60以内)で左1500以内の一番近い寸法 = 長さ。サイズ = そばの断面の旗(1500以内)の断面の「[-150…」の表記。
+      // そば(800以内)の「1-16φ h=110」= スタッド(本数 = 先頭の数)
+      T.filter(function (t) { return /^\[[0-9]+$/.test(t.text) && inView(v, t) && T.some(function (u) { return /ALC下地$/.test(u.text) && Math.abs(u.y - t.y) < 60 && t.x - u.x > 0 && t.x - u.x < 300; }); }).forEach(function (t) {
+        var d = T.filter(function (u) { return /^[0-9]+(\.[0-9]+)?$/.test(u.text) && Math.abs(u.y - t.y) < 60 && t.x - u.x > 0 && t.x - u.x < 1500; }).sort(function (a, b) { return Math.abs(a.y - t.y) - Math.abs(b.y - t.y); })[0];
+        if (!d) return;
+        var w = t.text.slice(1), shp = null;
+        T.filter(function (f) { return RE_SECKEY.test(f.text) && secInfo[f.text] && inView(v, f) && dist(f, t) < 1500; }).sort(function (a, b) { return dist(a, t) - dist(b, t); }).some(function (f) {
+          shp = secInfo[f.text].shapes.filter(function (x) { return x.indexOf('[-' + w + 'x') === 0; })[0] || null; return !!shp;
+        });
+        if (!shp) return;
+        add(shp, parseFloat(d.text), 1, '外装ALC下地');
+        var st = T.filter(function (u) { return /^[0-9]+-[0-9.]+φ\s*[hH]=[0-9.]+$/.test(u.text) && dist(u, t) < 800 && T.some(function (k) { return /^スタッド$/.test(k.text) && dist(k, u) < 400; }); }).sort(function (a, b) { return dist(a, t) - dist(b, t); })[0];
+        if (st) { var sm = /^([0-9]+)-([0-9.]+)φ\s*[hH]=([0-9.]+)$/.exec(st.text); add('スタッド ' + sm[2] + 'φ', parseFloat(sm[3]), parseInt(sm[1], 10), 'スタッド'); }
+      });
+      // デッキ受けの FB(2026-12-09 ユーザー指示「デッキ受けFB 6本」、桜島 3G-17): デッキ受けのレイヤの「FB-6x50」(長さの無い表記)の下線の端から出る引出線の先が、
+      // 同じレイヤの縦線(FB の箱)の端に当たるもの1本ずつ。長さ = その縦線の長さ(240・300)。先が矢印(ア の図)のものは数えない
+      T.filter(function (t) { return /^FB-[0-9.]+x[0-9.]+$/.test(t.text) && inView(v, t) && /デッキ受け/.test(P.layers[t.lay - 1] || ''); }).forEach(function (t) {
+        var ul = L.find(function (l) { return Math.abs(l[1] - l[3]) < 0.5 && Math.abs(l[1] - t.y) < 20 && Math.abs(l[0] - l[2]) > 300 && (Math.abs(Math.max(l[0], l[2]) - t.x) < 20 || Math.abs(Math.min(l[0], l[2]) - t.x) < 20); });
+        if (!ul) return;
+        var ends = [[ul[0], ul[1]], [ul[2], ul[3]]], lens = {};
+        L.forEach(function (l) {
+          if (l === ul || Math.abs(l[1] - l[3]) < 5) return;
+          var pe = [[l[0], l[1]], [l[2], l[3]]], k = pe.findIndex(function (f) { return ends.some(function (e) { return Math.hypot(e[0] - f[0], e[1] - f[1]) < 3; }); });
+          if (k < 0) return;
+          var e = pe[1 - k];
+          var box = L.filter(function (b) { return b[4] === t.lay && Math.abs(b[0] - b[2]) < 0.5 && Math.abs(b[0] - e[0]) < 1 && Math.abs(b[1] - b[3]) > 50 && (Math.abs(b[1] - e[1]) < 5 || Math.abs(b[3] - e[1]) < 5); })
+            .sort(function (p, q) { return Math.abs(p[1] - p[3]) - Math.abs(q[1] - q[3]); })[0];
+          if (!box) return;
+          var ln = Math.round(Math.abs(box[1] - box[3]) * 10) / 10;
+          lens[ln] = (lens[ln] || 0) + 1;
+        });
+        Object.keys(lens).forEach(function (ln) { add(t.text, parseFloat(ln), lens[ln], 'デッキ受け'); });
+      });
+
       // FB: 表記の寸法の□(長さ×幅)を数える。梁が傾いていると□も傾くので、向きを問わず「長さLの平行な2本の線が幅Wだけ離れている」組を数える
       fbDims.forEach(function (fb) {
         var ls = L.filter(function (l) { return Math.abs(Math.hypot(l[2] - l[0], l[3] - l[1]) - fb.l) < 0.6 && inView(v, { x: (l[0] + l[2]) / 2, y: (l[1] + l[3]) / 2 }); });
@@ -2331,12 +2500,19 @@
             // LGS下地の C で、この製品の図にその断面の旗が無ければ、平面図では数えない(2026-12-01、26-16 EB3-3B-08: B792 に旗の無い あ断面の 150 を C 150 と数え、
             // い断面(300)を読んでいなかった)
             var flv = flagsBySec[L1], noFlagHere = shape.charAt(0) === 'C' && si.title.sub === 'LGS下地' && !(flv && flv.matched.length + flv.unmatched);
-            if (!noFlagHere) si.dims.forEach(function (len) {
+            // LGS下地の断面の溝形鋼で、平面図に LGS下地 のレイヤの線があれば、そのレイヤの線だけで数え、長さの候補に100未満の寸法も入れる
+            // (2026-12-09 ユーザー指示「R断面の LGS下地 [-75x40x5x7 = 2本(平面図を見ればわかる)」、桜島 3G-17: 平面図の 40x80 の箱2つ。
+            //  今までは別のレイヤの長さ150の線を数えて 150 1本にしていた)
+            var lgsLay = si.title.sub === 'LGS下地' ? P.layers.indexOf('LGS下地') + 1 : 0;
+            if (lgsLay && !vlines.some(function (l) { return l.lay === lgsLay && inView(v, { x: l.x, y: (l.y0 + l.y1) / 2 }); })) lgsLay = 0;
+            var lens0 = si.dims.slice();
+            if (lgsLay) (si.dimT2 || []).forEach(function (d) { var x = parseFloat(d.text); if (x < 100 && lens0.indexOf(x) < 0) lens0.push(x); });
+            if (!noFlagHere) lens0.forEach(function (len) {
               if (shape.charAt(0) === '[' && secSz.indexOf(len) >= 0) return;
               // 同じ形鋼・同じ長さをほかの断面ですでに平面図で数えていれば、この断面も数え済み(WB1-3G-06 の さ・す の [-100x50x5x7.5 295)
               if (doneShape[shape + '@' + len]) { if (doneShape[shape + '@' + len + '#cnt']) doneShape[shape + '#plan' + L1] = 1; return; }
               doneShape[shape + '@' + len] = 1;
-              var vs = vlines.filter(function (l) { return inView(v, { x: l.x, y: (l.y0 + l.y1) / 2 }) && Math.abs(l.y1 - l.y0 - len) < 0.6; }).sort(function (a, b) { return a.x - b.x; });
+              var vs = vlines.filter(function (l) { return inView(v, { x: l.x, y: (l.y0 + l.y1) / 2 }) && Math.abs(l.y1 - l.y0 - len) < 0.6 && (!lgsLay || l.lay === lgsLay); }).sort(function (a, b) { return a.x - b.x; });
               var used = new Set(), cnt = 0;
               var prs = [];
               // 組の幅は形鋼のウェブの厚さ(C-100x50x20x3.2 → 3.2、[-100x50x5x7.5 → 5)。その幅の組が1つも無い図面は今までどおり40以内
@@ -2607,16 +2783,19 @@
       }
       // 断面図の形鋼の表記の右下か左下(横900以内・下150以内)に「L=255」があり、まだ拾っていない形鋼(2026-11-30、26-14 NM2B-03・04 の a断面(ALC下地)
       // 「[-150x75x6.5x10 ── L=255」): 長さ = L、本数 = その断面の場所の数(旗の数。ALC下地 で平面図に同じ下地が並ぶときはその数。N10 5本・N13 3本)
+      var lqDone = {};   // この読み方で入れた形鋼(ほかの断面の同じ形鋼も足す。2026-12-09、桜島 3G-17A の A・B断面の L-75x75x6 各1)
       Object.keys(flagsBySec).forEach(function (L1) {
         var si = secInfo[L1]; if (!si) return;
         Array.from(new Set(si.shapes)).forEach(function (shp) {
-          if (Object.keys(items).some(function (k) { return items[k].size === shp; })) return;
-          var lb = T.filter(function (t) { return t.text === shp && (sectionOf(t, titles) || {}).letter === L1; })[0]; if (!lb) return;
+          if (!lqDone[shp] && Object.keys(items).some(function (k) { return items[k].size === shp; })) return;
+          var lb = T.filter(function (t) { return t.text === shp && ((sectionOf(t, titles) || sectionOf(shapeAnchor(t), titles)) || {}).letter === L1; })[0]; if (!lb) return;
           var lq = T.filter(function (u) { return /^L=[0-9.]+$/.test(u.text) && Math.abs(u.x - lb.x) <= 900 && u.x !== lb.x && lb.y - u.y >= 0 && lb.y - u.y <= 150; })[0];   // 表記の右下か左下(NM2B-06 は左下の L=154)
           if (!lq) return;
           var f = flagsBySec[L1], n = f.matched.length + f.unmatched, ap = si.title.sub === 'ALC下地' ? alcPlanOf(L1) : null;
           if (ap && ap.n > n) n = ap.n;
-          if (n) add(shp, parseFloat(lq.text.slice(2)), n, si.title.sub || '');
+          // 備考: 断面の副題。無ければ表記のそば(900以内)の「外装ALC下地」(2026-12-09、桜島 3G-17A の A・B断面)
+          var alcW = !si.title.sub && T.filter(function (u) { return /ALC下地$/.test(u.text) && dist(u, lb) < 900; })[0];
+          if (n) { add(shp, parseFloat(lq.text.slice(2)), n, si.title.sub || (alcW ? alcW.text : '')); lqDone[shp] = 1; }
         });
       });
       // 英字の断面(副題 袖壁取合)の山形鋼で、図の中に「袖壁取合 / L-150x150x12」と書いた寸法の列が 3つの数字(梁の端から・山形鋼・梁の端まで)のもの
@@ -3684,7 +3863,7 @@
     return cmpNat(a.name, b.name);
   }
 
-  var api = { parse: parse, extract: extract, kindOf: kindOf, cmpItem: cmpItem, cmpNat: cmpNat };
+  var api = { parse: parse, extract: extract, parentZubanOf: parentZubanOf, kindOf: kindOf, cmpItem: cmpItem, cmpNat: cmpNat };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.KanamonoExtract = api;
 })(typeof window !== 'undefined' ? window : this);
