@@ -209,14 +209,22 @@
       res.rows.forEach(function (r) { r.運送業者 = L.canonCarrier(r.運送業者, S.pairs); }); // 登録済みの運送業者は、その書き方にそろえる(「ロジステイクス」→「ロジスティクス」など)
       card.res = res; card.warnings = res.warnings;
       var recs = await recsP; // 取れなかったときは null: 再取込のチェックを省く
-      if (recs && L.alreadyImported(res, recs)) { // 既に取り込んだ内容と全く同じ: 取込をやめる
-        S.cards = S.cards.filter(function (c) { return c !== card; }); card.el.remove(); if (card.url) URL.revokeObjectURL(card.url); syncDrop();
-        noticeDialog('同じ内容のものです。取込をキャンセルしました');
-        return;
+      var fixMode = false;
+      if (recs && L.alreadyImported(res, recs)) { // 既に取り込んだ内容と全く同じ
+        // 「訂正」「変更」の印があるFAX(区分=変更)は、手書きの訂正(取消線の上に書き足した数字など)をGeminiが読めず、元の内容のまま読むことがある(2026-12-09 実測)。
+        // はじかずに、変更として開いて人が直せるようにする(ユーザー指示)。印の無いFAXは、今まで通り取込をやめる。
+        if (res.kind !== '変更' || !await confirmDialog('読み取った内容が、取込一覧の記録と同じです。',
+          'このFAXには「訂正」「変更」の印があります。手書きの訂正(取消線の上に書き足した数字など)を読み取れていない可能性があります。\n変更として開くと、訂正された項目を「今回」の行で直して反映できます。', '変更として開いて直す')) {
+          S.cards = S.cards.filter(function (c) { return c !== card; }); card.el.remove(); if (card.url) URL.revokeObjectURL(card.url); syncDrop();
+          if (res.kind !== '変更') noticeDialog('同じ内容のものです。取込をキャンセルしました');
+          return;
+        }
+        fixMode = true;
       }
       if (recs) card.records = recs.slice(0, 500);
       if (S.reloadP) await S.reloadP; // 直前の記録・保存の読み直しが終わってから照合する
-      var g = L.guessKind(res, recs); // 「再」の印が無い変更の再送は「変更」、当てはまる記録が無い「変更」は「新規」と、取込一覧から判断する
+      var g = fixMode ? { kind: '変更', reason: '' } : L.guessKind(res, recs); // 「再」の印が無い変更の再送は「変更」、当てはまる記録が無い「変更」は「新規」と、取込一覧から判断する
+      if (fixMode) card.warnings = card.warnings.concat(['読み取った内容が取込一覧の記録と同じです。FAXの原本で訂正された項目(手書きの数字など)を確かめ、「今回」の行で直してください。直すと、対応が「この記録を「変更前」にして…」に切り替わります。']);
       if (g.rows) res.rows = g.rows; // 取消線の読み誤りを直した行
       if (g.reason) card.warnings = card.warnings.concat([g.reason + '違うときは「このFAXは」で選び直してください。']);
       if (g.kind === '新規') { // 手配業者・積日・卸日がすべて同じ記録があれば、変更か台数の追加かを選ばせる(2026-12-01、ユーザー指示)
@@ -664,6 +672,10 @@
           inp.addEventListener('change', function () {
             var v = normField(f[0], inp.value); inp.value = v; row[f[0]] = v;
             td.className = recRow && f[0] !== '備考' && L.fieldDiffers(f[0], v, recRow[f[0]]) ? 'chg' : '';
+            // 「記録と同じ(変更なし)」の行を手で直して記録と違う内容にしたら、対応を「変更前→変更後」に切り替える(手書きの訂正を読めなかったFAX。2026-12-09、ユーザー指示)
+            if (it.same && it.action === 'skip' && recRow && FIELDS.some(function (g) { return g[0] !== '備考' && L.fieldDiffers(g[0], row[g[0]], recRow[g[0]]); })) {
+              it.same = false; it.action = 'apply'; evalCard(card); renderCard(card); return;
+            }
             evalCard(card); renderFindings(card); renderFoot(card);
           });
           cells2.push(td);
