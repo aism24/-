@@ -4,7 +4,7 @@
 #     files      {ファイル名: パス}  選んだ大組図 TDF(2C-01　….tdf と 2C-01A　….tdf)
 #     orders_csv 注文書キャッシュ <工事番号>.csv の中身(先頭3列 = ファイル名・置き場所・ファイル更新日時、その後に手配書CSVの列)
 #     setsu      手配書CSVの「節」列と同じ書き方(例 "2節")。省略時は図番の頭の数字から(2C → 2節)
-import os, re, sys, csv, io, json, math, collections, unicodedata
+import os, re, sys, csv, io, json, math, bisect, collections, unicodedata
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import tdf_binary as tb
 import plate
@@ -18,17 +18,38 @@ def _num(s):
     return re.fullmatch(r"\d+(\.\d+)?", s) is not None
 
 
+_TDF_CACHE = {}   # {ファイル名: (中身のバイト列, 読んだ図面, 文字の一覧)}。続けて取り込んだとき、前と同じ中身の図面は読み直さない(2026-12-09)
+
+
 class _Loader:
     def __init__(self, files):
         self.files, self.mem = files, {}
+        # 今回選ばれていない図面は捨てる(覚えておくのは今の取り込みの図面だけ)
+        for k in [k for k in _TDF_CACHE if k not in files]:
+            del _TDF_CACHE[k]
+
+    def _cached(self, name):
+        with open(self.files[name], "rb") as fp:
+            raw = fp.read()
+        c = _TDF_CACHE.get(name)
+        if c is None or c[0] != raw:
+            t = tb.load(self.files[name])
+            c = _TDF_CACHE[name] = (raw, t, self._texts(t))
+        return c
 
     def load(self, name):
         if name not in self.mem:
-            self.mem[name] = tb.load(self.files[name])
+            c = self._cached(name)
+            self.mem[name], self.mem[("texts", name)] = c[1], c[2]
         return self.mem[name]
 
     def texts(self, name):
-        t = self.load(name)
+        self.load(name)
+        return self.mem[("texts", name)]
+
+    @staticmethod
+    def _texts(t):
+        """図面の文字の一覧 [(文字, x, y, 向き, 高さ)]。図面1枚につき1回だけ作る"""
         out = []
         for r in t.texts:
             s = t.resolve_text(r)
@@ -366,7 +387,7 @@ def _seam_rhombus(t, T, x0, y0):
 def material_of(L, f, T, size_rec, table=None):
     """柱サイズの文字の左にある材質の印を読む。戻り値 (材質 or None, 印の説明)。table はBH用の表(省略時は角形の表)"""
     table = table or MATERIAL
-    s, sx, sy = size_rec[0], size_rec[1], size_rec[2]
+    sx, sy = size_rec[1], size_rec[2]
     mk = sorted([a for a in T if 1 <= len(a[0]) <= 2 and -200 < a[1] - sx < 0 and abs(a[2] - sy) < 30], key=lambda a: sx - a[1])
     if not mk:
         return None, "印なし"
@@ -598,17 +619,27 @@ def _leader_targets(L, f):
     for _, pts in t.polylines:
         segs += [(a[0], a[1], b[0], b[1]) for a, b in zip(pts, pts[1:])]
     out = {}
+    hsegs = [g for g in segs if abs(g[1] - g[3]) < 1]
+    vsegs = [h for h in segs if abs(h[1] - h[3]) >= 20]   # 引き出し線になりうる線(横線は使わない)
+    grid = collections.defaultdict(list)
+    for k, h in enumerate(vsegs):
+        for px, py in ((h[0], h[1]), (h[2], h[3])):
+            grid[(int(px // 3), int(py // 3))].append(k)
     for a in L.texts(f):
         s, x, y = a[0], a[1], a[2]
         if not (s.startswith("□-") or re.match(r"H-\d", s)):   # H形鋼の柱の表記も(26-14 N棟5節 塔屋の短管を指す H-300。2026-12-09)
             continue
-        ul = [g for g in segs if abs(g[1] - g[3]) < 1 and abs(g[1] - (y - 15)) < 8 and min(g[0], g[2]) - 1 < x < max(g[0], g[2]) + 1]
+        ul = [g for g in hsegs if abs(g[1] - (y - 15)) < 8 and min(g[0], g[2]) - 1 < x < max(g[0], g[2]) + 1]
         for g in ul:
             ends = ((min(g[0], g[2]), g[1]), (max(g[0], g[2]), g[1]))
             hit = None
-            for h in segs:
-                if h is g or abs(h[1] - h[3]) < 20:
-                    continue
+            near = set()
+            for ex, ey in ends:
+                for gx in range(int(ex // 3) - 1, int(ex // 3) + 2):
+                    for gy in range(int(ey // 3) - 1, int(ey // 3) + 2):
+                        near.update(grid.get((gx, gy), ()))
+            for k in sorted(near):   # 元の順番(最後に当たったものを使うのも同じ)
+                h = vsegs[k]
                 for (px, py), (qx, qy) in (((h[0], h[1]), (h[2], h[3])), ((h[2], h[3]), (h[0], h[1]))):
                     if any(abs(px - ex) < 3 and abs(py - ey) < 3 for ex, ey in ends):
                         hit = (qx, qy)
@@ -804,10 +835,19 @@ def _split_parts(nz, chain_all, bz, t, T, fx, TOL=60, lx=None, dep6=False, pls=N
     hl_ = [(l.y1, min(l.x1, l.x2), max(l.x1, l.x2)) for l in t.lines
            if abs(l.y1 - l.y2) < 0.5 and abs(l.x2 - l.x1) > 100 and fx - 500 < min(l.x1, l.x2) < fx + 16000] if fc else []
 
+    hl_.sort()
+    hy_ = [h[0] for h in hl_]
+    fmemo = {}
+
     def _flange(d, a_, b_):   # 梁のフランジの線(せい d だけ離れた横線の組)が、板 a_ の下面〜板 b_+1 の上面の内側(端から 0〜60)にあるか
-        lo_f, hi_f = fc[a_][0], fc[b_ + 1][1]
-        return any(abs(u[0] - w[0] - d) < 0.6 and min(u[2], w[2]) - max(u[1], w[1]) > 50 and 0 <= hi_f - u[0] <= 60 and 0 <= w[0] - lo_f <= 60
-                   for u in hl_ for w in hl_)
+        k_ = (d, a_, b_)
+        if k_ not in fmemo:
+            lo_f, hi_f = fc[a_][0], fc[b_ + 1][1]
+            us = hl_[bisect.bisect_left(hy_, hi_f - 60):bisect.bisect_right(hy_, hi_f)]
+            ws = hl_[bisect.bisect_left(hy_, lo_f):bisect.bisect_right(hy_, lo_f + 60)]
+            fmemo[k_] = any(abs(u[0] - w[0] - d) < 0.6 and min(u[2], w[2]) - max(u[1], w[1]) > 50 and 0 <= hi_f - u[0] <= 60 and 0 <= w[0] - lo_f <= 60
+                            for u in us for w in ws)
+        return fmemo[k_]
     for a_ in (range(len(ch)) if (lx is not None and lx > fx) or dep6 else []):
         for b_ in range(a_, len(ch)):
             lo = ch[a_][1][0] - ch[a_][1][1] / 2
@@ -1286,7 +1326,7 @@ def extract(L, Z, full, sec, order_rows, progress=None):
                 for y, s in allz:
                     m_, t_ = secmark[s][0], secmark[s][1] or TMAP.get(secmark[s][0])
                     lo_y = _inner_face(L.load(f), y, t_, fx) if fc and t_ and _isinner(m_) else None
-                    below = sum(1 for y2, s2 in zone if y2 < y)
+                    below = sum(1 for y2, _ in zone if y2 < y)
                     inner_at.append([round(lo_y - fc[below - 1][1], 1), round(fc[-1][1] - lo_y, 1), round(fc[below][0] - lo_y - t_, 1)]
                                     if lo_y is not None and 0 < below < len(fc) else None)
                 inner_at = inner_at[::-1]
@@ -1588,7 +1628,7 @@ def koji_of(T):
                 c.append(min(up, key=lambda a: a[2] - y)[0] + s)
     if c:
         return max(c, key=len)
-    for s0, kx, ky, r0, h0 in T:
+    for s0, kx, ky, *_ in T:
         if s0 != "工" or not any(s == "事" and 0 < x - kx < 200 and abs(y - ky) < 5 for s, x, y, r, h in T):
             continue
         if any(s == "番" and 0 < x - kx < 400 and abs(y - ky) < 5 for s, x, y, r, h in T):   # 「工事番号」の欄は使わない(26-14)
@@ -1642,9 +1682,9 @@ def cautions(L, full, blocks, ver):
                      f"  {a} を使っている所:"]
             for bl in sorted(blocks, key=lambda x: (x["dwg"], x["fl"])):
                 secs = bl.get("plate_secs") or [""] * len(bl["plates"])
-                hit = [sc for (m_, t__), sc in zip(bl["plates"], secs) if m_ == a]
+                hit = [sc for (m_, _), sc in zip(bl["plates"], secs) if m_ == a]
                 if hit:
-                    mix = any(m_ == b_ for m_, t__ in bl["plates"])
+                    mix = any(m_ == b_ for m_, _ in bl["plates"])
                     lines.append(f"    {bl['dwg']} {bl['fl']} {'・'.join(bl['syms'])} 断面 {'・'.join(hit)}" + (f"  ← 同じ柱に {b_} もあり。特に確認を" if mix else ""))
             lines.append("  (重量は手配書で同じ板なので変わりません)")
             out.append(("切板マーク記入間違いの可能性", "\n".join(lines)))
