@@ -725,6 +725,25 @@
     var hlines = L.filter(function (l) { return Math.abs(l[1] - l[3]) < 0.5 && Math.abs(l[0] - l[2]) > 20; })
       .map(function (l) { return { y: l[1], x0: Math.min(l[0], l[2]), x1: Math.max(l[0], l[2]) }; });
     var labels = plateLabels(T, hlines, titles, L);
+    // 引出線が2本以上に分かれて2枚の板を指す表記の下に、符号が2つ縦に並ぶもの(2026-12-10、桜島 3G-01 W・X断面「PL-12x75」→ OGALR52・OGALR51K):
+    // 組になった符号のすぐ下(200以内・横60以内)の組になっていない符号も、同じ表記の板1枚
+    labels.slice().forEach(function (lb) {
+      var st = T.find(function (u) { return Math.abs(u.x - lb.sx) < 1 && Math.abs(u.y - lb.sy) < 1; });
+      if (!st || !/^G?PL-[0-9.]+x[0-9.]+$/.test(st.text)) return;
+      var u2 = T.filter(function (u) { return RE_MARK.test(u.text) && !RE_NOT_MARK.test(u.text) && !RE_PLATE.test(u.text) && u.text !== lb.mark && Math.abs(u.x - lb.x) < 60 && lb.y - u.y > 0 && lb.y - u.y < 200 &&
+        !labels.some(function (q) { return q.mark === u.text && Math.abs(q.x - u.x) < 1 && Math.abs(q.y - u.y) < 1; }); })[0];
+      if (!u2) return;
+      var nb = 0;
+      hlines.forEach(function (h) {
+        if (st.y - h.y < -2 || st.y - h.y > 40 || h.x0 > st.x + 25 || h.x1 < st.x - 5) return;
+        [[h.x0, h.y], [h.x1, h.y]].forEach(function (e) {
+          var c = L.filter(function (m) { return Math.abs(m[1] - m[3]) >= 10 && (Math.hypot(m[0] - e[0], m[1] - e[1]) < 5 || Math.hypot(m[2] - e[0], m[3] - e[1]) < 5); }).length;
+          if (c > nb) nb = c;
+        });
+      });
+      if (nb < 2) return;
+      labels.push({ size: lb.size, cnt: 1, mark: u2.text, x: u2.x, y: u2.y, sx: lb.sx, sy: lb.sy, mekki: false });
+    });
     // BT・BH の組立の板(2026-11-27 ユーザー指示、26-14 の梁 N2G-14 b・c断面の「BT-150x100x9x9」と <AGABT1W>・<AGABT1FK>):
     //  - 符号の末尾 W = ウェブの板、FK = フランジの板。板厚は BT・BH のサイズの3つ目(ウェブ)・4つ目(フランジ)
     //  - 枚数は BT の W・FK と BH の W が1枚、BH の FK が2枚
@@ -1241,6 +1260,14 @@
       // 上下のフランジが同じ符号(26-16 EB3-3B-10 B断面の NBER21K・NBER22・NBER21K。2026-12-01 ユーザー回答「B断面は平面に書かず BH で板組」)は
       // フランジ2枚。ほかの図(平面図の 2PL-12 = A断面)で拾っていても重ねて数える
       var same = best[0].text === best[2].text;
+      // 3つのうち2つが、ほかの断面(入れ子の断面)でフランジの板厚の板(PL-16)として出ていれば、その2つがフランジ、残りの1つがウェブ
+      // (2026-12-10、桜島 3G-01 C断面「OGAR69K / OGAR4K / OGAR70」: ア断面 PL-16 OGAR69K・イ断面 PL-16 OGAR4K → OGAR70 = ウェブ PL-9。H断面の OGAR76 も)
+      var asF = best.filter(function (u) { return labels.some(function (lb) { return lb.mark === u.text && lb.size === 'PL-' + tf; }); });
+      if (!same && asF.length === 2) {
+        var w0 = best.filter(function (u) { return asF.indexOf(u) < 0; })[0];
+        if (!si.plates[w0.text]) si.plates[w0.text] = { size: 'PL-' + tw, n: 1, mekki: false };
+        return;
+      }
       [[best[0], tf], [best[1], tw], [best[2], tf]].forEach(function (x, i) {
         var m = x[0].text;
         if (same && i === 2) return;
@@ -1550,8 +1577,14 @@
         // その端(文字の左右180)の縦線(126)・斜めの線(145)の三角。旗1つ(立面図の場所は決めない)として数える
         // (普通の旗の縦線があるもの = ×で消した旗は除く。WA2-3G-06)
         if (fx === null && Object.keys(secInfo[t.text].plates).length && !flagLines.some(function (q) { return q.x - t.x > 50 && q.x - t.x < 180 && q.y0 <= t.y + 20 && q.y1 >= t.y; })) {
-          var side = L.some(function (l) { return Math.abs(l[0] - l[2]) < 0.5 && Math.abs(Math.abs(l[1] - l[3]) - 126) < 2 && Math.abs(Math.abs(l[0] - t.x) - 180) < 3 && Math.abs(Math.min(l[1], l[3]) - (t.y - 95)) < 3; }) &&
-            L.some(function (l) { return Math.abs(l[1] - l[3]) < 0.5 && Math.abs(l[1] - (t.y - 95)) < 3 && Math.min(l[0], l[2]) <= t.x - 170 && Math.max(l[0], l[2]) >= t.x + 170; });
+          // 上下反対の形(横線が文字の上95・縦線が下へ126)も(2026-12-10、桜島 3G-01: 立面図の左の外の B = 梁の下から見た B断面)
+          // 柱の図面(図面名「…柱詳細図」。N1P-2 の B は断面記号で、今までどおり)では上下反対の形を使わない
+          var colDwg = T.some(function (u) { return /柱\s*詳細図/.test(u.text) && !/参照/.test(u.text); });
+          var side = (colDwg ? [-1] : [-1, 1]).some(function (sg) {
+            var yl = t.y + sg * 95;
+            return L.some(function (l) { return Math.abs(l[0] - l[2]) < 0.5 && Math.abs(Math.abs(l[1] - l[3]) - 126) < 2 && Math.abs(Math.abs(l[0] - t.x) - 180) < 3 && Math.abs((sg < 0 ? Math.min(l[1], l[3]) : Math.max(l[1], l[3])) - yl) < 3; }) &&
+              L.some(function (l) { return Math.abs(l[1] - l[3]) < 0.5 && Math.abs(l[1] - yl) < 3 && Math.min(l[0], l[2]) <= t.x - 170 && Math.max(l[0], l[2]) >= t.x + 170; });
+          });
           if (side) sideFlags.push(t.text);
         }
         if (fx === null) return;
