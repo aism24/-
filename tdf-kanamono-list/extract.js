@@ -2187,6 +2187,21 @@
         add(lb.size, lb.mark, c, nt);
       });   // lb.note = 継手・マーク漏れ(2026-11-27)
 
+      // 平面図の仕口の上の外装ALC下地(2026-12-09 ユーザー指示、桜島 3G-17: CSb596 仕口上(M断面)= 171、CSb582 仕口上(N断面)= 242 の計2本。スタッドは [150 1本につき1本):
+      // 「外装ALC下地 [150」の書き込みと同じ行(上下60以内)で左1500以内の一番近い寸法 = 長さ。サイズ = そばの断面の旗(1500以内)の断面の「[-150…」の表記。
+      // そば(800以内)の「1-16φ h=110」= スタッド(本数 = 先頭の数)
+      T.filter(function (t) { return /^\[[0-9]+$/.test(t.text) && inView(v, t) && T.some(function (u) { return /ALC下地$/.test(u.text) && Math.abs(u.y - t.y) < 60 && t.x - u.x > 0 && t.x - u.x < 300; }); }).forEach(function (t) {
+        var d = T.filter(function (u) { return /^[0-9]+(\.[0-9]+)?$/.test(u.text) && Math.abs(u.y - t.y) < 60 && t.x - u.x > 0 && t.x - u.x < 1500; }).sort(function (a, b) { return Math.abs(a.y - t.y) - Math.abs(b.y - t.y); })[0];
+        if (!d) return;
+        var w = t.text.slice(1), shp = null;
+        T.filter(function (f) { return RE_SECKEY.test(f.text) && secInfo[f.text] && inView(v, f) && dist(f, t) < 1500; }).sort(function (a, b) { return dist(a, t) - dist(b, t); }).some(function (f) {
+          shp = secInfo[f.text].shapes.filter(function (x) { return x.indexOf('[-' + w + 'x') === 0; })[0] || null; return !!shp;
+        });
+        if (!shp) return;
+        add(shp, parseFloat(d.text), 1, '外装ALC下地');
+        var st = T.filter(function (u) { return /^[0-9]+-[0-9.]+φ\s*[hH]=[0-9.]+$/.test(u.text) && dist(u, t) < 800 && T.some(function (k) { return /^スタッド$/.test(k.text) && dist(k, u) < 400; }); }).sort(function (a, b) { return dist(a, t) - dist(b, t); })[0];
+        if (st) { var sm = /^([0-9]+)-([0-9.]+)φ\s*[hH]=([0-9.]+)$/.exec(st.text); add('スタッド ' + sm[2] + 'φ', parseFloat(sm[3]), parseInt(sm[1], 10), 'スタッド'); }
+      });
       // デッキ受けの FB(2026-12-09 ユーザー指示「デッキ受けFB 6本」、桜島 3G-17): デッキ受けのレイヤの「FB-6x50」(長さの無い表記)の下線の端から出る引出線の先が、
       // 同じレイヤの縦線(FB の箱)の端に当たるもの1本ずつ。長さ = その縦線の長さ(240・300)。先が矢印(ア の図)のものは数えない
       T.filter(function (t) { return /^FB-[0-9.]+x[0-9.]+$/.test(t.text) && inView(v, t) && /デッキ受け/.test(P.layers[t.lay - 1] || ''); }).forEach(function (t) {
