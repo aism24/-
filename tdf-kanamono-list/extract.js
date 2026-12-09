@@ -770,7 +770,8 @@
         if (pt) { labels.push({ size: plateSize(pt.text), cnt: plateCount(pt.text), mark: a[1], x: m.x, y: m.y, sx: pt.x, sy: pt.y, mekki: false }); return; }
         // 1つの板の表記に符号が2つ付いている(2026-11-27 ユーザー指示、26-14 N2G-06 R の F断面「PL-9 <AGR8>」の左下に <AGR65>):
         // 300以内の表記がもう別の符号と組なら、この符号も同じ表記と組にする。ほかの断面で同じサイズに付いていない側の符号は備考「図面の符号？？」
-        var ut = T.filter(function (u) { return /^(?:[0-9]+)?(G?PL|FB)-[0-9.]+(x[0-9.]+)*$/.test(u.text) && dist(u, m) < 300; })
+        // 300 → 400(2026-12-10 ユーザー指示「-17でも <K16> がダブっているので同様の処置」、桜島 3G-17: 下がり止めの <K16> と PL-19 は約345離れている。3G-16 の <K14> は約160)
+        var ut = T.filter(function (u) { return /^(?:[0-9]+)?(G?PL|FB)-[0-9.]+(x[0-9.]+)*$/.test(u.text) && dist(u, m) < 400; })
           .sort(function (x, y) { return dist(x, m) - dist(y, m); })[0];
         var other = ut && labels.filter(function (lb) { return Math.abs(lb.sx - ut.x) < 1 && Math.abs(lb.sy - ut.y) < 1 && lb.mark && lb.mark !== a[1] && !lb.note; });
         if (!other || other.length !== 1) return;
