@@ -777,7 +777,8 @@
         if (!other || other.length !== 1) return;
         var mine = { size: plateSize(ut.text), cnt: plateCount(ut.text), mark: a[1], x: m.x, y: m.y, sx: ut.x, sy: ut.y, mekki: false };
         var seen = function (name, size) { return labels.some(function (lb) { return lb.mark === name && lb.size === size && (Math.abs(lb.sx - ut.x) >= 1 || Math.abs(lb.sy - ut.y) >= 1); }); };
-        var mineSeen = seen(a[1], mine.size), otherSeen = seen(other[0].mark, other[0].size);
+        // 同じ書き方(符号2つ)が別の場所にもう1つあっても数える(2026-12-10 ユーザー回答「-16も２枚です」、桜島 3G-16 <K14>・3G-17 <K16> は左右の下がり止めの2か所)
+        var mineSeen = labels.some(function (lb) { return lb.mark === a[1] && lb.size === mine.size && lb.note !== '図面NG(符号2つ)' && (Math.abs(lb.sx - ut.x) >= 1 || Math.abs(lb.sy - ut.y) >= 1); }), otherSeen = seen(other[0].mark, other[0].size);
         if (mineSeen === otherSeen) return;
         if (mineSeen) other[0].note = '図面NG(符号2つ)'; else mine.note = '図面NG(符号2つ)';
         labels.push(mine);
