@@ -34,11 +34,14 @@
   }
 
   // 角形鋼管の単重(kg/m)。テーパーは中間サイズの単重(build_all.py の unit_w)
-  function unitW(size) {
+  function unitW(size, mat) {
     if (!UW) return null;
     const m = /^□-(\d+)-(\d+)\*\d+-\d+\*(\d+)$/.exec(size || '');
     if (m) { const a = Math.floor((+m[1] + +m[2]) / 2); return UW[`□-${a}*${a}*${m[3]}`] || null; }
     if (UW[size]) return UW[size];
+    // 「□-」の行が無い BCR の角形鋼管はひな形の「BCR-」の行(26-14 N棟4節 RF上 □-350x350x22 BCR295 の単重が空欄だった。2026-12-09 ユーザー指摘)。
+    //   「□-」の行があればそちら(26-16 の BCR295 □-400 等の正解は 345)
+    if (/^BCR/.test(mat || '') && /^□-/.test(size || '') && UW['BCR' + size.slice(1)]) return UW['BCR' + size.slice(1)];
     // BH: ひな形の「板」シートに無いサイズは断面から(鋼 7.85t/m³、溶接・フィレットは含まない)
     // H形鋼(圧延。26-14 N棟5節の柱 H-300x300x10x15)は JIS の単位質量(フィレットを含む)
     const RH = { 'H-300*300*10*15': 94.0 };
@@ -53,10 +56,10 @@
   // 短管の重量: サイズ(sizesOf の行)ごとに 単重×そのサイズの区間の長さの合計。表のサイズの行と同じ数・同じ順
   //   以前はサイズが複数だと区間ごとに返していて、同じサイズの区間が続く柱(26-17 北伊丹 D1M2C-02: □-600 が2区間・□-650 が2区間)では
   //   3つ目・4つ目の単重がコラム長さの行(P列)に上書きされ(610 → 580)、重量も区間1つ分になっていた(2026-12-08 ユーザー指摘)
-  function pipeWeights(segs) {
+  function pipeWeights(segs, mat) {
     const runs = [];
     segs.forEach((s, j) => { if (j === 0 || s[0] !== segs[j - 1][0]) runs.push([s[0], 0]); runs[runs.length - 1][1] += s[1] || 0; });
-    return runs.map(([sz, len]) => { const uw = unitW(sz); return { uw, w: uw ? r2(uw * len / 1000) : null }; });
+    return runs.map(([sz, len]) => { const uw = unitW(sz, mat); return { uw, w: uw ? r2(uw * len / 1000) : null }; });
   }
   // ダイア出寸法 = (図面で測った板の外形 − 接する角形の外寸) ÷ 2。板の並び(上→下)と同じ順に返す。
   //   図面の「30」「80」の文字は書き間違いがありうるので使わない。測れない板・内ダイア(OUDY)・形の違う板(PL形状注意の絵で示す)は null
@@ -108,7 +111,7 @@
     const b = g.block;
     if (!b.segs || !UW) return null;
     let s = 0;
-    pipeWeights(b.segs).forEach(p => { s += p.w || 0; });
+    pipeWeights(b.segs, b.mat).forEach(p => { s += p.w || 0; });
     b.plates.forEach(([m, t]) => { s += plateInfo(m, t, verify).w || 0; });
     return r2(s);
   }
@@ -655,7 +658,7 @@
           // コラム長さは6つまで: コラム長さの行の J・O・P と、足した行の J・O・P(2026-11-26 ユーザー指示。1節 1C-12 の区間5つで1つ入らなかった)
           [['J', rr], ['O', rr], ['P', rr], ['J', rr + 1], ['O', rr + 1], ['P', rr + 1]].forEach(([c, q], k) => { if (k < segs.length) put(ws, `${c}${q}`, segs[k][1]); });
           put(ws, `B${rr + 6 + e}`, b.fin);
-          const pw = pipeWeights(segs);
+          const pw = pipeWeights(segs, b.mat);
           pw.forEach((p, k) => {
             // 単重: サイズ1つの柱も入れる(テーパーだけの柱は空欄。提出済みExcelと同じ)
             if (ns > 1 || !/^□-\d+-\d+\*/.test(sizes[0] || '')) {

@@ -996,6 +996,8 @@ def extract(L, Z, full, sec, order_rows, progress=None):
             continue
         [TMAP.setdefault(m, t_) for m, t_ in secmark.values() if t_]
         view = [a for a in T if fx - 2000 < a[1] < fx + 12000]
+        # 立面図のめっき抜き孔の高さ(部分めっきの柱。26-14 心斎橋 N棟4節 N4C-2・3・4・7: RFL より上の □-350 はめっき、下の □-700 はめっきでない)
+        holes = [a[2] for a in view if re.search(r"(?:めっき|メッキ|ﾒｯｷ)抜き?孔", a[0])]
         # 板マークの付いた断面記号を高さ順に並べ、間隔が1500以上空いたところで階を分ける
         ml = [(y, s_) for y, s_ in letters if s_ in secmark]
         groups = []
@@ -1273,7 +1275,10 @@ def extract(L, Z, full, sec, order_rows, progress=None):
                             inner_at=inner_at, chain=chainv, plates=[(secmark[s][0], secmark[s][1] or TMAP.get(secmark[s][0])) for y, s in allz][::-1], segs=segs,
                             secs=sl + su, plate_secs=[s for y, s in allz][::-1], cands=cands, main_by=main_by, main_i=(len(segs) - 1 - main_m) if main_by else None, mid=round(mid), up=up, up_t=up_t, lo=lo, lo_t=lo_t,
                             col_below=col_below, **(dict(th_ng=th_ng) if th_ng else {}), **(dict(beam_spans=beam_spans) if beam_spans else {}),
-                            **(dict(taper_top=True, seg_mats=seg_mats) if taper_top and segs else {}), **(dict(plating=True) if plating else {})))
+                            **(dict(taper_top=True, seg_mats=seg_mats) if taper_top and segs else {}),
+                            # 短管のすぐ上(1500 以内)とすぐ下の両方にめっき抜き孔がある短管は部分めっき(めっきの柱の途中の短管)も「メッキ製品」
+                            #   (2026-12-09 ユーザー指示 N4C-2・3・4・7 の RF上 □-350。下の □-700 は上にしか孔が無いので含めない)
+                            **(dict(plating=True) if plating or (any(yu < h_ < yu + 1500 for h_ in holes) and any(yl - 1600 < h_ < yl - 100 for h_ in holes)) else {})))
     return res, log
 
 
