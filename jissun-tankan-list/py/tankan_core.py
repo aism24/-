@@ -398,7 +398,11 @@ def _legend(L, f, T):
         if not pre:
             continue
         p = min(pre, key=lambda a: a[1] - x)
-        inn = [a for a in T if a[0] in ("A", "B", "C") and 60 < a[1] - p[1] < 160 and abs(a[2] - p[2]) < 15]
+        # 印のすぐ左の材質名だけ(26-14 心斎橋 N棟5節: 凡例が SS400|無印|SN400B|N□B の並びで、SS400 を N□B と結んでいた。正しくは SN400B。2026-12-09)
+        if any(x < a[1] < p[1] and abs(a[2] - y) < 15 and re.fullmatch(r"(?:SN|SM|SS|SSC|TMCP|BCP|BCR|STKR?N?)\d{3}[A-C]?(?:,.*)?", a[0])
+               for a in T):
+            continue
+        inn =[a for a in T if a[0] in ("A", "B", "C") and 60 < a[1] - p[1] < 160 and abs(a[2] - p[2]) < 15]
         if not inn:
             continue
         c = inn[0]; hh = c[4] or 75
@@ -509,6 +513,23 @@ def _gap_chain(T, chain_all, zone, fx, lx):
             return None
         out.append(min(c, key=lambda c_: abs(c_[1] - g)))
     return out
+
+
+def _is_hcol(size):
+    """BH柱・H形鋼の柱(26-14 N棟5節 H-300x300x10x15。BH柱と同じ扱い)"""
+    return bool(re.match(r"(?:BH|H)-", size or ""))
+
+
+def _plate_rect_near(t, y, th, fx):
+    """断面記号の高さ y の 0〜200 下に、板厚 th の四角(ポリライン)で描いた板があれば (下面, 上面)。いちばん近いもの"""
+    best = None
+    for _, pts in t.polylines:
+        xs, ys = [q[0] for q in pts], [q[1] for q in pts]
+        lo_, hi_ = min(ys), max(ys)
+        if 200 < max(xs) - min(xs) < 2000 and fx - 500 < min(xs) < fx + 16000 and abs(hi_ - lo_ - th) < 0.5 and 0 <= y - hi_ < 200:
+            if best is None or y - hi_ < y - best[1]:
+                best = (round(lo_, 1), round(hi_, 1))
+    return best
 
 
 def _rect_plate(t, y, th, fx, eq=False):
@@ -859,6 +880,8 @@ def extract(L, Z, full, sec, order_rows, progress=None):
         syms = sorted({s for s, x, y, r, h in T if re.fullmatch(ZH + r"(?:-[A-Z])?[A-Z0-9]+", s) and h >= 110})
         if not syms and re.match(r"[A-Z]+\d+C$", ZH):   # 図番の頭「N1C」・柱符号「1CN1NA」(26-14 心斎橋 N棟)
             syms = sorted({s for s, x, y, r, h in T if re.fullmatch(ZH.lstrip("ABCDEFGHIJKLMNOPQRSTUVWXYZ") + r"[A-Z0-9]+[上下]?", s) and h >= 110})   # 「1CN5ND上」(1節の中で分けた柱)
+            if not syms:   # 「5C21-N4ANA1」の形(26-14 心斎橋 N棟5節 NT5C-1〜4。図番の頭「NT5C」。2026-12-09)
+                syms = sorted({s for s, x, y, r, h in T if re.fullmatch(ZH.lstrip("ABCDEFGHIJKLMNOPQRSTUVWXYZ") + r"[A-Z0-9]+-[A-Z0-9]+", s) and h >= 110})
         if any("-" in s for s in syms):   # 「1C-X17Y5」の形(製品名)があれば、横の「1C2」(符号)は使わない(26-16)
             syms = [s for s in syms if "-" in s]
         qty = [s for s, x, y, r, h in T if re.fullmatch(r"[0-9０-９]+台", s) and h >= 110]
@@ -894,7 +917,11 @@ def extract(L, Z, full, sec, order_rows, progress=None):
         _lt, _ltall = {}, collections.defaultdict(list)
         for s, x, y, r, h in T:  # 断面記号: 柱の左の列(少し横にずれて書かれたものも拾う。同じ記号が2つあれば列に近い方)
             # 右に寄せて書かれた記号も(1C-26 H)。「E1」「K1」の形も(1節 1C-23)。「DA」「BA」の形も(26-16 EA2-1C-09。2026-12-04)
-            if re.fullmatch(r"[A-Z][0-9A-Z]?", s) and lx - 600 < x < lx + 500:
+            # 階ラベルより 2500 以上下(表題欄)の記号は使わない(26-14 心斎橋 N棟5節 NT5C-2・4: 表題欄の「B」が列に近く、
+            #   列から 460 左に書いた断面 B を取らず、下の短管が出なかった。2026-12-09)
+            # 材質の印「N □B」の中の文字も使わない(NT5C-4: サイズ表記の前の「N B」の B が列に近かった)
+            if re.fullmatch(r"[A-Z][0-9A-Z]?", s) and lx - 600 < x < lx + 500 and y > _fy0 and not any(
+                    a[0] in ("N", "T", "P", "R") and abs(a[2] - y) < 5 and 80 < x - a[1] < 140 for a in T):
                 _ltall[s].append((abs(x - lx), y))
                 if s not in _lt or abs(x - lx) < _lt[s][0]:
                     _lt[s] = (abs(x - lx), y)
@@ -1031,6 +1058,11 @@ def extract(L, Z, full, sec, order_rows, progress=None):
                 if flo[2:] and fl not in touched:
                     # その図面に階の線にかかる短管が無い(26-16 EB3-2C-02: 3FL の F に板マークが無く、すぐ下の 300 が 3FL の短管)は今までどおり
                     pos = None; fl = min(fls, key=lambda f_: abs(f_[0] - zone[-1][0]))[1]
+            # 塔屋の屋根の梁(符号「PHRG21G」等)の所の短管で、どの階ラベルからも 1000 以上離れていれば「PHRFL」
+            #   (26-14 心斎橋 N棟5節: 階ラベルは RFL と P6FL だけで、RFL の約5100上の板の組が RFL に入っていた。2026-12-09 ユーザー指示)
+            if (min(abs(fy_ - y_) for fy_, f_ in fls for y_, s_ in (zone[0], zone[-1])) >= 1000
+                    and any(re.fullmatch(r"PHR[A-Z]*\d+[A-Z]*", a[0]) and zone[0][0] - 1000 < a[2] < zone[-1][0] + 1000 for a in T if fx - 2000 < a[1] < fx + 12000)):
+                fl, pos = "PHRFL", None
             (yl, sl), (yu, su) = zone[0], zone[-1]
             lo, lo_t = secmark[sl]; up, up_t = secmark[su]
             lo_t = lo_t or TMAP.get(lo); up_t = up_t or TMAP.get(up)
@@ -1073,7 +1105,11 @@ def extract(L, Z, full, sec, order_rows, progress=None):
             cb = _size_pick([a for a in view if re.fullmatch(r"□-\d+(?:-\d+)?x.*", a[0]) and int(re.match(r"□-(\d+)", a[0]).group(1)) >= 200],
                             ldr0, yl - SIZE_LO - 80, yl - SIZE_LO - 80, yl - SIZE_LO - 80, below=COL_BELOW)
             col_below = _side(cb[0].replace("x", "*"), False) if cb else None
-            size = [sqs] if sqs else [a for a in view if a[0].startswith("BH-") and abs(a[2] - mid) < 1800]
+            # H形鋼の柱(26-14 心斎橋 N棟5節 塔屋の C21 H-300x300x10x15。2026-12-09 ユーザー指示「BH柱と同じ扱い」): 柱の符号「C21」のすぐ下の H 表記。
+            #   梁の H 表記(符号「PHRG21G」等)・別の部材「CD21」の BH 表記は使わない
+            colh = [a for a in view if re.fullmatch(r"H-\d+x\d+x[\d.]+x[\d.]+", a[0]) and any(
+                re.fullmatch(r"C\d+", c[0]) and 50 < c[2] - a[2] < 200 and -400 < a[1] - c[1] < 400 for c in view)] if not sqs else []
+            size = [sqs] if sqs else (colh or [a for a in view if a[0].startswith("BH-") and abs(a[2] - mid) < 1800])
             size_rec = min(size, key=lambda a: abs(a[2] - mid)) if size else None
             size = size_rec[0].replace("x", "*") if size else None
             # 上下の板の大きさが違い、その差に合うテーパーの表記(□-1000～900 なら差100)が近くにあれば、テーパーの柱(2026-11-26 ユーザー指摘、26-16 EB1-1C-03 等)。
@@ -1086,13 +1122,21 @@ def extract(L, Z, full, sec, order_rows, progress=None):
                     size = size_rec[0].replace("x", "*")
             mat, mat_mark = material_of(L, f, T, size_rec) if size_rec and size.startswith("□") else (None, "")
             # BH柱: 柱のサイズ表記の列(立面の中央)にある、その階より下で一番近いBH表記を使う
-            colbh = [a for a in view if re.fullmatch(r"BH-\d+x\d+x\d+x\d+", a[0]) and fx + 4500 < a[1] < fx + 7500 and a[2] < mid]
+            colbh = [a for a in view if re.fullmatch(r"BH-\d+x\d+x\d+x\d+", a[0]) and fx + 4500 < a[1] < fx + 7500 and a[2] < mid] if not colh else []
             bh = max(colbh, key=lambda a: a[2])[0].replace("x", "*") if colbh else None
             if not sqs and bh:
                 size = bh
                 rec = max(colbh, key=lambda a: a[2])
                 mat, mat_mark = material_of(L, f, T, rec, BH_MATERIAL)   # BHも左の印(○Ｂ=SN490B)
-            if (size or "").startswith("BH-") and not mat:
+            if colh and not mat:
+                mat, mat_mark = material_of(L, f, T, size_rec, BH_MATERIAL)
+            if colh and up_t and lo_t and len(zone) == 2:
+                # H形鋼の柱の板(PL-25 の四角で描いた通しの板)の外面どうしを立面図の線から(NT5C-1 の下の 446: 連なりの数字が列から 30 ずれ、
+                #   梁の寸法 440・390 を仕上がりと内々に拾っていた。NT5C-3 は 695・645)
+                _rl = [_plate_rect_near(L.load(f), y_, th_, fx) for (y_, s_), th_ in ((zone[0], lo_t), (zone[-1], up_t))]
+                if all(_rl) and _rl[1][1] > _rl[0][0]:
+                    fin = round(_rl[1][1] - _rl[0][0], 1); din = round(fin - up_t - lo_t, 1)
+            if _is_hcol(size) and not mat:
                 # BH柱で印が読めないとき(選んだ表記に印が無い・1階はBHをサイズ探しで見つけた): 柱と同じサイズの表記のうち、
                 # 印のあるものを高さの近い順に見る(梁のBH表記は使わない。1節 1C-14・1C-24)
                 for a in sorted([a for a in T if a[0].replace("x", "*") == size], key=lambda a: abs(a[2] - mid)):
@@ -1244,7 +1288,7 @@ def check(L, Z, full, sec, blocks, progress=None, DIM=None):
     rows, seen = [], set()
     for k_, b in enumerate(blocks):
         if progress: progress("板の外形を測っています", k_, len(blocks), b["dwg"])
-        if (b.get("size") or "").startswith("BH"):
+        if _is_hcol(b.get("size")):
             continue
         for m, t in b["plates"]:
             if (m, b["dwg"]) in seen: continue
@@ -1399,7 +1443,7 @@ def odd_plates(L, Z, full, sec, b, DIM):
 
 def bh_dia(b, DIM):
     """BH柱の板: 手配書の板の外形とBHの寸法から出寸法(フランジの先・フランジの外面)を出し、「ダイア出寸法注意」の絵(SVG)を作る。下→上の順"""
-    m = re.fullmatch(r"BH-(\d+)\*(\d+)\*(\d+)\*(\d+)", b.get("size") or "")
+    m = re.fullmatch(r"(?:BH|H)-(\d+)\*(\d+)\*(\d+)\*(\d+)", b.get("size") or "")
     if not m:
         return []
     H, B, tw, tf = (int(v) for v in m.groups())
@@ -1652,7 +1696,7 @@ def run(files, orders_csv, setsu=None, progress=None):
     allg = [g for gs in floors.values() for g in gs]
     for k_, g in enumerate(allg):
         if progress: progress("板の絵を作っています", k_, len(allg), g["block"]["dwg"])
-        isbh = (g["block"].get("size") or "").startswith("BH")
+        isbh = _is_hcol(g["block"].get("size"))
         g["odd"] = odd_plates(L, Z, full, sec, g["block"], DIM) if g["block"]["segs"] and not isbh else []
         g["bhdia"] = bh_dia(g["block"], DIM) if isbh else []
     seam, ndir, seam_txt = {}, {}, {}   # 図番 → シーム方向・北の向き(大組図ごと)・文字で読んだシームの側
@@ -1688,10 +1732,10 @@ def run(files, orders_csv, setsu=None, progress=None):
                     except Exception:
                         seam_txt[d] = []
                     seam[d] = seam_name(seam_txt[d], north[fl] if north[fl] is not None else ndir.get(d))
-    bh = sorted({(b["fl"], s) for b in blocks if (b.get("size") or "").startswith("BH") for s in b["syms"]})
+    bh = sorted({(b["fl"], s) for b in blocks if _is_hcol(b.get("size")) for s in b["syms"]})
     # 材質の印を読めなかった柱(□のみ)
     mat_ng = [f"{b['fl']} {s}: 印「{b.get('mat_mark') or '?'}」" for b in sorted(blocks, key=lambda b: (b["fl"], b["dwg"]))
-              if (b.get("size") or "").startswith(("□", "BH")) and not b.get("mat") for s in b["syms"]]
+              if ((b.get("size") or "").startswith("□") or _is_hcol(b.get("size"))) and not b.get("mat") for s in b["syms"]]
     try:
         caution = cautions(L, full, blocks, ver)
     except Exception as e:   # 注意の作成に失敗しても、表とExcelは出す

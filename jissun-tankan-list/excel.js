@@ -40,7 +40,10 @@
     if (m) { const a = Math.floor((+m[1] + +m[2]) / 2); return UW[`□-${a}*${a}*${m[3]}`] || null; }
     if (UW[size]) return UW[size];
     // BH: ひな形の「板」シートに無いサイズは断面から(鋼 7.85t/m³、溶接・フィレットは含まない)
-    const h = /^BH-(\d+)\*(\d+)\*([\d.]+)\*([\d.]+)$/.exec(size || '');
+    // H形鋼(圧延。26-14 N棟5節の柱 H-300x300x10x15)は JIS の単位質量(フィレットを含む)
+    const RH = { 'H-300*300*10*15': 94.0 };
+    if (RH[size]) return RH[size];
+    const h = /^B?H-(\d+)\*(\d+)\*([\d.]+)\*([\d.]+)$/.exec(size || '');
     if (h) { const [H, B, tw, tf] = h.slice(1).map(Number); return Number(((2 * B * tf + (H - 2 * tf) * tw) * 7.85 / 1000).toFixed(1)); }
     return null;
   }
@@ -119,7 +122,7 @@
         // 柱の中でいちばん大きいサイズ(外寸, 板厚)。テーパーは大きい側の外寸
         const dims = (segs.length ? sizesOf(segs) : [b.size]).map(s => { const m = /^□-(\d+)(?:-\d+)?\*.*\*([\d.]+)$/.exec(s || ''); return m ? [+m[1], +m[2]] : [0, 0]; });
         const big = dims.reduce((p, d) => (d[0] > p[0] || (d[0] === p[0] && d[1] > p[1])) ? d : p, [0, 0]);
-        return [g, [String(b.size || '').startsWith('BH') || !b.segs ? 1 : 0, -big[0], -big[1], -(groupWeight(g, res.verify) || 0), g.members.map(m => m.dwg).sort()[0] || '']];
+        return [g, [/^B?H-/.test(String(b.size || '')) || !b.segs ? 1 : 0, -big[0], -big[1], -(groupWeight(g, res.verify) || 0), g.members.map(m => m.dwg).sort()[0] || '']];
       }));
       gs.sort((a, c) => {
         const x = key.get(a), y = key.get(c);
@@ -259,10 +262,10 @@
     // 区間の外寸 [下端, 上端](mm)。テーパー「□-1000-900」は1つ目が下。BH は H(せい)
     const dimsOf = s => {
       let m = /^□-(\d+)(?:-(\d+))?\*/.exec(s || ''); if (m) return [+m[1], +(m[2] || m[1])];
-      m = /^BH-(\d+)\*/.exec(s || ''); return m ? [+m[1], +m[1]] : null;
+      m = /^B?H-(\d+)\*/.exec(s || ''); return m ? [+m[1], +m[1]] : null;
     };
     const thkOf = s => { const m = /\*([\d.]+)$/.exec(s || ''); return m ? +m[1] : 0; };   // 管の厚さ(BH はフランジ)
-    const isBH = /^BH-/.test(segs[0] && segs[0][0] || '');
+    const isBH = /^B?H-/.test(segs[0] && segs[0][0] || '');   // H形鋼の柱も BH と同じ(26-14 N棟5節)
     const allD = segs.map(s => dimsOf(s[0]) || [0, 0]);
     const colNear = k => Math.max(k > 0 ? allD[k - 1][1] : 0, k < segs.length ? allD[k][0] : 0);   // 板 k(下から)に接する柱の外寸
     const plW = outer.map((p, k) => {
@@ -626,7 +629,7 @@
         // サイズが2つで3行の表を使うときは、空いた3行目には書かない(2026-11-26 ユーザー指示。26-16 2F-1)
         // 上にテーパーが取り付く柱(b.seg_mats。26-17 D2M3C-06: テーパー BCP325B・下の □-600x600x25 BCP325C)は、サイズの行ごとにその区間の材質
         const rowMats = b.seg_mats && b.segs ? b.seg_mats.slice().reverse().filter((m, j) => j === 0 || segs[j][0] !== segs[j - 1][0]) : null;
-        if (/^(□|BH)/.test(String(b.size || ''))) for (let k = 0; k < Math.min(ns, sizes.length); k++) {
+        if (/^(□|B?H-)/.test(String(b.size || ''))) for (let k = 0; k < Math.min(ns, sizes.length); k++) {
           const mk = rowMats ? rowMats[k] || b.mat : b.mat;
           put(ws, `D${r + k}`, mk || null, mk ? null : YEL);
         }
