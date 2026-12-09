@@ -340,6 +340,18 @@ def _seam_rhombus(t, T, x0, y0):
     ar = [a for a in t.arcs if box(a.cx, a.cy) and a.r < 200]
     if len(cents) != 1 or not ar:
         return None
+    # 柱の中心は、四隅に並んだ同じ半径の円(柱の平面図の角)だけで決める。範囲に入った通り芯の丸(NC・ND 等)は使わない
+    #   (26-14 N棟3節 N3C-9: 通り芯の丸 4つ(半径132・165)が入り、中心がひし形の右下へずれて北面を西面と読んでいた。2026-12-09 ユーザー指摘)
+    by_r = collections.defaultdict(dict)
+    for a in ar:
+        by_r[round(a.r)][key(a.cx, a.cy)] = a
+    corners = []
+    for r_, d_ in by_r.items():
+        xs, ys = sorted({p[0] for p in d_}), sorted({p[1] for p in d_})
+        if len(d_) == 4 and len(xs) == 2 and len(ys) == 2 and 100 < xs[1] - xs[0] < 2000 and abs((xs[1] - xs[0]) - (ys[1] - ys[0])) < 0.2 * (xs[1] - xs[0]):
+            corners += list(d_.values())
+    if corners:
+        ar = corners
     cx, cy = sum(a.cx for a in ar) / len(ar), sum(a.cy for a in ar) / len(ar)
     x, y = next(iter(cents))
     side = (0 if x > cx else 180) if abs(x - cx) > abs(y - cy) else (90 if y > cy else 270)

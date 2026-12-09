@@ -94,7 +94,11 @@
     const v = verify[m];
     if (!v) return { t, w: null, ng: true };
     // 黄色: 重量が手配書のグロスでない(図面から計算した値)とき。枚数が足りないだけの板は手配書のグロスなので黄色にしない(2026-12-03 ユーザー指示)
-    return { t: v.t_csv && v.t_csv.length ? v.t_csv[0] : v.t_dwg, w: v.weight, ng: v.w_csv === undefined ? !v.ok : !v.w_csv };
+    // 板厚は図面の板厚(その柱の断面図の PL-○○。無ければ他の断面・手配書の板厚)。手配書の板厚と違えば黄色
+    //   (26-14 N棟3節 N3C-5 の ADF29: 図面 PL-32・手配 28。以前は手配書の 28 を書いていた。2026-12-09 ユーザー指示「図面通りの板厚」)
+    const td = t != null ? t : (v.t_dwg != null ? v.t_dwg : (v.t_csv && v.t_csv.length ? v.t_csv[0] : null));
+    const tng = td != null && !!(v.t_csv && v.t_csv.length) && !v.t_csv.some(x => Math.abs(x - td) < 0.01);
+    return { t: td, tng, w: v.weight, ng: v.w_csv === undefined ? !v.ok : !v.w_csv };
   }
   // 柱1本の重量(短管+板)。画面の表と Excel の合計で同じ
   function groupWeight(g, verify) {
@@ -673,7 +677,7 @@
           if (k >= pos.length) return;
           const q = rr + 2 + e + pos[k], pi = plateInfo(m, t, res.verify);
           (markRow[m] = markRow[m] || []).push(q);
-          put(ws, `O${q}`, m); put(ws, `P${q}`, pi.t); put(ws, `Q${q}`, pi.w, pi.ng ? YEL : null);
+          put(ws, `O${q}`, m); put(ws, `P${q}`, pi.t, pi.tng ? YEL : null); put(ws, `Q${q}`, pi.w, pi.ng ? YEL : null);
           sumQ += pi.w || 0;
         });
         put(ws, `Q${f1}`, { formula: `SUM(Q${r}:Q${rr - 1},Q${rr + 2 + e}:Q${rr + 10 + e})`, result: r2(sumQ) });
