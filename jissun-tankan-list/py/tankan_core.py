@@ -433,7 +433,14 @@ def _chain_col(T, fx, lx=None, letters=None):
         best = max(xs, key=lambda k: (_fit(k), xs[k]))
         if _fit(best) > _fit(cx):
             cx = best
-    return sorted((a[2], float(a[0])) for a in num if abs(a[1] - fx - cx) < 30)
+    # 31: 列から ちょうど 30 横にずらして書いた数字も(26-14 N棟3節 N3C-14 の 246)
+    out = sorted((a[2], float(a[0])) for a in num if abs(a[1] - fx - cx) < 31)
+    # 区間が狭く横書きにした数字が連なりの列にちょうど並んでいるもの(26-14 N棟3節 N3C-14 5FL の 200。2026-12-09)
+    if out:
+        hz = [(a[2], float(a[0])) for a in T if _num(a[0]) and abs(a[3]) < 0.05 and abs(a[1] - fx - cx) < 1
+              and out[0][0] - 1000 < a[2] < out[-1][0] + 1000 and not any(abs(a[2] - y) < 60 for y, v in out)]
+        out = sorted(set(out) | set(hz))
+    return out
 
 
 def _beam_zones(t, T, fx):
@@ -454,10 +461,14 @@ def _beam_zones(t, T, fx):
     return zones
 
 
-def _has_plate(t, T, fx, lo, hi):
+def _has_plate(t, T, fx, lo, hi, skip_marked=False):
     """区間の中に材質の○印付きのプレート(○PL-22 等)の取り付けがあるか(1C-01 1階: D断面のダイアに PL-22。ユーザー説明 2026-11-25)"""
     for s, x, y, r, h in T:
         if re.fullmatch(r"PL-\d+", s) and fx - 500 < x < fx + 16000 and lo + 30 < y < hi - 30:
+            # 断面図のダイアの板マークの注記「○C PL-32 <ADF25>」は取り付けではない(26-14 N棟3節 N3C-14: 断面F の注記を 1348 の長管の取り付けと読んでいた。2026-12-09)
+            #   1000 以上の区間だけ(26-17 北伊丹 D1M2C-02 の 878.5・D1M1C-01 は今までどおり1つの短管。正解Excel どおり)
+            if skip_marked and any(_dymark(a[0]) and 0 < y - a[2] < 200 and abs(a[1] - x) < 300 for a in T):
+                continue
             if any(-200 < c.cx - x < 0 and -40 < c.cy - y - (h or 90) / 2 < 40 and 25 < c.r < 80 for c in t.arcs):
                 return True
     return False
@@ -637,7 +648,8 @@ def _plate_faces(t, chain, pls, fx, odd=None):
 
 def _beam_depths(T, fx, lo, hi):
     """区間(lo〜hi)の近くに表記のある梁のせい(H-340・HY-1000 等)"""
-    return [int(m.group(1)) for s, x, y, r, h in T for m in [re.match(r"[A-Z]*HY?-(\d+)(?:-\d+)?x", s)]
+    # テーパーの梁「BH-434～340x…」はせいの大きい側(26-14 N棟3節 N3C-14: C〜B の 440=434+6。2026-12-09)
+    return [int(m.group(1)) for s, x, y, r, h in T for m in [re.match(r"[A-Z]*HY?-(\d+)(?:[-～]\d+)?x", s)]
             if m and fx - 500 < x < fx + 16000 and h <= 100 and lo - 1000 < y < hi + 1000]
 
 
@@ -691,7 +703,7 @@ def _bracket_depths(T, fx, lo, hi):
             if m and fx - 500 < x < fx + 16000 and h <= 100 and lo - 1000 < y < hi + 1000]
 
 
-def _split_parts(nz, chain_all, bz, t, T, fx, TOL=60, lx=None, dep6=False):
+def _split_parts(nz, chain_all, bz, t, T, fx, TOL=60, lx=None, dep6=False, pls=None):
     """1つの階のダイア(下→上、内ダイアを除く)を短管ごとに分ける。区間(隣り合うダイアの間)に梁がかかる、または○PLの取り付けがあれば
     取り合いあり。取り合いの無い区間(長管)で分ける。短管は必ず上下のダイアがセット(区間1つ以上)。
     寸法の連なりと区間の数が合わないとき・取り合いが1つも無いときは、分けずにそのまま(従来どおり)"""
@@ -738,17 +750,35 @@ def _split_parts(nz, chain_all, bz, t, T, fx, TOL=60, lx=None, dep6=False):
         ok = any(z0 - TOL <= lo and hi <= z1 + TOL for z0, z1 in bz) or \
             all(any(z0 - TOL <= p <= z1 + TOL for z0, z1 in bz) for p in [lo + (hi - lo) * k / 10 for k in range(1, 10)])
         if not ok and 0 < i < len(chain_all) - 1 and v < 1500:   # 柱の上下の端(次の節との継手)の区間は除く
-            ok = _has_plate(t, T, fx, lo, hi)
+            ok = _has_plate(t, T, fx, lo, hi, skip_marked=v >= 1000)
         cov.append(ok)
     # 梁のせい+6 にちょうど合う区間(続けて並ぶ区間の合計も)は取り合いあり(26-14 心斎橋: 梁の表記が梁の下に離れて書かれ、梁の範囲が取れない。
     #   346=H-340+6、1006=HY-1000+6(806+200)、806=HY-800+6)。断面記号の列が階ラベルより右の図面(26-14 の書き方)だけ
     #   (26-12 1節 1C-10 2階の長管 594 が別の梁 588+6 と同じ値になり、短管にしてしまうため)
     #   階ラベルが「2FL」の形(C の付かない形。26-16・26-17)の図面も(dep6。26-16 EA2-1C-09: 梁の表記が梁から離れて書かれ、梁の範囲が取れない。2026-12-04)
+    # 連なりの境目が板の外面でない図面(26-14 N棟3節 N3C-14: 左の連なり 360・408 は C・B の下面まで。C の上面〜B の下面は 440=BH-434+6)は、
+    #   板の外面どうしの寸法でも梁のせい+6 を見る(2026-12-09 ユーザー指示: 5F下 C〜B 440・コラム長さ 373)
+    fc = None
+    if pls and len(pls) == len(nz) and all(pls) and len(ch) == len(nz) - 1 and idx == list(range(len(nz))):
+        fc = _plate_faces(t, [c for _, c in ch], [(None, th) for th in pls], fx)
+    hl_ = [(l.y1, min(l.x1, l.x2), max(l.x1, l.x2)) for l in t.lines
+           if abs(l.y1 - l.y2) < 0.5 and abs(l.x2 - l.x1) > 100 and fx - 500 < min(l.x1, l.x2) < fx + 16000] if fc else []
+
+    def _flange(d, a_, b_):   # 梁のフランジの線(せい d だけ離れた横線の組)が、板 a_ の下面〜板 b_+1 の上面の内側(端から 0〜60)にあるか
+        lo_f, hi_f = fc[a_][0], fc[b_ + 1][1]
+        return any(abs(u[0] - w[0] - d) < 0.6 and min(u[2], w[2]) - max(u[1], w[1]) > 50 and 0 <= hi_f - u[0] <= 60 and 0 <= w[0] - lo_f <= 60
+                   for u in hl_ for w in hl_)
     for a_ in (range(len(ch)) if (lx is not None and lx > fx) or dep6 else []):
         for b_ in range(a_, len(ch)):
             lo = ch[a_][1][0] - ch[a_][1][1] / 2
             tot = sum(c[1] for _, c in ch[a_:b_ + 1]); hi = lo + tot
-            if any(abs(tot - d - 6) <= 1 for d in _beam_depths(T, fx, lo, hi)) or                     any(abs(tot - d) <= 1 for d in _bracket_depths(T, fx, lo, hi)):
+            tots = [tot] + ([round(fc[b_ + 1][1] - fc[a_][0], 1)] if fc else [])
+            # 板の面が分かるとき、そのせいの梁のフランジの線がどこかの板の組の間に見つかれば、線のある組だけ(N3C-14: C の下面〜F の上面も
+            #   たまたま 806 で、D〜C の長管 328 を短管にしていた。HY-800 のフランジ -7993・-8793 は D の下面〜G の上面の内側)
+            ds = [d for d in _beam_depths(T, fx, lo, hi) if any(abs(tt - d - 6) <= 1 for tt in tots)]
+            if fc and ds:
+                ds = [d for d in ds if _flange(d, a_, b_) or not any(_flange(d, i, j) for i in range(len(ch)) for j in range(i, len(ch)))]
+            if ds or any(abs(tot - d) <= 1 for d in _bracket_depths(T, fx, lo, hi)):
                 for k in range(a_, b_ + 1):
                     cov[k] = True
     runs, cur = [], []
@@ -828,6 +858,13 @@ def extract(L, Z, full, sec, order_rows, progress=None):
         #   断面記号の列と読んで短管が1つも出なかった。2026-12-09 ユーザー指摘)
         _lxy = [(round(x), round(y)) for s, x, y, r, h in T if re.fullmatch(r"[A-Z]", s) and fx - 700 < x <= fx and _fy0 < y < _fy1]
         lx = [x for x, y in _lxy] if len({y for x, y in _lxy}) >= 2 else []
+        # 左の列の記号が断面図の題「○ SEC」の記号と1つも合わず、階の高さの範囲にも無ければ、その列は使わない
+        #   (26-14 心斎橋 N棟3節 N3C-12: 左上の詳細図 a・f 断面の矢印「D・E・F」を断面記号の列と読み、5FL の短管が1つも出なかった。2026-12-09 ユーザー指摘)
+        _sp0 = [(b[1], b[2]) for b in TA if b[0] == "SEC"]
+        _sl0 = {a[0] for a in TA if re.fullmatch(r"[A-Z]", a[0]) and any(abs(a[2] - sy) < 5 and 0 < sx - a[1] < 400 for sx, sy in _sp0)}
+        if lx and _sl0 and not any(s in _sl0 for s, x, y, r, h in T if re.fullmatch(r"[A-Z]", s) and fx - 700 < x <= fx and _fy0 < y < _fy1
+                                   and fls[0][0] - 300 < y < fls[-1][0] + 300):
+            lx = []
         if not lx:   # 断面記号の列が階ラベルより右(26-14 心斎橋: 階ラベルの右 約1900)。断面図の「○ SEC」にある記号だけ
             _sp = [(b[1], b[2]) for b in TA if b[0] == "SEC"]
             _sl = {a[0] for a in TA if re.fullmatch(r"[A-Z]", a[0]) and any(abs(a[2] - sy) < 5 and 0 < sx - a[1] < 400 for sx, sy in _sp)}
@@ -864,7 +901,8 @@ def extract(L, Z, full, sec, order_rows, progress=None):
                 #   D2工区1節 D2M1C-04 断面E の K650-28 は 13 下。以前の下限 5 では結べず E が抜け、-05 と違う短管になっていた。2026-12-08 ユーザー指摘)
                 # 断面の題「C SEC」の横に書かれた板マークも(26-14 N棟2節 N2C-16 断面C の <ADF2> は 40.5 下、N2C-15 の <ADF1> は 42 下。
                 #   以前の下限 20 では結べず、N2C-16 は真ん中の板が抜け、N2C-15 は 3FL の短管が出なかった。2026-12-09 ユーザー指摘)
-                if -60 < y - sy < 2700 and -1700 < x - sx < 1700:
+                # 断面の題より下の、断面図の右下の引き出し線の先に書かれた板マークも(26-14 N棟3節 N3C-14 断面D の <ADF24> は 226 下。2026-12-09)
+                if -250 < y - sy < 2700 and -1700 < x - sx < 1700:
                     pairs_.append((math.hypot((x - sx) - 800, (y - sy) - 500), (round(x), round(y)), Lb, s_, t_))
         used = set()
         for d_, key, Lb, s_, t_ in sorted(pairs_):  # 近い組から順に、板マークと断面記号を1対1で結ぶ
@@ -925,7 +963,8 @@ def extract(L, Z, full, sec, order_rows, progress=None):
             nz = [z for z in zone0 if not _isinner(secmark[z[1]][0])]  # 内ダイア(OUDY・K65-32-19K)は短管を区切らない
             if len(nz) < 2:
                 continue
-            parts = _split_parts(nz, chain_all, bz, L.load(f), T, fx, lx=lx, dep6=not cstyle)
+            parts = _split_parts(nz, chain_all, bz, L.load(f), T, fx, lx=lx, dep6=not cstyle,
+                                 pls=[secmark[s][1] or TMAP.get(secmark[s][0]) for y, s in nz])
             # 3つ以上に分かれた階(26-14 心斎橋 N1C-15: 2FL の上の小梁・2FL・下の小梁): 柱符号に「-上」等を付けず、
             #   階の基準(FL)にいちばん近い短管を「2F」、それより上を「2F上」、下を「2F下」に分ける(2026-11-26 ユーザー指示)
             # 「2F上」「2F下」の短管もシートは 2FL(表の名前は通し番号のまま、柱符号の右に「2F下-1」。2026-12-04 ユーザー指示)
@@ -936,7 +975,8 @@ def extract(L, Z, full, sec, order_rows, progress=None):
 
             def _base(f_):
                 return f_[:-1] if f_.endswith("FL") else f_
-            if len(parts) >= 3:
+            # 26-14 の書き方(断面記号の列が階ラベルより右)の図面は、区間2つでも同じ(N棟3節 N3C-14: G〜B が 5FL、J〜H が「5F上」。2026-12-09 ユーザー指示)
+            if len(parts) >= 3 or (len(parts) == 2 and lx > fx):
                 fy0, fl0 = min(fls, key=lambda f_: abs(f_[0] - zone0[-1][0]))
                 dist = [_fd(p, fy0) for p in parts]
                 mi = dist.index(min(dist))
@@ -991,6 +1031,15 @@ def extract(L, Z, full, sec, order_rows, progress=None):
                 one = [c for c in chain_all if yl - 200 < c[0] < yu + 200]
                 if len(one) == 1:
                     fin = one[0][1]; din = fin - up_t - lo_t
+            if len(zone) == 2 and up_t and lo_t and fin:
+                # 板2枚の短管で、連なりの境目が板の外面でないもの(26-14 N棟3節 N3C-14 5F下: 連なり 408 は C の下面〜B の下面)は、
+                #   板の外面どうし(C の上面〜B の下面 440)を仕上がりにする。差が板厚に合うときだけ(2026-12-09 ユーザー指示 コラム長さ 373)
+                one = [c for c in chain_all if yl - 200 < c[0] < yu + 200 and abs(c[1] - fin) < 0.6]
+                fc_ = _plate_faces(L.load(f), one, [(lo, lo_t), (up, up_t)], fx) if len(one) == 1 else None
+                if fc_:
+                    outer = round(fc_[1][1] - fc_[0][0], 1)
+                    if any(abs(outer - fin - th) < 0.6 for th in (lo_t, up_t)):
+                        fin = outer; din = fin - up_t - lo_t
             # 短管のサイズ(2026-12-04 ユーザー指示): ①短管の中(文字か引き出し線の先が上下の板の間)の□表記 → ②無ければ直下の□表記。
             #   上の柱のサイズは見ない。コラム(□)の短管に梁の H・BH のサイズを書かない。
             #   板の高さは断面記号より 40〜100 下(全工事で測った)なので、短管の中 = 下の記号−120 〜 上の記号−30
