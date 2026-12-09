@@ -1091,6 +1091,46 @@
       if (!a.length || a.length !== b.length) return;
       a.forEach(function (s, i) { elevLabels.push({ size: sz, mark: mk, cnt: plateCount(s.text), x: b[i].x, y: b[i].y, sx: s.x, sy: s.y }); });
     });
+    // 2026-12-09 ユーザー指摘(桜島 3G-17。立面図・平面図の中の板で漏れていたもの):
+    // ① デッキ受け: 右端の「デッキ受け / PL-9」の寸法の段の、寸法の数字のすぐ上下(300以内)の符号(OGDK35・OGDK36・OGDK51)。1つ1枚・備考 デッキ受け。
+    //    「<OGDK51>切断流用」と「7mm切断」があれば備考に「7mm切断」
+    T.filter(function (t) { return t.text === 'デッキ受け' && isLeft(t); }).forEach(function (t) {
+      var pl = T.filter(function (u) { return /^PL-[0-9.]+$/.test(u.text) && t.y - u.y > 0 && t.y - u.y < 200 && Math.abs(u.x - t.x) < 400; })[0];
+      if (!pl) return;
+      var dims = T.filter(function (u) { return /^[0-9]+(\.[0-9]+)?$/.test(u.text) && Math.abs(u.y - t.y) < 40 && u.x < t.x; });
+      T.filter(function (m) { return RE_MARK.test(m.text) && !RE_NOT_MARK.test(m.text) && !usedAt(m) && isLeft(m) && dims.some(function (d) { return Math.abs(m.x - d.x) < 100 && Math.abs(m.y - d.y) < 300; }); }).forEach(function (m) {
+        var nt = 'デッキ受け', cut = T.find(function (u) { return u.text === '<' + m.text + '>切断流用'; });
+        var mm = cut && T.find(function (u) { return /^[0-9]+mm切断$/.test(u.text) && dist(u, cut) < 400; });
+        if (cut) nt += '・' + (mm ? mm.text : '切断流用');
+        elevLabels.push({ size: pl.text, mark: m.text, cnt: 1, x: m.x, y: m.y, sx: pl.x, sy: pl.y, note: nt });
+      });
+    });
+    // ② 部材(BH-450x350x22x28)を切板で作るもの: そばの「OGD-H1FK / OGD-H1WK / OGD-H1FAK」(英字-H番号 + W・F○ + K)。W = ウェブ(板厚 = サイズの3つ目)、
+    //    F・FA = フランジ(4つ目)。フランジの符号が1つなら2枚、2つ以上なら1枚ずつ
+    (function () {
+      var bh = T.filter(function (u) { return /^BH-[0-9.]+x[0-9.]+x[0-9.]+x[0-9.]+$/.test(u.text) && isLeft(u); });
+      var ms = T.filter(function (m) { return /^[A-Z]{2,5}-[A-Z]*H[0-9]+(W|F[A-Z]?)K?$/.test(m.text) && !usedAt(m) && isLeft(m); });
+      var grp = new Map();
+      ms.forEach(function (m) {
+        var b = bh.filter(function (u) { return m.y - u.y < 400 && u.y - m.y < 400 && Math.abs(u.x - m.x) < 1500; }).sort(function (p, q) { return dist(p, m) - dist(q, m); })[0];
+        if (b) { if (!grp.has(b)) grp.set(b, []); grp.get(b).push(m); }
+      });
+      grp.forEach(function (g, b) {
+        var d = /^BH-[0-9.]+x[0-9.]+x([0-9.]+)x([0-9.]+)$/.exec(b.text);
+        var nf = g.filter(function (m) { return /(F[A-Z]?)K?$/.test(m.text) && !/WK?$/.test(m.text); }).length;
+        g.forEach(function (m) {
+          var web = /WK?$/.test(m.text);
+          elevLabels.push({ size: 'PL-' + (web ? d[1] : d[2]), mark: m.text, cnt: web || nf > 1 ? 1 : 2, x: m.x, y: m.y, sx: b.x, sy: b.y, note: b.text });
+        });
+      });
+    })();
+    // ③ スリーブ補強の板: 「2 PL-22x1036x1036」(枚数 + 空白 + 板)のそば(300以内)の符号(OGS11)。備考 スリーブ補強(そばに孔の径「φ400」があるとき)
+    T.filter(function (u) { return /^[0-9]+\s+PL-[0-9.]+(x[0-9.]+){0,2}$/.test(u.text) && isLeft(u); }).forEach(function (u) {
+      var m = T.filter(function (t) { return RE_MARK.test(t.text) && !RE_NOT_MARK.test(t.text) && !usedAt(t) && dist(t, u) < 700; }).sort(function (p, q) { return dist(p, u) - dist(q, u); })[0];
+      if (!m) return;
+      var hole = T.some(function (t) { return /φ|Φ/.test(t.text) && dist(t, u) < 400; });
+      elevLabels.push({ size: u.text.replace(/^[0-9]+\s+/, ''), mark: m.text, cnt: parseInt(u.text, 10), x: m.x, y: m.y, sx: u.x, sy: u.y, note: hole ? 'スリーブ補強' : '' });
+    });
     var outsideStrict = function (o) { return !views.some(function (v) { return o.y > v.yMin && o.y < v.yMax && o.x > v.x0 && o.x < v.x1s; }); };
     T.forEach(function (t) {
       // DK・カタカナの断面に入る文字は、図の範囲の中でも断面の文字として読む(英字1文字の断面は今までどおり)
