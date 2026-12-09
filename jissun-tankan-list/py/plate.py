@@ -234,8 +234,14 @@ def write_svg(r, out):
                 # 半径15未満の丸は穴ではなく図面の印(引き出し線の端・中心の点 r11。26-12 ODY34H・26-14 ADF11)。描かない
                 if a.r >= 15 and all(_inside(H, a.cx + dx, a.cy + dy) for dx, dy in ((a.r, 0), (-a.r, 0), (0, a.r), (0, -a.r))):
                     keep_arcs.append((a, None))
-            else:
+            elif a.r >= 15:   # 半径15未満の円弧は柱の中の補強リブのスカラップ(N4C-12 ADF23A の r13)。柱の角の丸みは 33 以上
                 keep_arcs.append((a, ang))
+    # 柱の面の線は角の丸み(円弧)の端どうしを結ぶ。両端が円弧の端に無い線(柱の中の補強リブ)は描かない
+    #   (26-14 N棟4節 N4C-7 ADF31・ADF32、N4C-12 ADF23A・ADF37A。2026-12-09 ユーザー指示「中の板の絵は不要」)
+    ends = [(a.cx + a.r * math.cos(v), a.cy + a.r * math.sin(v)) for a, ang in keep_arcs if ang for v in ang]
+    if ends:
+        _at = lambda x, y: any(math.hypot(x - ex, y - ey) < 1.5 for ex, ey in ends)
+        keep_lines = [l for l in keep_lines if edge(l) or (_at(l.x1, l.y1) and _at(l.x2, l.y2))]
     xs = [p[0] for p in H]; ys = [p[1] for p in H]
     minx, maxx, miny, maxy = min(xs), max(xs), min(ys), max(ys)
     half = r["colsize"] / 2
