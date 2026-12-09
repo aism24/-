@@ -2988,6 +2988,39 @@
     // 「図示」の行が無い柱の図面(2026-12-09 ユーザー指摘、26-14 N1P-1「1階間柱詳細図」): 図面名が「…柱詳細図」なら、長さだけ柱モード(tdf_column)で読む。
     // tdf-master-web で柱モードを選ぶのと同じ(梁モードの 4733 は柱の 12 の板を除いた長さ、柱モードの 4745 が正しい)。金物の拾い出しは今までどおり
     if (!result.columnDrawing && T.some(function (t) { return /柱\s*詳細図/.test(t.text) && !/参照/.test(t.text); })) result.columnLength = true;
+    // 間柱の図面(columnLength)の断面の中の符号付きの板(2026-12-09 ユーザー指摘「断面のリブPLが漏れている」、26-14 N1P-2 の B断面「2PL-9 <APR3>」2つ):
+    // 断面の記号は柱の図面と同じく立面図の左の横向きの記号で、梁の旗(縦線)ではないため、梁の読み方では断面の場所が0か所になっていた。
+    // 数 = 表記の枚数(2PL = 2)× 立面図の同じ記号の数(見出し「SEC」と同じレイヤの英字1文字。見出しの文字は除く。無ければ1)。ほかの読み方で拾った符号は足さない
+    if (result.columnLength) (function () {
+      var have = {};
+      result.products.forEach(function (p) { p.items.forEach(function (it) { if (it.name) have[it.name] = 1; }); });
+      var secT = T.filter(function (t) { return t.text === 'SEC'; }), secLay = (secT[0] || {}).lay;
+      var isTitleKey = function (u) { return secT.some(function (s) { return Math.abs(s.y - u.y) < 10 && s.x - u.x > 100 && s.x - u.x < 400; }); };
+      var add = {};
+      labels.forEach(function (lb) {
+        if (!lb.mark || have[lb.mark]) return;
+        var s = sectionOf({ x: lb.x, y: lb.y, text: lb.mark }, titles); if (!s || !/^[A-Za-z]$/.test(s.letter)) return;
+        var n = T.filter(function (u) { return u.lay === secLay && u.text === s.letter && !isTitleKey(u) && Math.hypot(u.x - s.x, u.y - s.y) > 50; }).length || 1;
+        var k = lb.size + '|' + lb.mark;
+        add[k] = add[k] || { size: lb.size, name: lb.mark, n: 0, note: lb.mekki ? 'めっき' : '' };
+        add[k].n += (lb.cnt || 1) * n;
+      });
+      // ベースPL(2026-12-09 ユーザー指摘「ベースPLも漏れている」、26-14 N1P-1・N1P-2 の A断面): アンカーボルト「ABT …」のある断面の、符号の無い板の表記
+      // (PL-12x240x240)= 1枚 × 立面図の同じ記号の数。切板名は空欄、備考 ベースPL・マーク漏れ(図面に符号が無い。ユーザー確認)
+      T.forEach(function (t) {
+        if (!/^PL-[0-9.]+x[0-9.]+x[0-9.]+$/.test(t.text)) return;
+        if (labels.some(function (lb) { return lb.mark && Math.abs(lb.sx - t.x) < 1 && Math.abs(lb.sy - t.y) < 1; })) return;
+        var s = sectionOf(t, titles); if (!s || !/^[A-Za-z]$/.test(s.letter)) return;
+        if (!T.some(function (u) { return /^ABT\s/.test(u.text) && (sectionOf(u, titles) || {}).letter === s.letter; })) return;
+        var n = T.filter(function (u) { return u.lay === secLay && u.text === s.letter && !isTitleKey(u) && Math.hypot(u.x - s.x, u.y - s.y) > 50; }).length || 1;
+        var k = t.text + '|';
+        add[k] = add[k] || { size: t.text, name: '', n: 0, note: 'ベースPL・マーク漏れ' };
+        add[k].n += n;
+      });
+      var list = Object.keys(add).map(function (k) { return add[k]; });
+      if (!list.length) return;
+      result.products.forEach(function (p) { list.forEach(function (it) { p.items.push({ size: it.size, name: it.name, n: it.n, note: it.note }); }); });
+    })();
     // ---------- 柱の金物(2026-11-20 ユーザー指示、EB1-0C-04): レイヤ GEN のマークとその数量 ----------
     //  - マーク = GEN レイヤの文字(ND9H・N-R61K など。L-270 のような寸法の書き方は除く)。サイズ = マークのそば(800以内)で一番近い板の表記(PL-50・R.PL-28・PL-36・PL-50xφ1750・FB-90x12x4面)
     //  - 数量 = GEN レイヤに書かれたそのマークの数(十文字補強: N-R10BK・N-R70BK は2か所、N-R10AK・N-R70AK は1か所 = ユーザー確認)。「FB-90x12x4面」は ×4(NCKE1 = 4枚、ユーザー確認)
