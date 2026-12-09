@@ -600,7 +600,7 @@ def _leader_targets(L, f):
     out = {}
     for a in L.texts(f):
         s, x, y = a[0], a[1], a[2]
-        if not s.startswith("□-"):
+        if not (s.startswith("□-") or re.match(r"H-\d", s)):   # H形鋼の柱の表記も(26-14 N棟5節 塔屋の短管を指す H-300。2026-12-09)
             continue
         ul = [g for g in segs if abs(g[1] - g[3]) < 1 and abs(g[1] - (y - 15)) < 8 and min(g[0], g[2]) - 1 < x < max(g[0], g[2]) + 1]
         for g in ul:
@@ -1137,6 +1137,18 @@ def extract(L, Z, full, sec, order_rows, progress=None):
                 size = bh
                 rec = max(colbh, key=lambda a: a[2])
                 mat, mat_mark = material_of(L, f, T, rec, BH_MATERIAL)   # BHも左の印(○Ｂ=SN490B)
+            if colh:
+                # 引き出し線の先が短管の中にある H 表記があれば、その表記のサイズと材質。印が無ければ凡例の「無印」= SS400
+                #   (26-14 心斎橋 N棟5節 P6FL下: 別の立面図の H-300x300x10x15 が短管を指していて無印。柱の符号「C21」の下の表記は N□B=SN400B。
+                #   2026-12-09 ユーザー指示「無印なので SS400」)
+                hin = [a for a in view if re.fullmatch(r"H-\d+x\d+x[\d.]+x[\d.]+", a[0]) and (a[0], a[1], a[2]) in ldr0
+                       and yl - SIZE_LO <= ldr0[(a[0], a[1], a[2])][1] <= yu - SIZE_UP]
+                if hin:
+                    size_rec = min(hin, key=lambda a: abs(ldr0[(a[0], a[1], a[2])][1] - mid))
+                    size = size_rec[0].replace("x", "*")
+                    mat, mat_mark = material_of(L, f, T, size_rec, BH_MATERIAL)
+                    if mat_mark == "印なし":
+                        mat, mat_mark = "SS400", "無印"
             if colh and not mat:
                 mat, mat_mark = material_of(L, f, T, size_rec, BH_MATERIAL)
             if colh and up_t and lo_t and len(zone) == 2:
