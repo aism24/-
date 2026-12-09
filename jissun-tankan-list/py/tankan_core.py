@@ -1052,6 +1052,7 @@ def extract(L, Z, full, sec, order_rows, progress=None):
             for pi, part in enumerate(parts):
                 suf = "" if len(parts) == 1 or flx else ("上" if pi == len(parts) - 1 else ("下" if pi == 0 else "中"))
                 work.append((part, [z for z in zone0 if part[0][0] - 1 <= z[0] <= part[-1][0] + 1], suf, flx.get(pi)))
+        res0, phr_fl = len(res), None   # phr_fl: 塔屋の短管を入れた階(「P6FL」)。その図面のほかの短管も同じシートに
         for zone, allz, suf, flo in work:
             fy, fl = min(fls, key=lambda f_: abs(f_[0] - zone[-1][0]))
             pos = None
@@ -1064,7 +1065,13 @@ def extract(L, Z, full, sec, order_rows, progress=None):
             #   (26-14 心斎橋 N棟5節: 階ラベルは RFL と P6FL だけで、RFL の約5100上の板の組が RFL に入っていた。2026-12-09 ユーザー指示)
             if (min(abs(fy_ - y_) for fy_, f_ in fls for y_, s_ in (zone[0], zone[-1])) >= 1000
                     and any(re.fullmatch(r"PHR[A-Z]*\d+[A-Z]*", a[0]) and zone[0][0] - 1000 < a[2] < zone[-1][0] + 1000 for a in T if fx - 2000 < a[1] < fx + 12000)):
-                fl, pos = "PHRFL", None
+                # 上に塔屋の階ラベル「P6FL」があれば、シートは「P6FL」・柱符号の右(S列)に「P6FL下-1」。その図面の RFL の短管も同じ「P6FL」のシートに
+                #   (3つの表を1つのシートに。2026-12-09 ユーザー指示。階ラベル「P6FL」は FL_RE に入れていない=ほかの階の決まりは変えない)
+                pfl = [(y_, s_) for s_, x_, y_, r_, h_ in T if re.fullmatch(r"P\d+FL", s_) and h_ >= 80 and abs(x_ - fx) < 500 and y_ > zone[-1][0]]
+                if pfl:
+                    fl = min(pfl)[1]; pos = fl + "下"; phr_fl = fl
+                else:
+                    fl, pos = "PHRFL", None
             (yl, sl), (yu, su) = zone[0], zone[-1]
             lo, lo_t = secmark[sl]; up, up_t = secmark[su]
             lo_t = lo_t or TMAP.get(lo); up_t = up_t or TMAP.get(up)
@@ -1279,6 +1286,9 @@ def extract(L, Z, full, sec, order_rows, progress=None):
                             # 短管のすぐ上(1500 以内)とすぐ下の両方にめっき抜き孔がある短管は部分めっき(めっきの柱の途中の短管)も「メッキ製品」
                             #   (2026-12-09 ユーザー指示 N4C-2・3・4・7 の RF上 □-350。下の □-700 は上にしか孔が無いので含めない)
                             **(dict(plating=True) if plating or (any(yu < h_ < yu + 1500 for h_ in holes) and any(yl - 1600 < h_ < yl - 100 for h_ in holes)) else {})))
+        if phr_fl:
+            for b_ in res[res0:]:
+                b_["fl"] = phr_fl
     return res, log
 
 
