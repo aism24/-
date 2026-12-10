@@ -965,8 +965,10 @@
       // 引出線の先が別の断面の図の中にあれば、その断面(2026-12-10、桜島 3G-08: F断面の「PL-6x115 (オク側) / OGAR83」は文字が右の A断面の見出しに近く、
       // A断面の板にしていた。引出線は F断面の図の中の✕の板を指している)。表記の引出線(横線)の端から出る斜めの線が1本だけのときの、その先
       (function () {
-        // 符号が見出しから横に遠い(1500より)ときだけ。引出線は表記の下の線か、表記の左で終わる線
-        if (Math.abs(lb.x + 18 * lb.mark.length - (s.x + s.sx) / 2) <= 1500) return;
+        // 符号が見出しから横に遠い(1500より)とき、または引出線の先が符号の断面の見出しより下(= その断面の図の外)のとき。引出線は表記の下の線か、表記の左で終わる線
+        // (2026-12-10 ユーザー指摘、桜島 3G-08: W断面の「PL-9 / OGALR27」は文字が S断面の見出しのすぐ右上で横に約870しか離れず、S断面〈ACW下地・旗1〉の板にしていた。
+        //  引出線は下の W断面〈ALC下地・旗2〉の板を指す → 1→2。3G-03 の X断面の OGALR27 も R断面にしていた → 備考「ALC下地・ACW下地」→「ALC下地」)
+        var far = Math.abs(lb.x + 18 * lb.mark.length - (s.x + s.sx) / 2) > 1500;
         var h = hlines.filter(function (q) { return lb.sy - q.y >= -1 && lb.sy - q.y <= 40 && ((q.x0 <= lb.sx + 25 && q.x1 >= lb.sx + 25) || Math.abs(q.x1 - lb.sx) < 5); }).sort(function (a, b) { return (lb.sy - a.y) - (lb.sy - b.y); })[0];
         if (!h) return;
         var tips = [];
@@ -978,6 +980,7 @@
         });
         if (tips.length !== 1) return;
         var st = sectionOf({ x: tips[0].x, y: tips[0].y, text: '' }, titles);
+        if (!far && !(st && tips[0].y < s.y)) return;
         if (st && st !== s && /^[A-Za-z]$/.test(st.letter) && /^[A-Za-z]$/.test(s.letter)) s = st;
       })();
       var si = secInfo[s.letter];
