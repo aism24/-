@@ -915,7 +915,13 @@
       var frame = titles.filter(function (s) {
         var dy = lb.y - s.y, sc = (s.x + s.sx) / 2; if (dy <= 0 || dy > 2800 || Math.abs(cx - sc) > 5000) return false;
         var xa = Math.min(cx, sc), xb = Math.max(cx, sc);
-        return hlines.some(function (h) { return h.y > s.y && h.y < lb.y && h.x0 <= xa && h.x1 >= xb; });
+        // 線は寸法の点などで分かれて描かれていることがあるので、同じ高さでつながる線の両端まで伸ばして見る(2026-12-10、桜島 3G-06 の <OGALR28K>)
+        return hlines.some(function (h) {
+          if (!(h.y > s.y && h.y < lb.y && h.x0 <= xb && h.x1 >= xa)) return false;
+          var r0 = h.x0, r1 = h.x1, grown = true;
+          while (grown && (r0 > xa || r1 < xb)) { grown = false; hlines.forEach(function (g) { if (Math.abs(g.y - h.y) >= 0.5) return; if (g.x0 <= r1 + 1 && g.x1 > r1) { r1 = g.x1; grown = true; } if (g.x1 >= r0 - 1 && g.x0 < r0) { r0 = g.x0; grown = true; } }); }
+          return r0 <= xa && r1 >= xb;
+        });
       }).sort(function (a, b) { return (lb.y - a.y) - (lb.y - b.y); })[0];
       if (frame) return frame;
       titles.forEach(function (s) {
@@ -1924,9 +1930,25 @@
         // B断面(小梁の継手。間仕切用捨てPL の C-100 だけ)の中の b の旗が塞ぎPL の b断面を指していて食い違う。本当は d の旗と思われる)は、備考に「図面の断面？？」
         // 入れ子の旗が3つ以上ある大きな詳細図の断面(2026-12-09、桜島 3G-17A の H断面: 柱と梁の取り合いの中に ウ・エ・エ・オ)は除く
         var parentNoPl = !Object.keys(secInfo[L1].plates).some(function (m) { return m; }) && secInfo[L1].nested.length < 3;
-        secInfo[L1].nested.forEach(function (N) { addSecPlatesOnce([N], cnt, parentNoPl && Object.keys(secInfo[N].plates).some(function (m) { return m; })); addNested(N, cnt, depth + 1); });
+        secInfo[L1].nested.forEach(function (N) { if (!nestSkip[N]) addSecPlatesOnce([N], cnt, parentNoPl && Object.keys(secInfo[N].plates).some(function (m) { return m; })); addNested(N, cnt, depth + 1); });
       }
-      Object.keys(secInfo).forEach(function (L1) { if (secCount[L1]) addNested(L1, secCount[L1], 0); });
+      // 1つの断面の中の入れ子をたどって、深い入れ子の断面の板(符号・サイズ・枚数)が、浅い入れ子の断面(その断面の親すじではないもの)とまったく同じなら、
+      // 同じ板を別の向きから切った図とみて数えない(2026-12-10 ユーザー指摘「OGAR14 は10枚では？」、桜島 3G-06: G断面の中の N断面(小梁の PL-9 OGAR14 2枚)と、
+      // G断面の中の R断面(同じ小梁)の中の S断面(PL-9 OGAR14 2枚)が同じ板。F断面の P(1枚)・Q(2枚)のように中身が違うものは今までどおり別々に数える)
+      var nestSkip = {};
+      function nestSkipOf(root) {
+        var depth = {}, par = {}, q = [root]; depth[root] = 0;
+        while (q.length) { var c = q.shift(); (secInfo[c] ? secInfo[c].nested : []).forEach(function (N) { if (secInfo[N] && !(N in depth)) { depth[N] = depth[c] + 1; par[N] = c; q.push(N); } }); }
+        var sig = function (L) { var ps = secInfo[L].plates, ks = Object.keys(ps).filter(function (m) { return m && m.charAt(0) !== '#'; }).sort(); return ks.length ? ks.map(function (m) { return m + ':' + ps[m].size + ':' + ps[m].n; }).join(',') : ''; };
+        var isAnc = function (a, b) { while (b in par) { b = par[b]; if (b === a) return true; } return false; };
+        var out = {}, ns = Object.keys(depth).filter(function (L) { return L !== root; });
+        ns.forEach(function (B) {
+          var sb = sig(B); if (!sb) return;
+          if (ns.some(function (A) { return A !== B && depth[A] < depth[B] && !isAnc(A, B) && sig(A) === sb; })) out[B] = 1;
+        });
+        return out;
+      }
+      Object.keys(secInfo).forEach(function (L1) { if (secCount[L1]) { nestSkip = nestSkipOf(L1); addNested(L1, secCount[L1], 0); nestSkip = {}; } });
       // ササラ受け(2026-12-02 ユーザー確認、26-16 EB3-3B-13): 旗は1つだけで、平面図にササラの取り付きの GPL(断面の GPL の板厚だけ離れた平行な縦線2本)が
       // 4か所描かれている。その断面の板 = 平面図の場所の数 × 断面図の枚数(B・C断面 GPL 1・リブ 2、D断面 GPL 1・リブ 1 → GPL 4・リブ 8 / 4)。
       // 今までは旗のない板が断面を引き継いだ分と平面図で数え直した分が重なり(リブ 10)、または平面図で数えられず1か所分(GPL 1)だった
@@ -3392,6 +3414,27 @@
         var n = mine.filter(function (l) { var mx = (l[0] + l[2]) / 2, my = (l[1] + l[3]) / 2; return !inBox(mx, my) && inView(v, { x: mx, y: my }) && Math.abs(Math.hypot(l[2] - l[0], l[3] - l[1]) - len) <= 1; }).length;
         if (n) add(lb.text, len, n, ttl.text);
       });
+      // デッキ受けの山形鋼を継いで作る長さの書き込み(2026-12-10 ユーザー指摘「デッキ受け L-100x75x7 の 3765.2 と 3831 が不足。その下の 1831+2000、1765+2000 を備考に」、桜島 3G-06):
+      //  平面図の寸法の数字(3831)のすぐ下に「L=1831x1p」「L=2000x1p」が縦に並び、部分の長さの合計が寸法の数字と同じ(差1以内)なら、
+      //  デッキ受けの山形鋼(「デッキ受け」のレイヤの L- の表記)= 寸法の長さ × 1本(1p)、備考 デッキ受け・1831+2000。
+      //  この書き込みがある図面では、平面図の線から読んだデッキ受けの山形鋼の行(150・199・232 など)は使わない
+      (function () {
+        var deckL = T.filter(function (t) { return /^L-[0-9.]+x[0-9.]+x[0-9.]+$/.test(t.text) && t.lay > 0 && /デッキ受け/.test(P.layers[t.lay - 1] || ''); })[0];
+        if (!deckL) return;
+        var lps = T.filter(function (t) { return /^L=[0-9.]+x[0-9]+p$/.test(t.text) && inView(v, t); });
+        var got = [];
+        T.forEach(function (d) {
+          if (!/^[0-9]+(\.[0-9]+)?$/.test(d.text) || !inView(v, d)) return;
+          var parts = lps.filter(function (u) { return Math.abs(u.x - d.x) < 50 && d.y - u.y > 0 && d.y - u.y < 400; }).sort(function (a, b) { return b.y - a.y; });
+          if (parts.length < 2) return;
+          var ls = parts.map(function (u) { return parseFloat(/^L=([0-9.]+)/.exec(u.text)[1]); }), ps = parts.map(function (u) { return parseInt(/x([0-9]+)p$/.exec(u.text)[1], 10); });
+          if (Math.abs(ls.reduce(function (a, x) { return a + x; }, 0) - parseFloat(d.text)) > 1 || ps.some(function (x) { return x !== ps[0]; })) return;
+          got.push({ len: parseFloat(d.text), n: ps[0], note: 'デッキ受け・' + ls.join('+') });
+        });
+        if (!got.length) return;
+        Object.keys(items).forEach(function (k) { if (items[k].size === deckL.text && items[k].notes.indexOf('デッキ受け') >= 0) delete items[k]; });
+        got.forEach(function (g) { add(deckL.text, g.len, g.n, g.note); });
+      })();
       if (evHold) Object.keys(items).forEach(function (k) { if (items[k].notes.some(function (n) { return /^EV(\||#|$)/.test(n); })) items[k].notes.push('要確認(EV保留)'); });
       var allMekki = !T.some(function (t) { return /めっき範囲/.test(t.text); }) && T.some(function (t) { return /^(メッキ|めっき)$/.test(t.text) && v.products.some(function (p) { return Math.abs(t.y - p.y) < 15 && t.x > p.x && t.x < (p.xr || p.x) + 1500; }); });
       var list = Object.keys(items).map(function (k) {
