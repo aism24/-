@@ -715,7 +715,9 @@
     // 断面の副題「(EV鉄骨取合)」
     // 「めっき範囲」は下の図の範囲を示す書き込みで、副題ではない(2026-11-24 ユーザー指摘、WA2-3G-06: A断面のすぐ下の「めっき範囲」は D断面の上の書き込み。MG124・MGR50 はめっき範囲ではない)
     titles.forEach(function (s) {
-      var sub = T.find(function (t) { return s.y - t.y > 60 && s.y - t.y < 320 && Math.abs(t.x - (s.x + s.sx) / 2) < 400 && !/^[A-Za-z]$/.test(t.text) && t.text !== 'SEC' && !/範囲$/.test(t.text) && !/^[0-9.]+$/.test(t.text); });   // 寸法の数字(「300」)は副題にしない(2026-12-01、26-16 EB3-3B-08 の D断面)
+      // 候補が2つ以上なら見出しに一番近いもの(2026-12-10 ユーザー指摘「C断面の備考は材質ではない」、桜島 3G-14: 見出しの下142の「ACW下地」でなく、312下の表題欄の「材  質」を取っていた)
+      var sub = T.filter(function (t) { return s.y - t.y > 60 && s.y - t.y < 320 && Math.abs(t.x - (s.x + s.sx) / 2) < 400 && !/^[A-Za-z]$/.test(t.text) && t.text !== 'SEC' && !/範囲$/.test(t.text) && !/^[0-9.]+$/.test(t.text); })   // 寸法の数字(「300」)は副題にしない(2026-12-01、26-16 EB3-3B-08 の D断面)
+        .sort(function (a, b) { return (s.y - a.y) - (s.y - b.y); })[0];
       s.sub = sub ? stripParen(sub.text) : '';
     });
 
@@ -3065,7 +3067,12 @@
           }
           if (got) doneCh[t.text] = 1;
         });
-        var doneL = {};
+        var doneL = {}, hitsL = [];
+        // 長方形のそば(700以内)の、同じ断面の寸法の数字(小さい順に並べた文字)
+        var numsNear = function (p, letter) {
+          return T.filter(function (u) { return /^[0-9]+(\.[0-9]+)?$/.test(u.text) && dist(u, p) < 700 && (secAt(u) || {}).letter === letter; })
+            .map(function (u) { return parseFloat(u.text); }).sort(function (a, b) { return a - b; }).join(',');
+        };
         // ② 断面図の「2L-65x65x6」(引出線の先が 脚の幅 x 長さ の長方形): 長さ = 長方形の長い辺、本数 = 表記の枚数(2L = 2)× 断面の場所の数。サイズは L-65x65x6
         T.forEach(function (t) {
           var m = /^([0-9]+)L-([0-9.]+)x([0-9.]+)x([0-9.]+)$/.exec(t.text); if (!m) return;   // 「2L-」の書き方だけ(N2G-16 の L-150x90x9 は脚の線を長さと読むので除く)
@@ -3081,7 +3088,7 @@
             });
           });
           if (!tip) return;
-          var leg = parseFloat(m[2]), len = 0;
+          var leg = parseFloat(m[2]), len = 0, rc = null;
           L.forEach(function (a) {   // 先端のそば(20以内)の、長さ = 脚の幅 の線と、その端から直角に出る線
             var la = Math.hypot(a[2] - a[0], a[3] - a[1]); if (Math.abs(la - leg) > 1.5) return;
             var near = Math.min(Math.hypot(a[0] - tip[0], a[1] - tip[1]), Math.hypot(a[2] - tip[0], a[3] - tip[1]));
@@ -3090,11 +3097,32 @@
               var sh = [[a[0], a[1]], [a[2], a[3]]].some(function (e) { return [[b[0], b[1]], [b[2], b[3]]].some(function (f) { return Math.hypot(e[0] - f[0], e[1] - f[1]) < 1; }); });
               var perp = Math.abs((a[2] - a[0]) * (b[2] - b[0]) + (a[3] - a[1]) * (b[3] - b[1])) < 0.05 * la * lb;
               var dTip = Math.min(near, Math.hypot(b[0] - tip[0], b[1] - tip[1]), Math.hypot(b[2] - tip[0], b[3] - tip[1]));
-              if (sh && perp && dTip < 20 && lb > len) len = lb;
+              if (sh && perp && dTip < 20 && lb > len) { len = lb; rc = { x: a[0], y: a[1] }; }
             });
           });
           if (!len) return;
           add(shp, Math.round(len * 10) / 10, parseInt(m[1], 10) * secTot[s.letter], s.sub || ''); doneL[shp] = 1;
+          hitsL.push({ shp: shp, k: parseInt(m[1], 10), leg: leg, len: len, letter: s.letter, rc: rc, nums: numsNear(rc, s.letter) });
+        });
+        // 表記の無い断面に、表記のある断面と同じ山形鋼の絵(脚の幅 x 長さ の長方形)と同じ寸法の数字があれば、同じ山形鋼とみなす
+        // (2026-12-10 ユーザー指摘「L-65 は 8本」、桜島 3G-11: Q・K・N断面に「2L-65x65x6」、同じ絵の S断面(H断面の中)だけ表記が無い。2本 × 4か所 = 8)
+        var doneSec = {};
+        hitsL.forEach(function (h) {
+          var done = doneSec[h.shp] = doneSec[h.shp] || {}; hitsL.forEach(function (g) { if (g.shp === h.shp) done[g.letter] = 1; });
+          L.forEach(function (a) {
+            var la = Math.hypot(a[2] - a[0], a[3] - a[1]); if (Math.abs(la - h.leg) > 1.5) return;
+            L.forEach(function (b) {
+              var lb = Math.hypot(b[2] - b[0], b[3] - b[1]); if (Math.abs(lb - h.len) > 0.5) return;
+              var sh = [[a[0], a[1]], [a[2], a[3]]].some(function (e) { return [[b[0], b[1]], [b[2], b[3]]].some(function (f) { return Math.hypot(e[0] - f[0], e[1] - f[1]) < 1; }); });
+              if (!sh || Math.abs((a[2] - a[0]) * (b[2] - b[0]) + (a[3] - a[1]) * (b[3] - b[1])) >= 0.05 * la * lb) return;
+              var p = { x: a[0], y: a[1] }, s2 = secAt(p); if (!s2 || done[s2.letter] || !secTot[s2.letter]) return;
+              if (hitsL.some(function (g) { return dist(g.rc, p) < g.len + g.leg; })) return;   // 表記の引出線の先の長方形そのもの(3G-03 は表記を隣の X断面と読むが、絵は S断面)
+              if (T.some(function (u) { return /^[0-9]*L-/.test(u.text) && (secAt(u) || {}).letter === s2.letter; })) return;   // 山形鋼の表記がある断面は除く
+              var nums = numsNear(p, s2.letter); if (!nums || nums !== h.nums) return;
+              done[s2.letter] = 1;
+              add(h.shp, Math.round(h.len * 10) / 10, h.k * secTot[s2.letter], s2.sub || '');
+            });
+          });
         });
       })();
       // 英字の断面(副題 袖壁取合)の山形鋼で、図の中に「袖壁取合 / L-150x150x12」と書いた寸法の列が 3つの数字(梁の端から・山形鋼・梁の端まで)のもの
