@@ -962,6 +962,24 @@
         var sg = function (x) { return x > lb.x ? 1 : -1; };
         if (sg(lb.sx) === sg((sL.x + sL.sx) / 2) && sg((s.x + s.sx) / 2) !== sg(lb.sx) && Math.abs(lb.x - lb.sx) < 600 && Math.abs(lb.x - (s.x + s.sx) / 2) > 1200) s = sL;
       }
+      // 引出線の先が別の断面の図の中にあれば、その断面(2026-12-10、桜島 3G-08: F断面の「PL-6x115 (オク側) / OGAR83」は文字が右の A断面の見出しに近く、
+      // A断面の板にしていた。引出線は F断面の図の中の✕の板を指している)。表記の引出線(横線)の端から出る斜めの線が1本だけのときの、その先
+      (function () {
+        // 符号が見出しから横に遠い(1500より)ときだけ。引出線は表記の下の線か、表記の左で終わる線
+        if (Math.abs(lb.x + 18 * lb.mark.length - (s.x + s.sx) / 2) <= 1500) return;
+        var h = hlines.filter(function (q) { return lb.sy - q.y >= -1 && lb.sy - q.y <= 40 && ((q.x0 <= lb.sx + 25 && q.x1 >= lb.sx + 25) || Math.abs(q.x1 - lb.sx) < 5); }).sort(function (a, b) { return (lb.sy - a.y) - (lb.sy - b.y); })[0];
+        if (!h) return;
+        var tips = [];
+        [h.x0, h.x1].forEach(function (ex) {
+          L.forEach(function (l) {
+            if (Math.abs(l[1] - l[3]) < 0.5 || Math.abs(l[0] - l[2]) < 0.5) return;
+            if (Math.hypot(l[0] - ex, l[1] - h.y) < 1) tips.push({ x: l[2], y: l[3] }); else if (Math.hypot(l[2] - ex, l[3] - h.y) < 1) tips.push({ x: l[0], y: l[1] });
+          });
+        });
+        if (tips.length !== 1) return;
+        var st = sectionOf({ x: tips[0].x, y: tips[0].y, text: '' }, titles);
+        if (st && st !== s && /^[A-Za-z]$/.test(st.letter) && /^[A-Za-z]$/.test(s.letter)) s = st;
+      })();
       var si = secInfo[s.letter];
       si.plates[lb.mark] = si.plates[lb.mark] || { size: lb.size, n: 0, mekki: false };
       si.plates[lb.mark].n += lb.cnt;
@@ -1282,6 +1300,14 @@
       });
       if (!best) return;
       var tw = bh[3], tf = bh[4];
+      // 並んだ2つが同じ符号なら、その2つが上下のフランジ・残りの1つがウェブ(2026-12-10、桜島 3G-08 C断面「BH-1200x199x9x12」の横の
+      // 「OGAR109K / OGAR109K / OGAR110」= フランジ PL-12 OGAR109K 2枚・ウェブ PL-9 OGAR110 1枚。今までは OGAR109K 1枚・OGAR110 PL-12 にしていた)
+      if (best[0].text !== best[2].text && (best[0].text === best[1].text || best[1].text === best[2].text)) {
+        var fm2 = best[1].text, wm2 = best[0].text === best[1].text ? best[2].text : best[0].text;
+        if (!si.plates[fm2]) { si.plates[fm2] = { size: 'PL-' + tf, n: 2, mekki: false }; bhSrc.add(fm2); }
+        if (!si.plates[wm2]) { si.plates[wm2] = { size: 'PL-' + tw, n: 1, mekki: false }; bhSrc.add(wm2); }
+        return;
+      }
       // 上下のフランジが同じ符号(26-16 EB3-3B-10 B断面の NBER21K・NBER22・NBER21K。2026-12-01 ユーザー回答「B断面は平面に書かず BH で板組」)は
       // フランジ2枚。ほかの図(平面図の 2PL-12 = A断面)で拾っていても重ねて数える
       var same = best[0].text === best[2].text;
@@ -1392,7 +1418,10 @@
     var saya = null;
     (function () {
       // 名前は「サヤ管」。無ければ「さや管」(EA1-3B-03。管の表記は名前のすぐ下)も(2026-11-20 ユーザー指示「さや管は拾えない？」)
-      var title = T.filter(function (t) { return t.text === 'サヤ管' && !isLeft(t) && !sectionOf(t, titles); })[0];
+      // 先に: サヤ管のレイヤの「サヤ管」で、上(100〜2600)に管の表記があるもの = 詳細図の名前(2026-12-10、桜島 3G-08: 詳細図の「サヤ管」の左に
+      // 「DK1 SEC」があり断面の文字と判定され、立面図の凡例「サヤ管 <TS140>」を名前にして管の表記が見つからず、サヤ管を拾えていなかった)
+      var title = T.filter(function (t) { return t.text === 'サヤ管' && !isLeft(t) && t.lay > 0 && /サヤ管/.test(P.layers[t.lay - 1] || '') && T.some(function (u) { return /^P-([0-9.]+)φ?x([0-9.]+)$/.test(u.text) && u.y - t.y > 100 && u.y - t.y < 2600 && Math.abs(u.x - t.x) < 1900; }); })[0];
+      if (!title) title = T.filter(function (t) { return t.text === 'サヤ管' && !isLeft(t) && !sectionOf(t, titles); })[0];
       var below = false;
       if (!title) { title = T.filter(function (t) { return /^(さや管|サヤ管|サヤ菅)$/.test(t.text) && !isLeft(t) && !sectionOf(t, titles); })[0]; below = true; }
       // 図の右に断面図が無く、図の範囲が右端まで広がって詳細図も図の中になる図面(2026-11-21、EA1-RG-05): 名前のすぐ下(400以内)に管の表記がある「サヤ管」
@@ -3454,10 +3483,11 @@
         });
         // ② 分け方の書き込み
         var splitOf = function (d) {
-          // 書き込みは寸法の数字の下(400以内)か上(400以内)。近い順に並べる
+          // 書き込みは寸法の数字の下(400以内)か上(400以内)
           var side = function (sg) { return lps.filter(function (u) { var dy = (d.y - u.y) * sg; return Math.abs(u.x - d.x) < 50 && dy > 0 && dy < 400; }).sort(function (a, b) { return Math.abs(a.y - d.y) - Math.abs(b.y - d.y); }); };
           var parts = side(1); if (parts.length < 2) parts = side(-1);
           if (parts.length < 2) return null;
+          parts = parts.slice().sort(function (a, b) { return b.y - a.y; });   // 備考は図面の上から順(3G-08: 寸法の上の L=1765・L=2000 → 1765+2000)
           var ls = parts.map(function (u) { return parseFloat(/^L=([0-9.]+)/.exec(u.text)[1]); }), ps = parts.map(function (u) { return parseInt(/x([0-9]+)p$/.exec(u.text)[1], 10); });
           if (Math.abs(ls.reduce(function (a, x) { return a + x; }, 0) - parseFloat(d.text)) > 1 || ps.some(function (x) { return x !== ps[0]; })) return null;
           return { ls: ls, p: ps[0] };
