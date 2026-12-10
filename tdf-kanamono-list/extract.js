@@ -3419,7 +3419,7 @@
       //  ① 線で読む: デッキ受けのレイヤに、山形鋼(「デッキ受け」のレイヤの L-AxBxt)を横から・上から見た3本の平行線(同じ範囲。間隔 t と A か B)があり、
       //     図の中に線の長さと同じ数字(寸法。線の範囲の中)があれば、長さ = その数字。本数 = 同じ範囲の3本線の組の数(立面図と平面図で同じ材が
       //     2回描かれるので、間隔 A の組と間隔 B の組の多い方)。
-      //  ② 寸法の数字のすぐ下に「L=1831x1p」「L=2000x1p」(部分の長さの合計 = 数字)があれば、備考を「デッキ受け・1831+2000」にする(本数は ①、
+      //  ② 寸法の数字のすぐ下か上に「L=1831x1p」「L=2000x1p」(部分の長さの合計 = 数字)があれば、備考を「デッキ受け・1831+2000」にする(本数は ①、
       //     ① が無ければ p)。① ② のどちらかがあれば、ほかの読み方のデッキ受けの山形鋼の行(150・199・232 など)は使わない
       (function () {
         var deckL = T.filter(function (t) { return /^L-[0-9.]+x[0-9.]+x[0-9.]+$/.test(t.text) && t.lay > 0 && /デッキ受け/.test(P.layers[t.lay - 1] || ''); })[0];
@@ -3454,7 +3454,9 @@
         });
         // ② 分け方の書き込み
         var splitOf = function (d) {
-          var parts = lps.filter(function (u) { return Math.abs(u.x - d.x) < 50 && d.y - u.y > 0 && d.y - u.y < 400; }).sort(function (a, b) { return b.y - a.y; });
+          // 書き込みは寸法の数字の下(400以内)か上(400以内)。近い順に並べる
+          var side = function (sg) { return lps.filter(function (u) { var dy = (d.y - u.y) * sg; return Math.abs(u.x - d.x) < 50 && dy > 0 && dy < 400; }).sort(function (a, b) { return Math.abs(a.y - d.y) - Math.abs(b.y - d.y); }); };
+          var parts = side(1); if (parts.length < 2) parts = side(-1);
           if (parts.length < 2) return null;
           var ls = parts.map(function (u) { return parseFloat(/^L=([0-9.]+)/.exec(u.text)[1]); }), ps = parts.map(function (u) { return parseInt(/x([0-9]+)p$/.exec(u.text)[1], 10); });
           if (Math.abs(ls.reduce(function (a, x) { return a + x; }, 0) - parseFloat(d.text)) > 1 || ps.some(function (x) { return x !== ps[0]; })) return null;
