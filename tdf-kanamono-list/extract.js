@@ -2363,7 +2363,21 @@
       });
       // デッキ受けの FB(2026-12-09 ユーザー指示「デッキ受けFB 6本」、桜島 3G-17): デッキ受けのレイヤの「FB-6x50」(長さの無い表記)の下線の端から出る引出線の先が、
       // 同じレイヤの縦線(FB の箱)の端に当たるもの1本ずつ。長さ = その縦線の長さ(240・300)。先が矢印(ア の図)のものは数えない
-      T.filter(function (t) { return /^FB-[0-9.]+x[0-9.]+$/.test(t.text) && inView(v, t) && /デッキ受け/.test(P.layers[t.lay - 1] || ''); }).forEach(function (t) {
+      T.filter(function (t) { return /^FB-[0-9.]+x[0-9.]+$/.test(t.text) && /デッキ受け/.test(P.layers[t.lay - 1] || ''); }).forEach(function (t) {
+        // 図の外の断面図(3G-17A のウ断面)の表記は、その断面の場所の数を掛ける(2026-12-10 ユーザー指摘「ウ断面に FB-6x50 長さ50 が2本ある。漏れ」、桜島 3G-17・17A:
+        // ウ断面は立面図に旗が無く、H断面(旗1つ)の中の入れ子 → 1か所 × 引出線2本 = 2)
+        var mul = 1;
+        if (!inView(v, t)) {
+          var sx = isLeft(t) ? null : sectionOf(t, titles);
+          var placesOf = function (L1, d) {
+            if (d > 5) return 0;
+            var f = flagsBySec[L1], n = f ? f.matched.length + f.unmatched : 0;
+            Object.keys(secInfo).forEach(function (L2) { if (L2 !== L1 && secInfo[L2].nested.indexOf(L1) >= 0) n += placesOf(L2, d + 1); });
+            return n;
+          };
+          mul = sx ? placesOf(sx.letter, 0) : 0;
+          if (!mul) return;
+        }
         var ul = L.find(function (l) { return Math.abs(l[1] - l[3]) < 0.5 && Math.abs(l[1] - t.y) < 20 && Math.abs(l[0] - l[2]) > 300 && (Math.abs(Math.max(l[0], l[2]) - t.x) < 20 || Math.abs(Math.min(l[0], l[2]) - t.x) < 20); });
         if (!ul) return;
         var ends = [[ul[0], ul[1]], [ul[2], ul[3]]], lens = {};
@@ -2372,13 +2386,13 @@
           var pe = [[l[0], l[1]], [l[2], l[3]]], k = pe.findIndex(function (f) { return ends.some(function (e) { return Math.hypot(e[0] - f[0], e[1] - f[1]) < 3; }); });
           if (k < 0) return;
           var e = pe[1 - k];
-          var box = L.filter(function (b) { return b[4] === t.lay && Math.abs(b[0] - b[2]) < 0.5 && Math.abs(b[0] - e[0]) < 1 && Math.abs(b[1] - b[3]) > 50 && (Math.abs(b[1] - e[1]) < 5 || Math.abs(b[3] - e[1]) < 5); })
+          var box = L.filter(function (b) { return b[4] === t.lay && Math.abs(b[0] - b[2]) < 0.5 && Math.abs(b[0] - e[0]) < 1 && Math.abs(b[1] - b[3]) > 49.5 && (Math.abs(b[1] - e[1]) < 5 || Math.abs(b[3] - e[1]) < 5); })   // 50 も(ウ断面の 50x50 の箱)
             .sort(function (p, q) { return Math.abs(p[1] - p[3]) - Math.abs(q[1] - q[3]); })[0];
           if (!box) return;
           var ln = Math.round(Math.abs(box[1] - box[3]) * 10) / 10;
           lens[ln] = (lens[ln] || 0) + 1;
         });
-        Object.keys(lens).forEach(function (ln) { add(t.text, parseFloat(ln), lens[ln], 'デッキ受け'); });
+        Object.keys(lens).forEach(function (ln) { add(t.text, parseFloat(ln), lens[ln] * mul, 'デッキ受け'); });
       });
 
       // FB: 表記の寸法の□(長さ×幅)を数える。梁が傾いていると□も傾くので、向きを問わず「長さLの平行な2本の線が幅Wだけ離れている」組を数える
