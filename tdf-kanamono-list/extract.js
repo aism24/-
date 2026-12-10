@@ -775,7 +775,7 @@
           if (st && /^[0-9]+G?PL-/.test(st.text) && noMark.indexOf(st) < 0) noMark.push(st);
           labels.splice(labels.indexOf(cur), 1);
         }
-        labels.push({ size: 'PL-' + (web ? d[1] : d[2]), cnt: !web && kind === 'BH' ? 2 : 1, mark: name, x: m.x, y: m.y, sx: near.x, sy: near.y, mekki: false });
+        labels.push({ size: 'PL-' + (web ? d[1] : d[2]), cnt: !web && kind === 'BH' ? 2 : 1, mark: name, x: m.x, y: m.y, sx: near.x, sy: near.y, mekki: false, bh: kind === 'BH' });
       });
       // 小梁の取り合いの部品(断面の「継手名 ESPJ200 / 部品名 ESP2 / サイズ □-200x200x12」の3段。ESP・SP・EP と継手)は拾わない
       // (2026-11-27 ユーザー指示「N2G-05 の R の ESP2・ESPJ200 は拾わなくて良い」→ 3段の部品は全図面で外す。以前は拾っていた)
@@ -851,6 +851,17 @@
     var secInfo = {};
     titles.forEach(function (s) { secInfo[s.letter] = { title: s, plates: {}, plateT: new Set(), shapes: [], joint: false, dims: [], nested: [] }; });
     var elevLabels = [];
+    // BH の表記から作った板の符号(2026-12-10 ユーザー指示「BH で手配されて切板対応しない場合がある」→ 注文書に無ければ備考「要確認(BH手配)」。
+    // 照合はアプリが注文書を読んでから行う。ここでは出力の行に bh: true を付けるだけ)。ほかで板の表記と組になった符号(切板と分かるもの)は除く
+    var bhSrc = new Set(), bhOnlyMemo = null;
+    function isBhOnly(name) {
+      if (!bhOnlyMemo) {
+        var plain = new Set(), bh = new Set(bhSrc);
+        labels.concat(elevLabels).forEach(function (lb) { if (!lb.mark) return; (lb.bh ? bh : plain).add(lb.mark); });
+        bhOnlyMemo = new Set(Array.from(bh).filter(function (m) { return !plain.has(m); }));
+      }
+      return typeof name === 'string' && name !== '' && bhOnlyMemo.has(name);
+    }
     // 孔の印(短い線が十字に交わる「+」や「✳」)の中心(2026-11-24、EB3-RG-07)
     var holeMarks = (function () {
       var sh = L.filter(function (l) { var n = Math.hypot(l[2] - l[0], l[3] - l[1]); return n >= 6 && n <= 60; })
@@ -899,6 +910,14 @@
     // 近くに断面が無いときだけ、上へ5000・横1900まで
     function sectionOfFar(lb) {
       var best = null, bs = Infinity, cx = lb.x + 18 * lb.mark.length;
+      // 横に長い平面図の中の板(2026-12-10 ユーザー指摘「OGALR24K が1枚多い」、桜島 3G-03 の B断面(平面図): 見出しから横2500離れた <OGALR24K> を、
+      // 平面図の下の ウ・オ断面にしていた): 符号と見出しの間に、両方の横の位置にかかる横線(平面図の枠・寸法線)がある見出しを先に使う
+      var frame = titles.filter(function (s) {
+        var dy = lb.y - s.y, sc = (s.x + s.sx) / 2; if (dy <= 0 || dy > 2800 || Math.abs(cx - sc) > 5000) return false;
+        var xa = Math.min(cx, sc), xb = Math.max(cx, sc);
+        return hlines.some(function (h) { return h.y > s.y && h.y < lb.y && h.x0 <= xa && h.x1 >= xb; });
+      }).sort(function (a, b) { return (lb.y - a.y) - (lb.y - b.y); })[0];
+      if (frame) return frame;
       titles.forEach(function (s) {
         var dy = lb.y - s.y, dx = Math.abs(cx - (s.x + s.sx) / 2);
         if (dy <= 0 || dy > 5000 || dx > 1900) return;
@@ -1143,7 +1162,7 @@
         var nf = g.filter(function (m) { return /(F[A-Z]?)K?$/.test(m.text) && !/WK?$/.test(m.text); }).length;
         g.forEach(function (m) {
           var web = /WK?$/.test(m.text);
-          elevLabels.push({ size: 'PL-' + (web ? d[1] : d[2]), mark: m.text, cnt: web || nf > 1 ? 1 : 2, x: m.x, y: m.y, sx: b.x, sy: b.y, note: b.text });
+          elevLabels.push({ size: 'PL-' + (web ? d[1] : d[2]), mark: m.text, cnt: web || nf > 1 ? 1 : 2, x: m.x, y: m.y, sx: b.x, sy: b.y, note: b.text, bh: true });
         });
       });
     })();
@@ -1265,16 +1284,28 @@
       var asF = best.filter(function (u) { return labels.some(function (lb) { return lb.mark === u.text && lb.size === 'PL-' + tf; }); });
       if (!same && asF.length === 2) {
         var w0 = best.filter(function (u) { return asF.indexOf(u) < 0; })[0];
-        if (!si.plates[w0.text]) si.plates[w0.text] = { size: 'PL-' + tw, n: 1, mekki: false };
+        if (!si.plates[w0.text]) { si.plates[w0.text] = { size: 'PL-' + tw, n: 1, mekki: false }; bhSrc.add(w0.text); }
         return;
       }
       [[best[0], tf], [best[1], tw], [best[2], tf]].forEach(function (x, i) {
         var m = x[0].text;
         if (same && i === 2) return;
         if (i !== 1 && plateMarks.has(m) && !same) return;
-        if (!si.plates[m]) si.plates[m] = { size: 'PL-' + x[1], n: same && i === 0 ? 2 : 1, mekki: false };
+        if (!si.plates[m]) { si.plates[m] = { size: 'PL-' + x[1], n: same && i === 0 ? 2 : 1, mekki: false }; bhSrc.add(m); }
       });
     });
+    // 親の断面と、その中の入れ子の断面(親の中の旗で示した断面。入れ子の中の入れ子も)に同じ符号があれば同じ板 → 入れ子の断面だけで数える
+    // (2026-12-10 ユーザー指摘「OGAR16K・OGAR75K が1枚多い」・承認「親と入れ子の断面に同じ符号があれば1回だけ数える」、桜島 3G-03 G断面
+    //  「BH-396x199x9x12 / OGAR75K / OGAR16K / OGAR76」の 75K・16K を、ケ・コ断面と二重に数えていた。符号の位置や距離には関係なく、断面の関係だけで決める)
+    (function () {
+      var desc = function (L1, seen) { (secInfo[L1] ? secInfo[L1].nested : []).forEach(function (N) { if (!seen[N] && secInfo[N]) { seen[N] = 1; desc(N, seen); } }); return seen; };
+      Object.keys(secInfo).forEach(function (L1) {
+        var ds = Object.keys(desc(L1, {})).filter(function (N) { return N !== L1; }); if (!ds.length) return;
+        Object.keys(secInfo[L1].plates).forEach(function (m) {
+          if (m && m.charAt(0) !== '#' && ds.some(function (N) { return secInfo[N].plates[m]; })) delete secInfo[L1].plates[m];
+        });
+      });
+    })();
 
     // 名前だけの断面図(「A SEC」の見出しが無く、図の下に「外装ALC下地」とだけ書いた図。2G-01)を1つだけ探す。
     // 使うのは、旗がなくどの断面か決められない板があるときだけ(上の views の中で判断)
@@ -3358,7 +3389,9 @@
         var toks = []; parts.join('・').split('・').forEach(function (x) { if (x && toks.indexOf(x) < 0) toks.push(x); });
         var rank = function (x) { return /^図面NG/.test(x) ? 1 : x === 'マーク漏れ' ? 2 : /^要確認/.test(x) ? 3 : 0; };
         toks = toks.map(function (x, i) { return { x: x, i: i }; }).sort(function (a, b) { return rank(a.x) - rank(b.x) || a.i - b.i; }).map(function (o) { return o.x; });
-        return { size: it.size, name: it.name, n: it.n, note: toks.join('・') };
+        var o = { size: it.size, name: it.name, n: it.n, note: toks.join('・') };
+        if (isBhOnly(it.name)) o.bh = true;
+        return o;
       });
       // 「(EA12-3TB888-2梁取付)」の書き込みのすぐ下の見出し(LGS下地)の金物は、その製品だけに付ける(2026-11-20 ユーザー指示、EA1-3B-03: -2 だけ LGS下地あり)
       var onlyFor = {};   // 見出し → 製品名の一覧
@@ -3379,7 +3412,7 @@
       v.products.forEach(function (p) {
         result.products.push({ view: views.indexOf(v), zuban: info.zuban, name: p.name, fugo: p.fugo, dai: p.dai, size: main, length: length, y: p.y, x: p.x,
           items: list.filter(function (it) { return !(it.note && onlyFor[it.note]) || onlyFor[it.note].indexOf(p.name) >= 0; })
-            .map(function (it) { return { size: it.size, name: it.name, n: it.n, note: it.note }; }) });
+            .map(function (it) { return copyItem(it); }) });
       });
     });
     // 図面の上段の図から順(チェックしやすい)。同じ図の製品は製品名の番号順(GJ9→GJ10→GJ12)
@@ -3389,7 +3422,7 @@
     if (pr.rows.some(function (r) { return r.column; })) {
       result.columnDrawing = true;
       var colItems = columnItems();
-      result.products.forEach(function (p) { if (pr.rows.some(function (r) { return r.column && r.name === p.name; })) p.items = colItems.map(function (it) { return { size: it.size, name: it.name, n: it.n, note: it.note }; }); });   // 製品ごとに別の行(画面で1台だけ直せるように)
+      result.products.forEach(function (p) { if (pr.rows.some(function (r) { return r.column && r.name === p.name; })) p.items = colItems.map(function (it) { return copyItem(it); }); });   // 製品ごとに別の行(画面で1台だけ直せるように)
       if (!colItems.length) result.warnings.push('柱の詳細図です。製品は読みましたが、GENレイヤのマークが見つからないため金物は抽出していません');
     }
     // 「図示」の行が無い柱の図面(2026-12-09 ユーザー指摘、26-14 N1P-1「1階間柱詳細図」): 図面名が「…柱詳細図」なら、長さだけ柱モード(tdf_column)で読む。
@@ -3426,7 +3459,7 @@
       });
       var list = Object.keys(add).map(function (k) { return add[k]; });
       if (!list.length) return;
-      result.products.forEach(function (p) { list.forEach(function (it) { p.items.push({ size: it.size, name: it.name, n: it.n, note: it.note }); }); });
+      result.products.forEach(function (p) { list.forEach(function (it) { p.items.push(copyItem(it)); }); });
     })();
     // ---------- 柱の金物(2026-11-20 ユーザー指示、EB1-0C-04): レイヤ GEN のマークとその数量 ----------
     //  - マーク = GEN レイヤの文字(ND9H・N-R61K など。L-270 のような寸法の書き方は除く)。サイズ = マークのそば(800以内)で一番近い板の表記(PL-50・R.PL-28・PL-36・PL-50xφ1750・FB-90x12x4面)
@@ -4091,6 +4124,8 @@
     return cmpNat(a.name, b.name);
   }
 
+  // 出力の行の写し(BH の表記から作った板の印 bh も残す。2026-12-10)
+  function copyItem(it) { var o = { size: it.size, name: it.name, n: it.n, note: it.note }; if (it.bh) o.bh = true; return o; }
   var api = { parse: parse, extract: extract, parentZubanOf: parentZubanOf, kindOf: kindOf, cmpItem: cmpItem, cmpNat: cmpNat };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.KanamonoExtract = api;
