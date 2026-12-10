@@ -2113,7 +2113,7 @@
         Object.keys(others).forEach(function (ln) { add(saya.size, parseFloat(ln), others[ln], sNote); });
       }
       // NKソケット(2026-12-10 ユーザー指示「立面図にある NKソケット の本数も拾って」、桜島 3G-01・2G-01):
-      // 「NKソケット」の書き込みがあれば、ソケットのレイヤの小さな長方形(28.4x50 など)を立面図で数える。備考はそばの「オク側」「テマエ側」
+      // 「NKソケット」の書き込みがあれば、ソケットのレイヤの小さな長方形(28.4x50 など)を立面図で数える
       (function () {
         var lab = T.filter(function (t) { return inView(v, t) && /^NKソケット$/.test(t.text); }); if (!lab.length) return;
         var li = {}; P.layers.forEach(function (n, i) { if (/ソケット/.test(n)) li[i + 1] = 1; });
@@ -2130,9 +2130,7 @@
           });
         });
         var n = Object.keys(bx).length; if (!n) return;
-        var sides = [];
-        lab.forEach(function (t) { var w = T.filter(function (u) { return /側$/.test(u.text) && Math.abs(u.y - t.y) < 60 && u.x > t.x && u.x - t.x < 700; })[0]; if (w && sides.indexOf(w.text) < 0) sides.push(w.text); });
-        add('NKソケット', '', n, sides.join('・'));
+        add('NKソケット', '', n, 'NKソケット');   // 備考もサイズと同じ「NKソケット」、長さは空欄、オク側・テマエ側は分けず1行(2026-12-10 ユーザー回答)
       })();
       // 管(スリーブ管 P-318.5x6 と L=1310。1G-01。2026-11-20 ユーザー指示): 図の中の表記1つにつき1本
       T.forEach(function (t) {
