@@ -1962,25 +1962,11 @@
         // B断面(小梁の継手。間仕切用捨てPL の C-100 だけ)の中の b の旗が塞ぎPL の b断面を指していて食い違う。本当は d の旗と思われる)は、備考に「図面の断面？？」
         // 入れ子の旗が3つ以上ある大きな詳細図の断面(2026-12-09、桜島 3G-17A の H断面: 柱と梁の取り合いの中に ウ・エ・エ・オ)は除く
         var parentNoPl = !Object.keys(secInfo[L1].plates).some(function (m) { return m; }) && secInfo[L1].nested.length < 3;
-        secInfo[L1].nested.forEach(function (N) { if (!nestSkip[N]) addSecPlatesOnce([N], cnt, parentNoPl && Object.keys(secInfo[N].plates).some(function (m) { return m; })); addNested(N, cnt, depth + 1); });
+        secInfo[L1].nested.forEach(function (N) { addSecPlatesOnce([N], cnt, parentNoPl && Object.keys(secInfo[N].plates).some(function (m) { return m; })); addNested(N, cnt, depth + 1); });
       }
-      // 1つの断面の中の入れ子をたどって、深い入れ子の断面の板(符号・サイズ・枚数)が、浅い入れ子の断面(その断面の親すじではないもの)とまったく同じなら、
-      // 同じ板を別の向きから切った図とみて数えない(2026-12-10 ユーザー指摘「OGAR14 は10枚では？」、桜島 3G-06: G断面の中の N断面(小梁の PL-9 OGAR14 2枚)と、
-      // G断面の中の R断面(同じ小梁)の中の S断面(PL-9 OGAR14 2枚)が同じ板。F断面の P(1枚)・Q(2枚)のように中身が違うものは今までどおり別々に数える)
-      var nestSkip = {};
-      function nestSkipOf(root) {
-        var depth = {}, par = {}, q = [root]; depth[root] = 0;
-        while (q.length) { var c = q.shift(); (secInfo[c] ? secInfo[c].nested : []).forEach(function (N) { if (secInfo[N] && !(N in depth)) { depth[N] = depth[c] + 1; par[N] = c; q.push(N); } }); }
-        var sig = function (L) { var ps = secInfo[L].plates, ks = Object.keys(ps).filter(function (m) { return m && m.charAt(0) !== '#'; }).sort(); return ks.length ? ks.map(function (m) { return m + ':' + ps[m].size + ':' + ps[m].n; }).join(',') : ''; };
-        var isAnc = function (a, b) { while (b in par) { b = par[b]; if (b === a) return true; } return false; };
-        var out = {}, ns = Object.keys(depth).filter(function (L) { return L !== root; });
-        ns.forEach(function (B) {
-          var sb = sig(B); if (!sb) return;
-          if (ns.some(function (A) { return A !== B && depth[A] < depth[B] && !isAnc(A, B) && sig(A) === sb; })) out[B] = 1;
-        });
-        return out;
-      }
-      Object.keys(secInfo).forEach(function (L1) { if (secCount[L1]) { nestSkip = nestSkipOf(L1); addNested(L1, secCount[L1], 0); nestSkip = {}; } });
+      // (2026-12-10 の「深い入れ子の断面の板が浅い入れ子の断面と同じなら数えない」は取りやめ。同日ユーザー指摘「CSb396 に溶接付けされる Sb396 にも
+      //  OGAR14 が2枚入る。合計12枚」、桜島 3G-06: G断面の中の N断面(CSb396 の PL-9 OGAR14 2枚)と、R断面の中の S断面(Sb396 の PL-9 OGAR14 2枚)は別の梁の板)
+      Object.keys(secInfo).forEach(function (L1) { if (secCount[L1]) addNested(L1, secCount[L1], 0); });
       // ササラ受け(2026-12-02 ユーザー確認、26-16 EB3-3B-13): 旗は1つだけで、平面図にササラの取り付きの GPL(断面の GPL の板厚だけ離れた平行な縦線2本)が
       // 4か所描かれている。その断面の板 = 平面図の場所の数 × 断面図の枚数(B・C断面 GPL 1・リブ 2、D断面 GPL 1・リブ 1 → GPL 4・リブ 8 / 4)。
       // 今までは旗のない板が断面を引き継いだ分と平面図で数え直した分が重なり(リブ 10)、または平面図で数えられず1か所分(GPL 1)だった
