@@ -214,6 +214,20 @@ async function startAppInner(mode) {
       inputBook = null;
     }
   }
+  // 梁・柱モード(入力データの取り込みを除く)も、押すたびに図面のあるサーバーを選ぶ(2026-12-10 ユーザー指示。
+  // 金物リスト・短管リストと同じく、サーバーの「①進行中工事」の中のTDFは、ダウンロードのときに絶対パスを
+  // 貼り付けなくても図番にリンクが付く)。覚えたフォルダは帳票チェックと共用。
+  if ((mode === 'beam' || mode === 'column') && !inputBook) {
+    const r = await askServerRoot({
+      note: '図番のハイパーリンクに使います(絶対パスの貼り付けは不要です)',
+      verb: '選びます',
+      skipLabel: 'サーバーを使わない(リンクはダウンロード時に絶対パスを貼り付け)',
+    });
+    if (!r) return; // 戻る
+    extractServer = r.server;
+    extractRoot = r.root;
+  }
+  if (mode === 'beam' || mode === 'column') renderExtractServer(); // 入力データの取り込みでは案内を出さない
   // 帳票チェックは、押すたびに図面のあるサーバー(鳥取/本社)を選ぶ(2026-11-13 ユーザー指示)
   if (mode === 'check' && !(await askCheckServer())) return; // 戻る
   // 利用記録シートへ日時・工場・モードを記録する(失敗してもアプリ利用は継続させる)。
@@ -472,7 +486,7 @@ window.addEventListener('resize', () => {
   if (document.getElementById('manual-overlay').classList.contains('open')) positionManualLink();
 });
 
-const manualPageSrc = n => `assets/manual/page${n}.png?v=20261118c`;
+const manualPageSrc = n => `assets/manual/page${n}.png?v=20261210a`;
 const manualPreloaded = new Set();
 function renderManualPage() {
   document.getElementById('manual-image').src = manualPageSrc(manualPage);
@@ -658,15 +672,92 @@ let extractBatches = [];
 let batchSeq = 0;
 let pickSeq = 0;
 
+// ---------- 図面のあるサーバー(梁・柱モード。2026-12-10 金物リスト・短管リストに倣う) ----------
+// モードを押したときに選んだサーバーと、その「①進行中工事」(帳票チェックと同じく、ブラウザに覚えたもの)。
+// 取り込むTDFが「①進行中工事」の中にあれば、その場所(サーバーのパス + ①進行中工事からのフォルダ)を
+// 行の _dir に控え、Excelの図番のリンクに使う。外のTDF(場所が分からない)は、今までどおり
+// ダウンロードのときに絶対パスを聞く。
+let extractServer = ''; // サーバー名('' = サーバーを使わない)
+let extractRoot = null; // そのサーバーの「①進行中工事」
+
+function renderExtractServer() {
+  const txt = inputBook ? '' : extractRoot
+    ? `図面の場所: ${checkServerLabel(extractServer)}「${extractRoot.name}」(この中から選んだTDFは、図番に自動でリンクが付きます)`
+    : 'サーバーを使っていません(図番のリンクは、Excelダウンロードのときに絶対パスを貼り付けます)';
+  document.querySelectorAll('.extract-server-note').forEach(el => {
+    el.textContent = txt;
+    el.classList.toggle('unset', !extractRoot);
+  });
+}
+
+// ①進行中工事の中のファイル・フォルダ(handle)が置かれたフォルダの絶対パス。分からなければ null。
+// isDir: handle がフォルダなら、そのフォルダ自身のパスを返す
+async function serverDirOf(handle, isDir) {
+  if (!extractRoot || !handle || !extractRoot.resolve) return null;
+  const base = checkServerPath(extractServer).replace(/[\\/]+$/, '');
+  if (!base) return null;
+  let rel = null;
+  try { rel = await extractRoot.resolve(handle); } catch (_) { rel = null; }
+  if (!rel) return null;
+  return [base].concat(isDir ? rel : rel.slice(0, -1)).join('\\');
+}
+
+// 「①進行中工事」を読む許可(ブラウザを開き直したあとは確認が出る)。無ければ知らせて false
+async function ensureExtractRoot() {
+  if (!extractRoot) return false;
+  if (await checkRootPermission(extractRoot)) return true;
+  showToast(`${checkServerLabel(extractServer)}の「①進行中工事」を読む許可がありません。モード切替からサーバーを選び直してください`, 'error');
+  return false;
+}
+
+// 選ぶ画面を開く場所: 前回このサーバーで選んだファイル・フォルダ(①進行中工事の中のときだけ)、無ければ①進行中工事
+async function extractStartIn() {
+  try {
+    const last = await checkIdbGet('extract-last:' + extractServer);
+    if (last && (await extractRoot.resolve(last))) return last;
+  } catch (_) { /* 使えなければ①進行中工事から */ }
+  return extractRoot;
+}
+async function rememberExtractPick(handle) {
+  try { await checkIdbSet('extract-last:' + extractServer, handle); } catch (_) { /* 覚えられなくても続ける */ }
+}
+
+// 「TDFファイルを選択」: サーバーを選んでいれば①進行中工事から開く画面で選ぶ(場所が分かる)。
+// サーバーを使わない・古いブラウザは、今までどおりのファイル選択(リンクはダウンロード時に絶対パス)
+async function pickTdfFiles() {
+  if (busy) { showToast('処理中です。終わってからもう一度押してください', 'error'); return; }
+  if (!extractRoot || !window.showOpenFilePicker) { document.getElementById('file-input').click(); return; }
+  if (!pyodide) { showToast('準備中です。しばらくお待ちください', 'error'); return; }
+  if (!(await ensureExtractRoot())) return;
+  let handles;
+  try {
+    handles = await window.showOpenFilePicker({
+      id: 'tdf-extract-files', startIn: await extractStartIn(), multiple: true,
+      types: [{ description: 'TDFファイル', accept: { 'application/octet-stream': ['.tdf'] } }], excludeAcceptAllOption: false,
+    });
+  } catch (e) {
+    if (e.name === 'AbortError') return;
+    showToast('ファイルを選ぶ画面を開けませんでした: ' + e.message + '(もう一度押してください)', 'error');
+    return;
+  }
+  if (!handles.length) return;
+  const items = [];
+  for (const h of handles) items.push({ file: await h.getFile(), dir: await serverDirOf(h) });
+  if (items[0].dir) await rememberExtractPick(handles[0]);
+  return processFiles(items);
+}
+
+// files: File の並び、または { file, dir }(dir = TDFのあるフォルダの絶対パス。分からなければ null)の並び
 function processFiles(files) {
-  const list = Array.from(files).filter(f => f.name.toLowerCase().endsWith('.tdf'));
+  const list = Array.from(files).map(x => (x instanceof File ? { file: x, dir: null } : x))
+    .filter(x => x.file.name.toLowerCase().endsWith('.tdf'));
   // フォルダをドロップしたときもここに来る(フォルダの中は読めない)ので、フォルダの選び方を案内する
   if (list.length === 0) { showToast('TDFファイルを選択してください(フォルダは「📂 フォルダ指定でまとめて抽出」のボタンから選べます)', 'error'); return; }
-  const sorted = list.slice().sort((a, b) => jaCompare(a.name, b.name));
+  const sorted = list.slice().sort((a, b) => jaCompare(a.file.name, b.file.name));
   // 名前(一覧・絶対パスを聞く画面に出す)は、抽出のあとで製品の行が出たファイルの最初〜最後から付ける
   // (表紙「00.表紙」などが名前の先頭に来ないように)。fileLabel を参照。
   const pick = { id: ++pickSeq, name: '', isFolder: false };
-  return withBusy(() => processFilesInner([{ label: '', pick, entries: sorted.map(f => ({ file: f, rel: f.name })) }]));
+  return withBusy(() => processFilesInner([{ label: '', pick, entries: sorted.map(x => ({ file: x.file, rel: x.file.name, dir: x.dir })) }]));
 }
 
 // ファイル選択の取り込みの名前: 製品の行が出たファイルの名前の最初〜最後+「(ファイル選択)」
@@ -675,7 +766,8 @@ function fileLabel(names) {
   return (s.length === 1 ? s[0] : `${s[0]} 〜 ${s[s.length - 1]}`) + '(ファイル選択)';
 }
 
-// groups: [{ label, pick, entries:[{ file | handle, rel }] }]。groups 1つが取り込みの単位1つになる
+// groups: [{ label, pick, entries:[{ file | handle, rel, dir }] }]。groups 1つが取り込みの単位1つになる
+//   dir: TDFのあるフォルダの絶対パス(サーバーの①進行中工事の中のとき。分からなければ null)
 async function processFilesInner(groups) {
   if (!pyodide) { showToast('準備中です。しばらくお待ちください', 'error'); return; }
   const total = groups.reduce((s, g) => s + g.entries.length, 0);
@@ -716,7 +808,7 @@ async function processFilesInner(groups) {
         if (rows.length === 0) {
           noTableFiles.push(ent.rel);
         } else {
-          rows.forEach(r => { r['_filename'] = ent.rel; r._pick = g.pick; });
+          rows.forEach(r => { r['_filename'] = ent.rel; r._pick = g.pick; r._dir = ent.dir || null; });
           baseRows.push(...rows);
         }
       } catch (e) {
@@ -848,14 +940,20 @@ async function pickTdfFolder() {
     showErrorDialog('このブラウザではフォルダを選べません', ['Microsoft Edge または Google Chrome で開いてください(TDFファイルを選ぶ方法は使えます)']);
     return;
   }
+  if (extractRoot && !(await ensureExtractRoot())) return;
   let root;
   try {
-    root = await window.showDirectoryPicker({ id: 'tdf-extract-folder', mode: 'read' });
+    // サーバーを選んでいれば、①進行中工事(前回選んだ場所)から開く
+    const opt = { id: 'tdf-extract-folder', mode: 'read' };
+    if (extractRoot) opt.startIn = await extractStartIn();
+    root = await window.showDirectoryPicker(opt);
   } catch (e) {
     if (e.name === 'AbortError') { showToast('フォルダが選ばれませんでした', 'error'); return; }
     showToast('フォルダを選べませんでした: ' + e.message, 'error');
     return;
   }
+  const rootDir = await serverDirOf(root, true); // 選んだフォルダの絶対パス(①進行中工事の外なら null)
+  if (rootDir) await rememberExtractPick(root);
   const found = await withBusy(() => scanLatestFolders(root));
   if (!found) return;
   const { groups, skipped, unreadable } = found;
@@ -867,7 +965,8 @@ async function pickTdfFolder() {
   const chosen = await askFolderChoice(root.name, groups, skipped);
   if (!chosen || chosen.length === 0) return;
   const pick = { id: ++pickSeq, name: root.name, isFolder: true };
-  await withBusy(() => processFilesInner(chosen.map(g => ({ label: g.label, pick, entries: g.entries }))));
+  const dirOf = path => (rootDir ? [rootDir].concat(path ? path.split('/') : []).join('\\') : null);
+  await withBusy(() => processFilesInner(chosen.map(g => ({ label: g.label, pick, entries: g.entries.map(e => ({ ...e, dir: dirOf(g.path) })) }))));
 }
 
 // 選んだフォルダの下をたどり、TDFのあるフォルダごとにまとめる(8フォルダずつ並べて読む)
@@ -1221,15 +1320,19 @@ async function downloadExcel() {
   const useInputBook = !!inputBook && (currentMode === 'beam' || currentMode === 'column');
   // 図番のリンクの起点。取り込んだ場所(ファイル選択1回・フォルダ選択1回)ごとに絶対パスを聞く。
   // フォルダを選んだときは、そのフォルダの絶対パス+下のフォルダの相対パス+ファイル名でリンクにする。
+  // サーバーの①進行中工事の中から取り込んだ行(_dir あり)は、聞かずにその場所でリンクにする(2026-12-10)。
+  // 聞くのは、場所が分からない行のある取り込み(サーバーを使わない・①進行中工事の外のTDF)だけ。
   const basePaths = new Map(); // pick.id → 絶対パス(空ならリンクなし)
   if (!useInputBook) {
     // 取り込んだ順に聞く。同じ名前のフォルダをもう一度選んでいたら、前に入れたパスを最初から入れておく
-    const picks = [...new Map(extractedResults.filter(r => r._pick).map(r => [r._pick.id, r._pick])).values()].sort((a, b) => a.id - b.id);
+    const picks = [...new Map(extractedResults.filter(r => r._pick && !r._dir).map(r => [r._pick.id, r._pick])).values()].sort((a, b) => a.id - b.id);
     const byName = new Map();
     for (let i = 0; i < picks.length; i++) {
       const p = picks[i];
-      const label = picks.length === 1 && !p.isFolder ? '' :
-        (p.isFolder ? `選んだフォルダ「${p.name}」の絶対パスを入力してください` : `「${p.name}」のTDFが入っているフォルダの絶対パスを入力してください`) +
+      // サーバーを選んでいるのに場所が分からない分(①進行中工事の外から取り込んだ)は、そのことを見出しに書く
+      const outside = extractRoot || extractedResults.some(r => r._dir) ? 'サーバーの「①進行中工事」の外から取り込んだため、場所が分かりません。' : '';
+      const label = picks.length === 1 && !p.isFolder && !outside ? '' :
+        outside + (p.isFolder ? `選んだフォルダ「${p.name}」の絶対パスを入力してください` : `「${p.name}」のTDFが入っているフォルダの絶対パスを入力してください`) +
         (picks.length > 1 ? `(${i + 1}/${picks.length})` : '');
       const nameKey = (p.isFolder ? 'D:' : 'F:') + p.name;
       const val = await askBasePath(label, byName.get(nameKey) || '', p.isFolder ? `抽出のときに選んだフォルダ「${p.name}」` : '');
@@ -1272,12 +1375,15 @@ async function downloadExcel() {
   // フォルダの絶対パスとファイル名を組み合わせるだけで済む)。
   const hyperlinkRefs = [];
   extractedResults.forEach((r, i) => {
-    const basePath = r._pick ? basePaths.get(r._pick.id) : '';
-    if (!basePath || !r._filename) return;
+    if (!r._filename) return;
+    // _dir(サーバーの場所)があればそれとファイル名、無ければ聞いた絶対パスと取り込んだフォルダからの相対パス
+    const target = r._dir ? buildFileUrl(r._dir, r._filename.split('/').pop())
+      : (r._pick && basePaths.get(r._pick.id) ? buildFileUrl(basePaths.get(r._pick.id), r._filename) : '');
+    if (!target) return;
     const cellRef = XLSX.utils.encode_cell({ r: i + 1, c: ZUBAN_COL });
     const cell = ws[cellRef];
     if (cell) {
-      cell.l = { Target: buildFileUrl(basePath, r._filename) };
+      cell.l = { Target: target };
       hyperlinkRefs.push(cellRef);
     }
   });
@@ -1861,7 +1967,21 @@ document.body.addEventListener('drop', e => {
     if (e.dataTransfer.files.length) processMergeFiles(e.dataTransfer.files);
     return;
   }
-  if (pyodide && e.dataTransfer.files.length) processFiles(e.dataTransfer.files);
+  if (!pyodide || !e.dataTransfer.files.length) return;
+  // サーバーを選んでいれば、落としたTDFが①進行中工事の中か調べて場所を控える(2026-12-10)。
+  // getAsFileSystemHandle はドロップの処理の中ですぐ呼ぶ(後からは読めない)
+  if (!extractRoot) { processFiles(e.dataTransfer.files); return; }
+  const its = Array.from(e.dataTransfer.items || []).filter(i => i.kind === 'file');
+  const pend = its.map(i => ({ file: i.getAsFile(), hp: i.getAsFileSystemHandle ? i.getAsFileSystemHandle().catch(() => null) : null }));
+  (async () => {
+    const items = [];
+    for (const x of pend) {
+      if (!x.file) continue;
+      const h = x.hp ? await x.hp : null;
+      items.push({ file: x.file, dir: h && h.kind === 'file' ? await serverDirOf(h) : null });
+    }
+    processFiles(items);
+  })();
 });
 
 // アプリ起動直後は「読込中」を表示し、工事名選択肢・重量表の取得(前回選択

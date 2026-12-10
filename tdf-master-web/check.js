@@ -250,6 +250,17 @@ async function checkRegisterRoot(server, saved) {
 
 // 帳票チェックを押したときのサーバー選択。戻り値: true = 選んだ / false = 戻る
 async function askCheckServer() {
+  const r = await askServerRoot();
+  if (!r) return false;
+  checkServer = r.server;
+  checkRoot = r.root;
+  return true;
+}
+
+// 図面があるサーバーを選ぶ画面(帳票チェックと梁・柱モードで共用。2026-12-10 梁・柱モードにも)。
+// opts.title: 見出し / opts.note: 見出しの下の説明 / opts.skipLabel: あれば「サーバーを使わない」ボタンを出す
+// 戻り値: { server, root } = 選んだ / { server: '', root: null } = サーバーを使わない / null = 戻る
+async function askServerRoot(opts = {}) {
   if (!checkServers) showStatus('読込中', 'サーバーの一覧を取得しています…');
   let servers;
   try {
@@ -315,9 +326,7 @@ async function askCheckServer() {
           if (!h) return;
         }
       }
-      checkServer = name;
-      checkRoot = h;
-      done(true);
+      done({ server: name, root: h });
     };
     // 許可の確認のあとはブラウザがフォルダ選択を開かせないことがあるので、選び直しのボタンを出す
     const showPickAgain = name => {
@@ -330,7 +339,7 @@ async function askCheckServer() {
         busy = true;
         try {
           const h = await checkRegisterRoot(name, saved);
-          if (h) { checkServer = name; checkRoot = h; done(true); }
+          if (h) done({ server: name, root: h });
         } catch (e) {
           showToast('フォルダを選べませんでした: ' + e.message, 'error');
         } finally { busy = false; }
@@ -341,14 +350,23 @@ async function askCheckServer() {
     for (const [name] of servers) {
       const b = document.createElement('button');
       b.type = 'button'; b.className = 'server-choice-btn';
-      const sub = saved[name] ? `「${saved[name].name}」から探します` : '初回はフォルダを選びます';
+      const sub = saved[name] ? `「${saved[name].name}」から${opts.verb || '探します'}` : '初回はフォルダを選びます';
       b.innerHTML = `<span class="input-choice-name"></span><span class="input-choice-sub"></span>`;
       b.firstChild.textContent = checkServerLabel(name);
       b.lastChild.textContent = sub;
       b.onclick = () => choose(name);
       list.appendChild(b);
     }
-    back.onclick = () => { if (!busy) done(false); };
+    // 見出し・説明・「サーバーを使わない」(梁・柱モードだけ)
+    document.getElementById('server-choice-title').textContent = opts.title || '図面があるサーバーを選んでください';
+    const note = document.getElementById('server-choice-note');
+    note.textContent = opts.note || '';
+    note.style.display = opts.note ? '' : 'none';
+    const skip = document.getElementById('server-choice-skip');
+    skip.textContent = opts.skipLabel || '';
+    skip.style.display = opts.skipLabel ? '' : 'none';
+    skip.onclick = opts.skipLabel ? () => { if (!busy) done({ server: '', root: null }); } : null;
+    back.onclick = () => { if (!busy) done(null); };
     ov.classList.add('open');
   });
 }
