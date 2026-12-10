@@ -899,6 +899,14 @@
     // 近くに断面が無いときだけ、上へ5000・横1900まで
     function sectionOfFar(lb) {
       var best = null, bs = Infinity, cx = lb.x + 18 * lb.mark.length;
+      // 横に長い平面図の中の板(2026-12-10 ユーザー指摘「OGALR24K が1枚多い」、桜島 3G-03 の B断面(平面図): 見出しから横2500離れた <OGALR24K> を、
+      // 平面図の下の ウ・オ断面にしていた): 符号と見出しの間に、両方の横の位置にかかる横線(平面図の枠・寸法線)がある見出しを先に使う
+      var frame = titles.filter(function (s) {
+        var dy = lb.y - s.y, sc = (s.x + s.sx) / 2; if (dy <= 0 || dy > 2800 || Math.abs(cx - sc) > 5000) return false;
+        var xa = Math.min(cx, sc), xb = Math.max(cx, sc);
+        return hlines.some(function (h) { return h.y > s.y && h.y < lb.y && h.x0 <= xa && h.x1 >= xb; });
+      }).sort(function (a, b) { return (lb.y - a.y) - (lb.y - b.y); })[0];
+      if (frame) return frame;
       titles.forEach(function (s) {
         var dy = lb.y - s.y, dx = Math.abs(cx - (s.x + s.sx) / 2);
         if (dy <= 0 || dy > 5000 || dx > 1900) return;
@@ -1074,7 +1082,7 @@
       var s2 = sectionOf(t, titles); if (!s2) return;
       var si2 = secInfo[s2.letter];
       if (si2.plates[t.text]) return;
-      si2.plates[t.text] = { size: knownSize[t.text], n: 1, mekki: false };
+      si2.plates[t.text] = { size: knownSize[t.text], n: 1, mekki: false, fromKnown: true };
       si2.plateT.add(thickOf(knownSize[t.text]));
     });
     // 立面図(平面図)で、部材のサイズ(BH-250 など)の引出線の下に符号だけが並ぶもの(2026-11-21 ユーザー確認、WB3-3G-12:
@@ -1265,6 +1273,9 @@
       var asF = best.filter(function (u) { return labels.some(function (lb) { return lb.mark === u.text && lb.size === 'PL-' + tf; }); });
       if (!same && asF.length === 2) {
         var w0 = best.filter(function (u) { return asF.indexOf(u) < 0; })[0];
+        // フランジの2つは入れ子の断面で数えるので、BH のすぐ下の符号として上で足した分は消す
+        // (2026-12-10 ユーザー指摘「OGAR16K・OGAR75K が1枚多い」、桜島 3G-03 G断面「OGAR75K / OGAR16K / OGAR76」: ケ・コ断面と二重に数えていた)
+        asF.forEach(function (u) { if (si.plates[u.text] && si.plates[u.text].fromKnown) delete si.plates[u.text]; });
         if (!si.plates[w0.text]) si.plates[w0.text] = { size: 'PL-' + tw, n: 1, mekki: false };
         return;
       }
