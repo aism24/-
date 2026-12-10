@@ -2893,7 +2893,7 @@
         };
         var has = function (shp) { return Object.keys(items).some(function (k) { return items[k].size === shp; }); };
         // 長さの同じ平行な線が、決まった間隔(offs)で並ぶ組 → [{len, n}]。横の線・縦の線とも見る
-        var groups = function (lines, offs) {
+        var groups = function (lines, offs, geo) {
           var out = [], seen = {};
           [0, 1].forEach(function (ax) {
             var ls = lines.filter(function (l) { return ax ? Math.abs(l[0] - l[2]) < 0.5 : Math.abs(l[1] - l[3]) < 0.5; })
@@ -2902,7 +2902,7 @@
             ls.forEach(function (g) {
               if (!offs.every(function (o) { return ls.some(function (h) { return Math.abs(h.p - g.p - o) < 0.6 && Math.abs(h.a - g.a) < 0.6 && Math.abs(h.b - g.b) < 0.6; }); })) return;
               var key = ax + ',' + g.p.toFixed(1) + ',' + g.a.toFixed(1); if (seen[key]) return; seen[key] = 1;
-              out.push(Math.round((g.b - g.a) * 10) / 10);
+              out.push(geo ? { len: Math.round((g.b - g.a) * 10) / 10, ax: ax, p: g.p, a: g.a, b: g.b } : Math.round((g.b - g.a) * 10) / 10);
             });
           });
           return out;
@@ -2927,7 +2927,18 @@
           });
           if (!got && profOnly.length) {
             var el = L.filter(function (l) { var c = { x: (l[0] + l[2]) / 2, y: (l[1] + l[3]) / 2 }; return inView(v, c) && !secAt(c); });
-            var g2 = groups(el, [t1, B]).concat(groups(el, [B - t1, B]));
+            // 両端にボルトの印(材を横切る短い線)がある材は、両側継手の単体の製品なので拾わない(2026-12-10 ユーザー回答、3G-01 の横の Sb15C 630)
+            var bolted = function (g) {
+              var span = g.b - g.a, lo = Math.min(g.p, g.p + B), hi = Math.max(g.p, g.p + B);
+              var hit = function (from, to) { return L.some(function (l) {
+                var c = g.ax ? [l[1], l[3], l[0], l[2]] : [l[0], l[2], l[1], l[3]];   // 材の向きの座標2つ・横切る向きの座標2つ
+                if (Math.abs(c[0] - c[1]) > 0.5) return false;
+                var q0 = Math.min(c[2], c[3]), q1 = Math.max(c[2], c[3]); if (q1 - q0 < 20 || q1 - q0 > 120) return false;
+                return c[0] > from && c[0] < to && q0 < hi + 30 && q1 > lo - 30;
+              }); };
+              return hit(g.a, g.a + span * 0.3) && hit(g.b - span * 0.3, g.b);
+            };
+            var g2 = groups(el, [t1, B], true).concat(groups(el, [B - t1, B], true)).filter(function (g) { return !bolted(g); }).map(function (g) { return g.len; });
             // 備考: 立面図の表記のそばの「◯◯下地」(3G-01 の Sb15C は ALC下地)。無ければ断面の副題
             var nt = profOnly[0].sub || '';
             mine.forEach(function (u) { if (secAt(u)) return; var w = T.filter(function (x) { return /下地$/.test(x.text) && dist(x, u) < 400; }).sort(function (a, b2) { return dist(a, u) - dist(b2, u); })[0]; if (w) nt = w.text; });
