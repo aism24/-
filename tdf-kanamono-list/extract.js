@@ -3369,6 +3369,29 @@
         var st = L.filter(function (l) { return Math.abs(l[1] - l[3]) < 1 && l[1] - t.y > -250 && l[1] - t.y < 50 && Math.min(l[0], l[2]) < t.x + 50 && Math.max(l[0], l[2]) > t.x + 300; });
         return !st.some(function (a) { return st.some(function (b) { return b !== a && Math.abs(Math.abs(a[1] - b[1]) - 50) < 15; }); });
       });
+      // 名前だけの断面図「…ピース」(「SEC」の見出しが無く、図の下に名前だけ。名前・表記・図が同じ「…ピース」のレイヤ)の山形鋼
+      // (2026-12-10 ユーザー指摘「Con圧送管ピース断面の2本が漏れている」、桜島 3G-04: 「L-100x100x7」と寸法 400 → L-100x100x7 400 2本・備考 Con圧送管ピース):
+      //  長さ = 図の中の数字のうち、同じレイヤの線の長さと同じもの。本数 = 図の外(この製品の図の中)の同じレイヤの縦・横の線で、長さが同じもの(立面図の2本)。
+      //  吊りピース・ネット受けのピースは除く(拾わない決まり)
+      T.forEach(function (lb) {
+        if (!/^L-[0-9.]+x[0-9.]+x[0-9.]+$/.test(lb.text) || lb.lay <= 0) return;
+        var lname = P.layers[lb.lay - 1] || ''; if (!/ピース/.test(lname) || /吊|ネット/.test(lname)) return;
+        if (Object.keys(items).some(function (k) { return items[k].size === lb.text; })) return;
+        var ttl = T.filter(function (u) { return u.lay === lb.lay && /ピース$/.test(u.text) && u.y < lb.y && lb.y - u.y < 3000 && Math.abs(u.x - lb.x) < 1500; }).sort(function (a, b) { return (lb.y - a.y) - (lb.y - b.y); })[0];
+        if (!ttl) return;
+        var box = { x0: ttl.x - 1500, x1: ttl.x + 1500, y0: ttl.y - 100, y1: lb.y + 300 };
+        var inBox = function (x, y) { return x > box.x0 && x < box.x1 && y > box.y0 && y < box.y1; };
+        var mine = L.filter(function (l) { return l[4] === lb.lay && (Math.abs(l[0] - l[2]) < 0.5 || Math.abs(l[1] - l[3]) < 0.5); });
+        var len = 0;
+        T.forEach(function (u) {
+          if (!/^[0-9]+(\.[0-9]+)?$/.test(u.text) || !inBox(u.x, u.y)) return;
+          var n = parseFloat(u.text);
+          if (n > len && mine.some(function (l) { return inBox(l[0], l[1]) && Math.abs(Math.hypot(l[2] - l[0], l[3] - l[1]) - n) <= 1; })) len = n;
+        });
+        if (!len) return;
+        var n = mine.filter(function (l) { var mx = (l[0] + l[2]) / 2, my = (l[1] + l[3]) / 2; return !inBox(mx, my) && inView(v, { x: mx, y: my }) && Math.abs(Math.hypot(l[2] - l[0], l[3] - l[1]) - len) <= 1; }).length;
+        if (n) add(lb.text, len, n, ttl.text);
+      });
       if (evHold) Object.keys(items).forEach(function (k) { if (items[k].notes.some(function (n) { return /^EV(\||#|$)/.test(n); })) items[k].notes.push('要確認(EV保留)'); });
       var allMekki = !T.some(function (t) { return /めっき範囲/.test(t.text); }) && T.some(function (t) { return /^(メッキ|めっき)$/.test(t.text) && v.products.some(function (p) { return Math.abs(t.y - p.y) < 15 && t.x > p.x && t.x < (p.xr || p.x) + 1500; }); });
       var list = Object.keys(items).map(function (k) {
