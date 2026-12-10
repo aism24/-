@@ -2945,6 +2945,34 @@
             if (!g.length) { profOnly.push(s); return; }
             g.forEach(function (len) { add(t.text, len, secTot[L1], s.sub || ''); got = true; });
           });
+          // 溝形鋼の表記が無く小梁の名前(Sb25C)だけの断面: 名前のそば(300以内)の、上から見た形(0・フランジ厚・成−フランジ厚・成 の4本)の長さ
+          // 同じ長さは同じ材を別の断面で描いたものとして1回だけ。本数は描かれた断面の場所の数の多いほう(2026-12-10 ユーザー指摘「515 が漏れ。B断面左・ウ断面」→「514 が1、515 が1」、3G-01)
+          if (got) {
+            var Hh = parseFloat(m[1]), t2 = parseFloat(m[4]);
+            var sbN = {}; T.forEach(function (u) { if (/^C?Sb[0-9]+[A-Z]*$/.test(u.text) && mine.some(function (w) { return dist(u, w) < 600; })) sbN[u.text] = 1; });
+            var haveLen = {}; Object.keys(items).forEach(function (k) { if (items[k].size === t.text) haveLen[items[k].name] = 1; });
+            var found = {};
+            T.forEach(function (u) {
+              if (!sbN[u.text]) return;
+              var s = secAt(u); if (!s) return;
+              var ls = L.filter(function (l) {   // 名前から線(線分)までの距離が300以内
+                var dx = l[2] - l[0], dy = l[3] - l[1], q = dx * dx + dy * dy, k = q ? Math.max(0, Math.min(1, ((u.x - l[0]) * dx + (u.y - l[1]) * dy) / q)) : 0;
+                return Math.hypot(l[0] + k * dx - u.x, l[1] + k * dy - u.y) < 300;
+              });
+              // 交わる線で切れた一部(2G-01 の 725 の材が 325 と 400 に分かれている)は除く: 同じ並びの線が端から続いていないこと
+              var cont = function (g) { return L.some(function (l) {
+                var c = g.ax ? [l[0], l[2], l[1], l[3]] : [l[1], l[3], l[0], l[2]];
+                if (Math.abs(c[0] - g.p) > 0.5 || Math.abs(c[1] - g.p) > 0.5) return false;
+                var q0 = Math.min(c[2], c[3]), q1 = Math.max(c[2], c[3]);
+                return (Math.abs(q1 - g.a) < 0.6 && q0 < g.a - 1) || (Math.abs(q0 - g.b) < 0.6 && q1 > g.b + 1);
+              }); };
+              groups(ls, [t2, Hh - t2, Hh], true).filter(function (g) { return !cont(g); }).map(function (g) { return g.len; }).forEach(function (len) {
+                if (haveLen[len]) return;
+                var n0 = secTot[s.letter] || 1; if (!found[len] || found[len].n < n0) found[len] = { n: n0, sub: s.sub || '' };
+              });
+            });
+            Object.keys(found).forEach(function (len) { add(t.text, parseFloat(len), found[len].n, found[len].sub); });
+          }
           if (!got && profOnly.length) {
             var el = L.filter(function (l) { var c = { x: (l[0] + l[2]) / 2, y: (l[1] + l[3]) / 2 }; return inView(v, c) && !secAt(c); });
             // 両端にボルトの印(材を横切る短い線)がある材は、両側継手の単体の製品なので拾わない(2026-12-10 ユーザー回答、3G-01 の横の Sb15C 630)
