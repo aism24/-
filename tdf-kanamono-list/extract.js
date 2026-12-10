@@ -2731,8 +2731,38 @@
                 var nPos = nFlag, cH = parseFloat((/^[C\[]-([0-9.]+)x/.exec(shape) || [])[1]), cT = parseFloat((/x([0-9.]+)$/.exec(shape) || [])[1]) || 0;
                 var cB = parseFloat((/^[C\[]-[0-9.]+x([0-9.]+)/.exec(shape) || [])[1]);
                 if (shape.charAt(0) === '[') cT = parseFloat((/^\[-[0-9.]+x[0-9.]+x([0-9.]+)/.exec(shape) || [])[1]) || 0;
+                // 引出線の先の溝形鋼の絵で長さを決める(2026-12-10 ユーザー指摘、桜島 3G-15 の 3Gc38-CY8CX1):
+                //  - 横から見た絵(先が 高さ=溝形鋼の高さ の縦線と、その端から出る横線の長方形の角): 長さ = 横線の長さ(L断面 [-150x75x6.5x10: 寸法 265 は梁の芯まで、絵の長さ 254)
+                //  - 端から見た絵(先が 高さ=溝形鋼の高さ の縦線の上下の端から 幅=脚 の横線): 長さ = 立面図の 高さ=溝形鋼の高さ の箱の幅(F断面 [-75x40x5x7: 寸法 300 は2本の間、立面図の箱 80)
+                var chView = '';
+                if (shape.charAt(0) === '[' && anc && cH && cB) {
+                  var at = function (x, y) { return Math.hypot(x - anc.x, y - anc.y) < 1; };
+                  var vAt = vlines.filter(function (l) { return Math.abs(l.x - anc.x) < 1 && Math.abs(l.y1 - l.y0 - cH) < 0.6 && anc.y >= l.y0 - 1 && anc.y <= l.y1 + 1; })[0];
+                  if (vAt) {
+                    var hs2 = hlines.filter(function (h) { return (Math.abs(h.y - vAt.y0) < 0.6 || Math.abs(h.y - vAt.y1) < 0.6) && (Math.abs(h.x0 - vAt.x) < 0.6 || Math.abs(h.x1 - vAt.x) < 0.6); });
+                    var side = hs2.filter(function (h) { return at(h.x0, h.y) || at(h.x1, h.y); }).map(function (h) { return h.x1 - h.x0; }).filter(function (w) { return Math.abs(w - cB) > 1 && w > cH / 2; });
+                    if (side.length && hs2.length >= 2) { len = Math.round(Math.max.apply(null, side) * 10) / 10; chView = 'side'; }
+                    else if (hs2.filter(function (h) { return Math.abs(h.x1 - h.x0 - cB) < 0.6; }).length >= 2) {
+                      var lay0 = (L.filter(function (l) { return Math.abs(l[0] - l[2]) < 0.5 && Math.abs(l[0] - vAt.x) < 0.5 && Math.abs(Math.abs(l[1] - l[3]) - cH) < 0.6; })[0] || [])[4];
+                      var wc = {};
+                      vlines.forEach(function (a) {
+                        if (!elev || !inView(v, { x: a.x, y: a.y0 }) || Math.abs(a.y1 - a.y0 - cH) > 0.6 || a.lay !== lay0) return;
+                        vlines.forEach(function (b) {
+                          var w = b.x - a.x; if (w <= 0 || w > 1000 || b.lay !== lay0 || Math.abs(b.y0 - a.y0) > 0.6 || Math.abs(b.y1 - a.y1) > 0.6) return;
+                          if (!hlines.some(function (h) { return Math.abs(h.y - a.y0) < 0.6 && Math.abs(h.x0 - a.x) < 0.6 && Math.abs(h.x1 - b.x) < 0.6; })) return;
+                          if (!hlines.some(function (h) { return Math.abs(h.y - a.y1) < 0.6 && Math.abs(h.x0 - a.x) < 0.6 && Math.abs(h.x1 - b.x) < 0.6; })) return;
+                          var k = Math.round(w * 10) / 10; wc[k] = (wc[k] || 0) + 1;
+                        });
+                      });
+                      var ws = Object.keys(wc);
+                      if (ws.length === 1) { len = parseFloat(ws[0]); chView = 'end'; }
+                    }
+                  }
+                }
                 if (elev && cH && cT) {
                   var cv = vlines.filter(function (l) { return l.x >= elev.x0 - 1 && l.x <= elev.x1 + 1 && l.y1 <= elev.bot + 1 && l.y0 >= elev.bot - 300; });
+                  // 横から見た絵の溝形鋼は、上フランジの下に端面が並ぶこともある(3G-15 の L断面 [-150x75x6.5x10: 上フランジの下に5つ)
+                  if (chView === 'side') cv = cv.concat(vlines.filter(function (l) { return l.x >= elev.x0 - 1 && l.x <= elev.x1 + 1 && l.y1 <= elev.top + 1 && l.y0 >= elev.top - 300; }));
                   var hasV = function (x, a) { return cv.some(function (l) { return Math.abs(l.x - x) < 0.3 && Math.abs(l.y0 - a.y0) < 0.6 && Math.abs(l.y1 - a.y1) < 0.6; }); };
                   var seenC = {}, nC = 0;
                   cv.forEach(function (a) {
@@ -3361,6 +3391,45 @@
           if (d && /^PL-[0-9.]+$/.test(sz)) sz += 'x' + d[0] + 'x' + d[1];
           add(sz, '', plateCount(u.text), d ? '捨てPL・マーク漏れ' : '捨てPL');
         });
+      });
+      // 見出し(SEC)の無い「ササラ受け」の断面図の板(2026-12-10 ユーザー回答「ササラ受け OGFR1 = 8枚」、桜島 3G-15 の 3Gc38-CY8CX1):
+      // 断面図の下の「ササラ受け」の上(1200以内)の符号と板の表記(PL-12 / OGFR1 が両側に1つずつ)。場所の数 = 平面図の寸法線「── ササラ受け」に端を付ける縦線の数(4か所)
+      // 数 = 場所の数 × 断面図の同じ符号の数(4 × 2 = 8)、備考 ササラ受け
+      T.forEach(function (t) {
+        if (!/^ササラ受け?$/.test(t.text) || isLeft(t)) return;
+        var mk = T.filter(function (w) { return RE_MARK.test(w.text) && !RE_NOT_MARK.test(w.text) && !RE_PLATE.test(w.text) && w.y - t.y > 0 && w.y - t.y < 1200 && Math.abs(w.x - t.x) < 800 && !sectionOf(w, titles); });
+        if (!mk.length) return;
+        var xs = {};
+        T.forEach(function (pt) {
+          if (pt === t || pt.text !== t.text) return;
+          var row = hlines.filter(function (h) { return Math.abs(h.y - pt.y) < 0.5; });
+          if (!row.some(function (h) { return Math.abs(h.x1 - pt.x) < 10; })) return;   // 文字の左から来る寸法線
+          var r0 = pt.x, grown = true;
+          while (grown) { grown = false; row.forEach(function (h) { if (h.x1 >= r0 - 1 && h.x0 < r0 - 0.5) { r0 = h.x0; grown = true; } }); }
+          vlines.forEach(function (l) { if (Math.abs(l.y1 - pt.y) < 0.5 && l.y1 - l.y0 > 300 && l.x > r0 + 1 && l.x < pt.x && inView(v, { x: l.x, y: l.y0 })) xs[Math.round(l.x)] = 1; });
+        });
+        var np = Object.keys(xs).length; if (!np) return;
+        var cnt = {}; mk.forEach(function (w) { cnt[w.text] = (cnt[w.text] || 0) + 1; });
+        Object.keys(cnt).forEach(function (m) {
+          if (Object.keys(items).some(function (k) { return items[k].name === m; })) return;
+          var w0 = mk.filter(function (w) { return w.text === m; })[0];
+          var pz = T.filter(function (u) { return RE_PLATE.test(u.text) && dist(u, w0) < 300; }).sort(function (a, b) { return dist(a, w0) - dist(b, w0); })[0]; if (!pz) return;
+          add(plateSize(pz.text), m, np * cnt[m], 'ササラ受け');
+        });
+      });
+      // 「捨てPL上FLG天端付 / PL-9x150」の書き込みと、その左の平面図のサイズの無い符号(2026-12-10 ユーザー回答「OGFR3 が2枚・OGFR4 が1枚(平面図)」、桜島 3G-15):
+      // 書き込みの左4000以内・上下800以内の、板の表記の付かない符号を、平面図の数だけ数える。サイズは書き込みの表記、備考は書き込みの言葉
+      T.forEach(function (t) {
+        if (!/^捨てPL.+付$/.test(t.text)) return;
+        var st = T.filter(function (u) { return /^PL-[0-9.]+(x[0-9.]+){1,2}$/.test(u.text) && t.y - u.y > 0 && t.y - u.y < 200 && Math.abs(u.x - t.x) < 300; })[0]; if (!st) return;
+        var cnt = {};
+        T.forEach(function (u) {
+          if (!RE_MARK.test(u.text) || RE_NOT_MARK.test(u.text) || RE_PLATE.test(u.text) || !inView(v, u) || Math.abs(u.y - t.y) > 800 || t.x - u.x <= 0 || t.x - u.x > 4000) return;
+          if (T.some(function (w) { return (RE_PLATE.test(w.text) || /^G?PL-/.test(w.text)) && dist(w, u) < 250; })) return;
+          if (Object.keys(items).some(function (k) { return items[k].name === u.text; })) return;
+          cnt[u.text] = (cnt[u.text] || 0) + 1;
+        });
+        Object.keys(cnt).forEach(function (m) { add(st.text, m, cnt[m], t.text); });
       });
       // 「AB74Mを切断流用願います。」と、そば(1500以内)の「109.5切」は、その符号の板の備考(2026-12-01 ユーザー回答「備考に入れます」、26-14 N2B-27)
       T.forEach(function (t) {
