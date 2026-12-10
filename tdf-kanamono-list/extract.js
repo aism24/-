@@ -2112,6 +2112,26 @@
         if (nSaya) { add(saya.size, saya.len, nSaya, sNote); sayaCounted = true; }
         Object.keys(others).forEach(function (ln) { add(saya.size, parseFloat(ln), others[ln], sNote); });
       }
+      // NKソケット(2026-12-10 ユーザー指示「立面図にある NKソケット の本数も拾って」、桜島 3G-01・2G-01):
+      // 「NKソケット」の書き込みがあれば、ソケットのレイヤの小さな長方形(28.4x50 など)を立面図で数える
+      (function () {
+        var lab = T.filter(function (t) { return inView(v, t) && /^NKソケット$/.test(t.text); }); if (!lab.length) return;
+        var li = {}; P.layers.forEach(function (n, i) { if (/ソケット/.test(n)) li[i + 1] = 1; });
+        var ls = L.filter(function (l) { return li[l[4]]; });
+        var H = ls.filter(function (l) { return Math.abs(l[1] - l[3]) < 0.5; }), V = ls.filter(function (l) { return Math.abs(l[0] - l[2]) < 0.5; });
+        var bx = {};
+        H.forEach(function (h) {
+          var x0 = Math.min(h[0], h[2]), x1 = Math.max(h[0], h[2]); if (x1 - x0 < 8 || x1 - x0 > 80) return;
+          H.forEach(function (g) {
+            var ht = g[1] - h[1]; if (ht < 8 || ht > 150 || Math.abs(Math.min(g[0], g[2]) - x0) > 0.6 || Math.abs(Math.max(g[0], g[2]) - x1) > 0.6) return;
+            var side = function (x) { return V.some(function (q) { return Math.abs(q[0] - x) < 0.6 && Math.abs(Math.min(q[1], q[3]) - h[1]) < 0.6 && Math.abs(Math.max(q[1], q[3]) - g[1]) < 0.6; }); };
+            var c = { x: (x0 + x1) / 2, y: h[1] + ht / 2 };
+            if (side(x0) && side(x1) && inView(v, c) && !sectionOf(c, titles)) bx[x0.toFixed(1) + ',' + h[1].toFixed(1)] = 1;
+          });
+        });
+        var n = Object.keys(bx).length; if (!n) return;
+        add('NKソケット', '', n, 'NKソケット');   // 備考もサイズと同じ「NKソケット」、長さは空欄、オク側・テマエ側は分けず1行(2026-12-10 ユーザー回答)
+      })();
       // 管(スリーブ管 P-318.5x6 と L=1310。1G-01。2026-11-20 ユーザー指示): 図の中の表記1つにつき1本
       T.forEach(function (t) {
         if (!inView(v, t) || !/^P-[0-9.]+x[0-9.]+$/.test(t.text)) return;
