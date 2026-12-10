@@ -2955,9 +2955,9 @@
             T.forEach(function (u) {
               if (!sbN[u.text]) return;
               var s = secAt(u); if (!s) return;
-              var ls = L.filter(function (l) {   // 名前から線(線分)までの距離が300以内
+              var ls = L.filter(function (l) {   // 名前から線(線分)までの距離が400以内(2G-01 カ断面の 955 は名前から一番遠い線まで344)
                 var dx = l[2] - l[0], dy = l[3] - l[1], q = dx * dx + dy * dy, k = q ? Math.max(0, Math.min(1, ((u.x - l[0]) * dx + (u.y - l[1]) * dy) / q)) : 0;
-                return Math.hypot(l[0] + k * dx - u.x, l[1] + k * dy - u.y) < 300;
+                return Math.hypot(l[0] + k * dx - u.x, l[1] + k * dy - u.y) < 400;
               });
               // 交わる線で切れた一部(2G-01 の 725 の材が 325 と 400 に分かれている)は除く: 同じ並びの線が端から続いていないこと
               var cont = function (g) { return L.some(function (l) {
