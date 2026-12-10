@@ -3414,26 +3414,62 @@
         var n = mine.filter(function (l) { var mx = (l[0] + l[2]) / 2, my = (l[1] + l[3]) / 2; return !inBox(mx, my) && inView(v, { x: mx, y: my }) && Math.abs(Math.hypot(l[2] - l[0], l[3] - l[1]) - len) <= 1; }).length;
         if (n) add(lb.text, len, n, ttl.text);
       });
-      // デッキ受けの山形鋼を継いで作る長さの書き込み(2026-12-10 ユーザー指摘「デッキ受け L-100x75x7 の 3765.2 と 3831 が不足。その下の 1831+2000、1765+2000 を備考に」、桜島 3G-06):
-      //  平面図の寸法の数字(3831)のすぐ下に「L=1831x1p」「L=2000x1p」が縦に並び、部分の長さの合計が寸法の数字と同じ(差1以内)なら、
-      //  デッキ受けの山形鋼(「デッキ受け」のレイヤの L- の表記)= 寸法の長さ × 1本(1p)、備考 デッキ受け・1831+2000。
-      //  この書き込みがある図面では、平面図の線から読んだデッキ受けの山形鋼の行(150・199・232 など)は使わない
+      // デッキ受けの山形鋼の長さ(2026-12-10 ユーザー指摘「デッキ受け L-100x75x7 の 3765.2 と 3831 が不足。その下の 1831+2000、1765+2000 を備考に」、
+      // 続けて「マークを設けず寸法のままの場合もある。マークが無いと拾えないことは無いか」、桜島 3G-06):
+      //  ① 線で読む: デッキ受けのレイヤに、山形鋼(「デッキ受け」のレイヤの L-AxBxt)を横から・上から見た3本の平行線(同じ範囲。間隔 t と A か B)があり、
+      //     図の中に線の長さと同じ数字(寸法。線の範囲の中)があれば、長さ = その数字。本数 = 同じ範囲の3本線の組の数(立面図と平面図で同じ材が
+      //     2回描かれるので、間隔 A の組と間隔 B の組の多い方)。
+      //  ② 寸法の数字のすぐ下に「L=1831x1p」「L=2000x1p」(部分の長さの合計 = 数字)があれば、備考を「デッキ受け・1831+2000」にする(本数は ①、
+      //     ① が無ければ p)。① ② のどちらかがあれば、ほかの読み方のデッキ受けの山形鋼の行(150・199・232 など)は使わない
       (function () {
         var deckL = T.filter(function (t) { return /^L-[0-9.]+x[0-9.]+x[0-9.]+$/.test(t.text) && t.lay > 0 && /デッキ受け/.test(P.layers[t.lay - 1] || ''); })[0];
         if (!deckL) return;
+        var mm = /^L-([0-9.]+)x([0-9.]+)x([0-9.]+)$/.exec(deckL.text), legs = [parseFloat(mm[1]), parseFloat(mm[2])], tk = parseFloat(mm[3]);
+        var isDeck = function (l) { return l[4] > 0 && /デッキ受け/.test(P.layers[l[4] - 1] || ''); };
+        var nums = T.filter(function (t) { return /^[0-9]+(\.[0-9]+)?$/.test(t.text) && inView(v, t); });
         var lps = T.filter(function (t) { return /^L=[0-9.]+x[0-9]+p$/.test(t.text) && inView(v, t); });
-        var got = [];
-        T.forEach(function (d) {
-          if (!/^[0-9]+(\.[0-9]+)?$/.test(d.text) || !inView(v, d)) return;
-          var parts = lps.filter(function (u) { return Math.abs(u.x - d.x) < 50 && d.y - u.y > 0 && d.y - u.y < 400; }).sort(function (a, b) { return b.y - a.y; });
-          if (parts.length < 2) return;
-          var ls = parts.map(function (u) { return parseFloat(/^L=([0-9.]+)/.exec(u.text)[1]); }), ps = parts.map(function (u) { return parseInt(/x([0-9]+)p$/.exec(u.text)[1], 10); });
-          if (Math.abs(ls.reduce(function (a, x) { return a + x; }, 0) - parseFloat(d.text)) > 1 || ps.some(function (x) { return x !== ps[0]; })) return;
-          got.push({ len: parseFloat(d.text), n: ps[0], note: 'デッキ受け・' + ls.join('+') });
+        var byLen = {};
+        // ① 線で読む(横向き・縦向き)
+        [0, 1].forEach(function (o) {
+          var segs = L.filter(function (l) { return isDeck(l) && (o ? Math.abs(l[0] - l[2]) < 0.5 : Math.abs(l[1] - l[3]) < 0.5) && inView(v, { x: (l[0] + l[2]) / 2, y: (l[1] + l[3]) / 2 }); })
+            .map(function (l) { return o ? { a0: Math.min(l[1], l[3]), a1: Math.max(l[1], l[3]), c: l[0] } : { a0: Math.min(l[0], l[2]), a1: Math.max(l[0], l[2]), c: l[1] }; })
+            .filter(function (g) { return g.a1 - g.a0 > 300; });
+          var same = function (a, dc) { return segs.some(function (b) { return Math.abs(b.c - a.c - dc) < 0.5 && Math.abs(b.a0 - a.a0) < 0.5 && Math.abs(b.a1 - a.a1) < 0.5; }); };
+          var groups = {};
+          segs.forEach(function (a) {
+            legs.forEach(function (leg, li) {
+              if (!same(a, leg) || !(same(a, tk) || same(a, leg - tk))) return;
+              var key = Math.round(a.a0) + '_' + Math.round(a.a1), g = groups[key] = groups[key] || { a0: a.a0, a1: a.a1, c: [[], []] };
+              if (!g.c[li].some(function (c) { return Math.abs(c - a.c) < leg + 1; })) g.c[li].push(a.c);
+            });
+          });
+          Object.keys(groups).forEach(function (key) {
+            var g = groups[key], len = Math.round((g.a1 - g.a0) * 10) / 10;
+            var d = nums.find(function (t) { var p = o ? t.y : t.x; return Math.abs(parseFloat(t.text) - len) < 0.15 && p > g.a0 && p < g.a1; });
+            if (!d) return;
+            var n = Math.max(g.c[0].length, g.c[1].length), k = String(parseFloat(d.text));
+            byLen[k] = byLen[k] || { len: parseFloat(d.text), n: 0, d: d };
+            byLen[k].n += n;
+          });
         });
+        // ② 分け方の書き込み
+        var splitOf = function (d) {
+          var parts = lps.filter(function (u) { return Math.abs(u.x - d.x) < 50 && d.y - u.y > 0 && d.y - u.y < 400; }).sort(function (a, b) { return b.y - a.y; });
+          if (parts.length < 2) return null;
+          var ls = parts.map(function (u) { return parseFloat(/^L=([0-9.]+)/.exec(u.text)[1]); }), ps = parts.map(function (u) { return parseInt(/x([0-9]+)p$/.exec(u.text)[1], 10); });
+          if (Math.abs(ls.reduce(function (a, x) { return a + x; }, 0) - parseFloat(d.text)) > 1 || ps.some(function (x) { return x !== ps[0]; })) return null;
+          return { ls: ls, p: ps[0] };
+        };
+        nums.forEach(function (d) {
+          var sp = splitOf(d); if (!sp) return;
+          var k = String(parseFloat(d.text));
+          if (!byLen[k]) byLen[k] = { len: parseFloat(d.text), n: sp.p, d: d };
+          byLen[k].note = 'デッキ受け・' + sp.ls.join('+');
+        });
+        var got = Object.keys(byLen).map(function (k) { return byLen[k]; });
         if (!got.length) return;
         Object.keys(items).forEach(function (k) { if (items[k].size === deckL.text && items[k].notes.indexOf('デッキ受け') >= 0) delete items[k]; });
-        got.forEach(function (g) { add(deckL.text, g.len, g.n, g.note); });
+        got.sort(function (a, b) { return T.indexOf(a.d) - T.indexOf(b.d); }).forEach(function (g) { add(deckL.text, g.len, g.n, g.note || 'デッキ受け'); });
       })();
       if (evHold) Object.keys(items).forEach(function (k) { if (items[k].notes.some(function (n) { return /^EV(\||#|$)/.test(n); })) items[k].notes.push('要確認(EV保留)'); });
       var allMekki = !T.some(function (t) { return /めっき範囲/.test(t.text); }) && T.some(function (t) { return /^(メッキ|めっき)$/.test(t.text) && v.products.some(function (p) { return Math.abs(t.y - p.y) < 15 && t.x > p.x && t.x < (p.xr || p.x) + 1500; }); });
