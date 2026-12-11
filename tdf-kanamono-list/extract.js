@@ -2514,17 +2514,53 @@
           if (!mul) return;
         }
         var ul = L.find(function (l) { return Math.abs(l[1] - l[3]) < 0.5 && Math.abs(l[1] - t.y) < 20 && Math.abs(l[0] - l[2]) > 300 && (Math.abs(Math.max(l[0], l[2]) - t.x) < 20 || Math.abs(Math.min(l[0], l[2]) - t.x) < 20); });
-        if (!ul) return;
-        var ends = [[ul[0], ul[1]], [ul[2], ul[3]]], lens = {};
+        // 下線の無い表記(2026-12-11 ユーザー指摘「仕口に取り付く FB-6x100 が漏れてる」、桜島 4G-17): 文字の左下(30以内)から出る引出線(縦線のあと斜めの線も)
+        var fbW = parseFloat(/^FB-[0-9.]+x([0-9.]+)$/.exec(t.text)[1]);
+        var ends = ul ? [[ul[0], ul[1]], [ul[2], ul[3]]] : [], lens = {};
+        if (!ul) {
+          var st = [t.x, t.y], seen = [];
+          for (var hop = 0; hop < 2; hop++) {
+            var cand = L.filter(function (l) { if (l[4] !== t.lay || seen.indexOf(l) >= 0) return false; return Math.hypot(l[0] - st[0], l[1] - st[1]) < (hop ? 3 : 30) || Math.hypot(l[2] - st[0], l[3] - st[1]) < (hop ? 3 : 30); });
+            // 斜めの線が出ていれば、そこが引出線の折れ点(縦線の端の文字で、縦線と斜めの線が両方出る形。4G-17 右の FB-6x100)
+            var nx = cand.find(function (l) { return Math.abs(l[0] - l[2]) >= 0.5 && Math.abs(l[1] - l[3]) >= 5; }) || cand.find(function (l) { return Math.abs(l[0] - l[2]) < 0.5; });
+            if (!nx) break;
+            if (Math.abs(nx[0] - nx[2]) >= 0.5) { var ne = Math.hypot(nx[0] - st[0], nx[1] - st[1]) < Math.hypot(nx[2] - st[0], nx[3] - st[1]) ? [nx[0], nx[1]] : [nx[2], nx[3]]; ends.push(ne); break; }
+            seen.push(nx);
+            st = Math.hypot(nx[0] - st[0], nx[1] - st[1]) < Math.hypot(nx[2] - st[0], nx[3] - st[1]) ? [nx[2], nx[3]] : [nx[0], nx[1]];
+          }
+          if (!ends.length) return;
+        }
+        // 箱 = 同じレイヤの縦線2本(FB の幅だけ離れる)。引出線の先が箱の角でなく、上の辺の中(4G-17 の Sb29A・Sb248 の仕口)や箱の中(FB-6x100)でもよい。
+        // 長さ = 箱の縦線の、上下につながる線を合わせた長さ(FB-6x100: 50 + 60 = 110)
+        var vl = L.filter(function (b) { return b[4] === t.lay && Math.abs(b[0] - b[2]) < 0.5 && Math.abs(b[1] - b[3]) > 9.5; });
+        var spanAt = function (b) {
+          var y0 = Math.min(b[1], b[3]), y1 = Math.max(b[1], b[3]), grown = true;
+          while (grown) { grown = false; vl.forEach(function (c) { if (Math.abs(c[0] - b[0]) > 0.5) return; var c0 = Math.min(c[1], c[3]), c1 = Math.max(c[1], c[3]); if (c0 < y0 - 0.5 && c1 >= y0 - 0.5) { y0 = c0; grown = true; } if (c1 > y1 + 0.5 && c0 <= y1 + 0.5) { y1 = c1; grown = true; } }); }
+          return [y0, y1];
+        };
+        var boxAt = function (e) {
+          var cs = [];
+          vl.forEach(function (a) {
+            var sa = spanAt(a);
+            if (e[1] < sa[0] - 5 || e[1] > sa[1] + 5) return;
+            vl.forEach(function (b) {
+              if (b[0] - a[0] < fbW - 1 || b[0] - a[0] > fbW + 1 || e[0] < a[0] - 1 || e[0] > b[0] + 1) return;
+              var sb = spanAt(b);
+              if (Math.abs(sa[0] - sb[0]) > 1 || Math.abs(sa[1] - sb[1]) > 1) return;
+              cs.push(sa[1] - sa[0]);
+            });
+          });
+          return cs.sort(function (p, q) { return p - q; })[0];
+        };
         L.forEach(function (l) {
-          if (l === ul || Math.abs(l[1] - l[3]) < 5) return;
+          if (l === ul || Math.abs(l[1] - l[3]) < 5 || (!ul && Math.abs(l[0] - l[2]) < 0.5)) return;   // 下線の無い表記は、縦の引出線そのものを除く
           var pe = [[l[0], l[1]], [l[2], l[3]]], k = pe.findIndex(function (f) { return ends.some(function (e) { return Math.hypot(e[0] - f[0], e[1] - f[1]) < 3; }); });
           if (k < 0) return;
           var e = pe[1 - k];
           var box = L.filter(function (b) { return b[4] === t.lay && Math.abs(b[0] - b[2]) < 0.5 && Math.abs(b[0] - e[0]) < 1 && Math.abs(b[1] - b[3]) > 49.5 && (Math.abs(b[1] - e[1]) < 5 || Math.abs(b[3] - e[1]) < 5); })   // 50 も(ウ断面の 50x50 の箱)
             .sort(function (p, q) { return Math.abs(p[1] - p[3]) - Math.abs(q[1] - q[3]); })[0];
-          if (!box) return;
-          var ln = Math.round(Math.abs(box[1] - box[3]) * 10) / 10;
+          var ln = box ? Math.round(Math.abs(box[1] - box[3]) * 10) / 10 : null;
+          if (!box) { var bl = boxAt(e); if (!bl) return; ln = Math.round(bl * 10) / 10; }
           lens[ln] = (lens[ln] || 0) + 1;
         });
         Object.keys(lens).forEach(function (ln) { add(t.text, parseFloat(ln), lens[ln] * mul, 'デッキ受け'); });
