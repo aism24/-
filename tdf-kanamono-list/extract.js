@@ -3683,6 +3683,41 @@
           mk.forEach(function (u) { add('PL-' + m[1], u.text, tot[sb.letter], secInfo[sb.letter] ? secInfo[sb.letter].title.sub || '' : ''); });
         });
       })();
+      // 断面図(平面)の溝形鋼の表記の引出線の先が、上から見た溝形鋼の形(同じ長さの横線4本。間 = フランジ厚・成 − フランジ厚・成)の角に当たるもの
+      // (2026-12-11 ユーザー回答「S断面(F断面)の [-150x75x6.5x10 156 が1本」、桜島 4G-17: F断面の「[-150x75x6.5x10」の線の先の箱が 156): 長さ = 線の長さ、
+      // 本数 = 断面の場所の数、備考 = 表記のレイヤが「…下地」ならその名前(無ければ断面の副題)。同じ形鋼・同じ長さを拾っていないときだけ
+      (function () {
+        var tot = {};
+        var prop = function (L1, cnt, d) { if (d > 5 || !secInfo[L1]) return; secInfo[L1].nested.forEach(function (N) { tot[N] = (tot[N] || 0) + cnt; prop(N, cnt, d + 1); }); };
+        Object.keys(secCount).forEach(function (L1) { if (secCount[L1]) { tot[L1] = (tot[L1] || 0) + secCount[L1]; prop(L1, secCount[L1], 0); } });
+        T.forEach(function (t) {
+          var m = /^\[-([0-9.]+)x([0-9.]+)x([0-9.]+)x([0-9.]+)$/.exec(t.text); if (!m) return;
+          var sc = sectionOf(t, titles); if (!sc || !tot[sc.letter]) return;
+          var H = parseFloat(m[1]), tf = parseFloat(m[4]);
+          var ul = hlines.filter(function (h) { return t.y - h.y >= 0 && t.y - h.y < 40 && h.x0 <= t.x + 5 && h.x1 >= t.x; })[0]; if (!ul) return;   // 線が文字の左へ伸びる書き方も(F断面)
+          var tips = [];
+          [ul.x0, ul.x1].forEach(function (ex) {
+            L.forEach(function (l) {
+              if (Math.abs(l[1] - l[3]) < 0.5 || Math.abs(l[0] - l[2]) < 0.5) return;
+              if (Math.hypot(l[0] - ex, l[1] - ul.y) < 1) tips.push({ x: l[2], y: l[3] }); else if (Math.hypot(l[2] - ex, l[3] - ul.y) < 1) tips.push({ x: l[0], y: l[1] });
+            });
+          });
+          if (tips.length !== 1) return;
+          var tp = tips[0], len = 0;
+          [1, -1].forEach(function (dir) {
+            if (len) return;
+            var at = function (dy) { return hlines.filter(function (h) { return Math.abs(h.y - (tp.y - dir * dy)) < 0.6 && (Math.abs(h.x0 - tp.x) < 1 || Math.abs(h.x1 - tp.x) < 1); }); };
+            at(0).forEach(function (h0) {
+              var n = h0.x1 - h0.x0;
+              var ok = [tf, H - tf, H].every(function (dy) { return at(dy).some(function (h) { return Math.abs(h.x1 - h.x0 - n) < 0.6; }); });
+              if (ok && !len) len = Math.round(n * 10) / 10;
+            });
+          });
+          if (!len || items[t.text + '|' + len]) return;
+          var ln = P.layers[t.lay - 1] || '';
+          add(t.text, len, tot[sc.letter], /下地$/.test(ln) ? ln : (secInfo[sc.letter] ? secInfo[sc.letter].title.sub || '' : ''));
+        });
+      })();
       // 断面図の中で、表記の組にならなかった符号と板の表記を、近いもの同士で組にする(2026-12-11 ユーザー回答「OGALR37 は、さや管の左にある PL-9」
       // 「OGR184 は、OGR185 の反対側のリブ PL-12」、桜島 4G-17 F断面: 符号が表記から離れて書かれている)。
       // どの読み方でも拾っていない符号と、どの符号とも組になっていない「PL-n」の表記が同じ断面に1つずつ以上あるとき、近い順に900以内で組にする。
