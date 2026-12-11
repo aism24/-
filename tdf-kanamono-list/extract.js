@@ -2564,7 +2564,20 @@
             var p = [e[0] + a.dx, e[1] + a.dy];
             var close = L.some(function (l) { var f = Math.hypot(l[0] - p[0], l[1] - p[1]) < 1, g = Math.hypot(l[2] - p[0], l[3] - p[1]) < 1; if (!f && !g) return false; var ux = (f ? l[2] - l[0] : l[0] - l[2]), uy = (f ? l[3] - l[1] : l[1] - l[3]); return Math.abs(Math.hypot(ux, uy) - b.len) < 1 && Math.abs(ux * b.dy - uy * b.dx) < 0.02 * b.len * b.len; });
             var cross = at.some(function (c) { return c !== a && c !== b && c.len > b.len && (c.dx * a.dx + c.dy * a.dy) > 0 && (c.dx * b.dx + c.dy * b.dy) > 0; });
-            if (close && cross) r = b.len;
+            if (!(close && cross)) return;
+            // 長さの辺の先に同じ向きでつながる線も足す(2026-12-11 ユーザー回答「長さは 60+50 の 110」: ✕の箱が 60 と 50 の2つに分かれて描かれている)
+            var tot = b.len, q = [e[0] + b.dx, e[1] + b.dy], ux = b.dx / b.len, uy = b.dy / b.len, more = true;
+            while (more) {
+              more = false;
+              L.forEach(function (l) {
+                if (l[4] === t.lay) return;
+                var f = Math.hypot(l[0] - q[0], l[1] - q[1]) < 1, g = Math.hypot(l[2] - q[0], l[3] - q[1]) < 1; if (!f && !g) return;
+                var vx = f ? l[2] - l[0] : l[0] - l[2], vy = f ? l[3] - l[1] : l[1] - l[3], vl = Math.hypot(vx, vy);
+                if (vl < 1 || (vx * ux + vy * uy) < 0.999 * vl) return;
+                tot += vl; q = [q[0] + vx, q[1] + vy]; more = true;
+              });
+            }
+            r = tot;
           }); });
           return r;
         };
