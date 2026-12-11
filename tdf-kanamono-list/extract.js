@@ -2552,6 +2552,22 @@
           });
           return cs.sort(function (p, q) { return p - q; })[0];
         };
+        // 斜めの梁の仕口の、✕の入った傾いた箱(2026-12-11 ユーザー指示、桜島 4G-17 イの旗のそばの CSb496: 約 50x60 の箱 → FB-6x50 長さ60):
+        // 引出線の先の角から出る、別のレイヤの直角の2辺(1辺 = FB の幅)、箱を閉じる辺と✕の線。長さ = 幅でない辺
+        var rotBoxAt = function (e) {
+          var at = L.filter(function (l) { return l[4] !== t.lay && (Math.hypot(l[0] - e[0], l[1] - e[1]) < 1 || Math.hypot(l[2] - e[0], l[3] - e[1]) < 1); })
+            .map(function (l) { var f = Math.hypot(l[0] - e[0], l[1] - e[1]) < 1; return { dx: (f ? l[2] : l[0]) - e[0], dy: (f ? l[3] : l[1]) - e[1], len: Math.hypot(l[2] - l[0], l[3] - l[1]) }; });
+          var r = null;
+          at.forEach(function (a) { at.forEach(function (b) {
+            if (r !== null || a === b || Math.abs(a.len - fbW) > 1 || b.len < fbW - 1 || Math.abs(a.dx * b.dx + a.dy * b.dy) > 0.02 * a.len * b.len) return;
+            // 箱を閉じる辺(幅の辺の先から、長さの辺と平行な線)と、箱の中の✕(角から出る、2辺の間の向きの線)
+            var p = [e[0] + a.dx, e[1] + a.dy];
+            var close = L.some(function (l) { var f = Math.hypot(l[0] - p[0], l[1] - p[1]) < 1, g = Math.hypot(l[2] - p[0], l[3] - p[1]) < 1; if (!f && !g) return false; var ux = (f ? l[2] - l[0] : l[0] - l[2]), uy = (f ? l[3] - l[1] : l[1] - l[3]); return Math.abs(Math.hypot(ux, uy) - b.len) < 1 && Math.abs(ux * b.dy - uy * b.dx) < 0.02 * b.len * b.len; });
+            var cross = at.some(function (c) { return c !== a && c !== b && c.len > b.len && (c.dx * a.dx + c.dy * a.dy) > 0 && (c.dx * b.dx + c.dy * b.dy) > 0; });
+            if (close && cross) r = b.len;
+          }); });
+          return r;
+        };
         L.forEach(function (l) {
           if (l === ul || Math.abs(l[1] - l[3]) < 5 || (!ul && Math.abs(l[0] - l[2]) < 0.5)) return;   // 下線の無い表記は、縦の引出線そのものを除く
           var pe = [[l[0], l[1]], [l[2], l[3]]], k = pe.findIndex(function (f) { return ends.some(function (e) { return Math.hypot(e[0] - f[0], e[1] - f[1]) < 3; }); });
@@ -2560,10 +2576,11 @@
           var box = L.filter(function (b) { return b[4] === t.lay && Math.abs(b[0] - b[2]) < 0.5 && Math.abs(b[0] - e[0]) < 1 && Math.abs(b[1] - b[3]) > 49.5 && (Math.abs(b[1] - e[1]) < 5 || Math.abs(b[3] - e[1]) < 5); })   // 50 も(ウ断面の 50x50 の箱)
             .sort(function (p, q) { return Math.abs(p[1] - p[3]) - Math.abs(q[1] - q[3]); })[0];
           var ln = box ? Math.round(Math.abs(box[1] - box[3]) * 10) / 10 : null;
-          if (!box) { var bl = boxAt(e); if (!bl) return; ln = Math.round(bl * 10) / 10; }
+          if (!box) { var bl = boxAt(e) || rotBoxAt(e); if (!bl) return; ln = Math.round(bl * 10) / 10; }
           lens[ln] = (lens[ln] || 0) + 1;
         });
-        Object.keys(lens).forEach(function (ln) { add(t.text, parseFloat(ln), lens[ln] * mul, 'デッキ受け'); });
+        // 下線の無い表記(4G-17 の仕口の FB-6x100)は備考を空欄(2026-12-11 ユーザー回答「FB-6x100 110 はデッキ受けではない。空欄で OK」)
+        Object.keys(lens).forEach(function (ln) { add(t.text, parseFloat(ln), lens[ln] * mul, ul ? 'デッキ受け' : ''); });
       });
 
       // FB: 表記の寸法の□(長さ×幅)を数える。梁が傾いていると□も傾くので、向きを問わず「長さLの平行な2本の線が幅Wだけ離れている」組を数える
