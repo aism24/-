@@ -1270,6 +1270,16 @@
         return nl.some(function (r) { return r !== p && r !== q && onSeg(r, pa) && onSeg(r, qa) && !(axis && len(r) >= 300); });
       }); });
     }
+    // 右に竿がある三角の旗(文字の下の横線360の右端から上へ縦線126と斜めの線。2026-12-11 ユーザー指摘「OGAR77 は2枚では？」、桜島 4G-08:
+    // B断面の右のウ・エの旗を、見出しが近い右の C断面〈旗2〉の中の旗と読み、エ断面の OGAR77 を2倍にしていた) = 断面図は旗の左
+    function leftTriFlag(t) {
+      return L.some(function (l) {
+        if (Math.abs(l[0] - l[2]) > 1 || Math.abs(Math.abs(l[1] - l[3]) - 126) > 3) return false;
+        var x = l[0] - t.x, yb = Math.max(l[1], l[3]) - t.y;
+        if (x < 150 || x > 210 || yb < 60 || yb > 130) return false;
+        return L.some(function (h) { return Math.abs(h[1] - h[3]) < 1 && Math.abs(h[1] - t.y - yb) < 2 && Math.abs(Math.max(h[0], h[2]) - l[0]) < 2 && Math.abs(Math.abs(h[0] - h[2]) - 360) < 5; });
+      });
+    }
     T.forEach(function (t) {
       if (isLeft(t) || !RE_SECKEY.test(t.text) || !secInfo[t.text] || titles.some(function (x) { return x.letter === t.text && Math.abs(x.y - t.y) < 10; })) return;
       // 鋼材の印「N B」「N C」「T C」(SN490B など)の B・C は断面記号ではない(2026-11-21、EA2-RG-07: C断面の「N B GPL-25」の B を入れ子の B断面と読み、NG21・NG22 を5枚にしていた)
@@ -1278,14 +1288,14 @@
       if (pr.rows.some(function (r) { return Math.abs(r.y - t.y) < 200 && t.x > r.x - 500 && t.x < r.xr + 500; })) return;
       // 板の表記のすぐ左の「C」(丸C = 材質 SN490C の印。2026-12-09、桜島 3G-17A ウ・エ・オ断面の「C PL-40」)は断面記号ではない
       if (T.some(function (u) { return /^[0-9]*G?PL-/.test(u.text) && Math.abs(u.y - t.y) < 30 && u.x - t.x > 0 && u.x - t.x < 200; })) return;
-      var best = null, bs = Infinity, cx = t.x + 18 * t.text.length, rf = rightFlag(t);
+      var best = null, bs = Infinity, cx = t.x + 18 * t.text.length, rf = rightFlag(t), lf = !rf && leftTriFlag(t);
       // 上へ3500までに無ければ5000まで(2026-11-27、26-14 N2G-19: C断面の大きな詳細図の中の b・E・c・d の旗は見出しから約4500上)
       // それでも無く、右向きの旗(竿が文字の左)なら上3500・横2300まで(2026-12-09、桜島 3G-17A: 大きな H断面の左端に縦に並ぶ ウ・エ・エ・オ の旗は見出しから横に約2050)
       [[3500, 1900], [5000, 1900], [3500, 2300]].forEach(function (lim) {
         if (best || (lim[1] > 1900 && !rf)) return;
         titles.forEach(function (s) {
           var c = (s.x + s.sx) / 2, dy = t.y - s.y, dx = Math.abs(cx - c);
-          if (dy <= 0 || dy > lim[0] || dx > lim[1] || s.letter === t.text || (rf && c < t.x)) return;
+          if (dy <= 0 || dy > lim[0] || dx > lim[1] || s.letter === t.text || (rf && c < t.x) || (lf && c > cx + 200)) return;
           var sc = dy + 2 * dx;
           if (sc < bs) { bs = sc; best = s; }
         });
