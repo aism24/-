@@ -2206,6 +2206,22 @@
               var k = a.p.toFixed(1) + ',' + a.a.toFixed(1); if (seenS[k]) return; seenS[k] = 1; nIn++;
             });
             nSaya += nIn * nFlag;
+            // サヤ管のレイヤで断面図に描かれた管でも、旗の位置(左右200以内)に立面図の管が無ければ、立面図の管とは別の管として足す
+            // (2026-12-11 ユーザー回答「さや管は合計5本」、桜島 4G-17: CSb582 の仕口の F断面〈旗は立面図の管から375離れる〉のデッキ受けの管)
+            var fls = T.filter(function (f) { return f.text === s.letter && Math.hypot(f.x - s.x, f.y - s.y) > 50 && inView(v, f) && !sectionOf(f, titles); });
+            var elevX = L.filter(function (l) { return saya.layers.indexOf(l[4]) >= 0 && Math.abs(l[0] - l[2]) < 0.5 && Math.abs(Math.abs(l[3] - l[1]) - saya.len) < 0.6 && inView(v, { x: l[0], y: (l[1] + l[3]) / 2 }) && !sectionOf({ x: l[0], y: (l[1] + l[3]) / 2, text: '' }, titles); }).map(function (l) { return l[0]; });
+            var nFree = fls.filter(function (f) { var fx = flagLineX(f); if (fx === null) fx = f.x; return !elevX.some(function (x) { return Math.abs(x - fx) <= 200; }); }).length;
+            if (!nFree || !elevX.length) return;
+            // 断面図の中の「サヤ管 / 〈TS140〉」の書き込みのある断面だけ(SK1・SK2 などの断面の名前の「サヤ管」は除く)
+            if (!T.some(function (t) { return t.text === 'サヤ管' && secAt(t) === s && T.some(function (u) { return /^[<〈＜]TS[0-9.]+[>〉＞]$/.test(u.text) && Math.abs(u.x - t.x) < 300 && t.y - u.y > 0 && t.y - u.y < 300; }); })) return;
+            var vs = L.filter(function (l) { return saya.layers.indexOf(l[4]) >= 0 && Math.abs(l[0] - l[2]) < 0.5 && Math.abs(Math.abs(l[3] - l[1]) - saya.len) < 0.6 && secAt({ x: l[0], y: (l[1] + l[3]) / 2 }) === s; })
+              .map(function (l) { return { p: l[0], a: Math.min(l[1], l[3]) }; });
+            var seenF = {}, nS = 0;
+            vs.forEach(function (a) {
+              if (!vs.some(function (b2) { return Math.abs(b2.p - a.p - saya.od) < 0.6 && Math.abs(b2.a - a.a) < 0.6; })) return;
+              var k = a.p.toFixed(1) + ',' + a.a.toFixed(1); if (seenF[k]) return; seenF[k] = 1; nS++;
+            });
+            nSaya += nS * nFree;
           });
         }
         var multi = Object.keys(others).length > 0, sNote = multi ? 'サヤ管・要確認(長さ)' : 'サヤ管';
