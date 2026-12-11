@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>最新図(tdf)で情報抽出＆チェック</title>
-<link rel="stylesheet" href="style.css?v=20261210a">
+<link rel="stylesheet" href="style.css?v=20261211a">
 <script defer src="https://cdn.jsdelivr.net/pyodide/v0.26.4/full/pyodide.js"></script>
 </head>
 <body>
@@ -188,10 +188,10 @@
   <div id="basepath-box">
     <div class="basepath-label">図面フォルダの絶対パスを入力してください</div>
     <div class="basepath-hint">
-      エクスプローラーで、<span class="basepath-target">TDFファイルが入っているフォルダ</span>を右クリック→「パスのコピー」してから、
-      下の「クリップボードから貼り付け」を押すか、テキスト欄に直接貼り付けてください
-      (前後の &quot; は自動的に取り除きます)。<br>
-      未入力のまま「スキップ」を押した場合は、図番へのハイパーリンクなしでダウンロードします。
+      <span class="note-line wrap">エクスプローラーで、<span class="basepath-target">TDFファイルが入っているフォルダ</span>を右クリック→</span>
+      <span class="note-line">「パスのコピー」してから、下の「クリップボードから貼り付け」を押すか、</span>
+      <span class="note-line">テキスト欄に直接貼り付けてください(前後の &quot; は自動的に取り除きます)。</span>
+      <span class="note-line">未入力のまま「スキップ」を押した場合は、図番へのハイパーリンクなしでダウンロードします。</span>
     </div>
     <button type="button" id="basepath-paste-btn" class="header-btn">📋 クリップボードから貼り付け</button>
     <textarea id="basepath-textarea" placeholder="例: \\server\share\TDF図面&#10;例: C:\Users\name\Documents\TDF"></textarea>
@@ -5808,8 +5808,8 @@ def extract_file(path: str, filename: str | None = None) -> list[dict]:
 </script>
 
 <script defer src="input-append.js?v=20261116a"></script>
-<script defer src="app.js?v=20261210a"></script>
-<script defer src="check.js?v=20261210a"></script>
+<script defer src="app.js?v=20261211a"></script>
+<script defer src="check.js?v=20261211a"></script>
 <!-- 「← アプリ一覧へ」ボタンは非表示(2026-10-30、ユーザー指示)。復活するときは下の行のコメントを外すだけ(to-launcher.js はそのまま残している)
 <script src="to-launcher.js?v=20261019" data-target="#header-brand .side-icon" data-mode="before"></script>
 -->
