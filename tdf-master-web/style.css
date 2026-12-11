@@ -166,12 +166,15 @@ body.app-started #btn-mode { display: inline-block; }
 .folder-path-warn-wrap { position: relative; display: inline-block; margin-top: 18px; }
 /* 図面のあるサーバーの案内(2026-12-10)。サーバーを使わないときは、今までどおり赤字で点滅(絶対パスの貼り付けが要る) */
 .extract-server-note {
-  display: inline-block; padding: 10px 16px; border-radius: 6px; max-width: 560px;
+  display: inline-block; padding: 10px 16px; border-radius: 6px; max-width: calc(100vw - 40px);
   background: #fff; color: #1a73e8; font-weight: bold; font-size: 13px; line-height: 1.8;
 }
 .extract-server-note:empty { display: none; }
+/* 文を行ごとに分けて、1行ずつ折り返さずに出す(文の途中で切れないように。app.js の setNoteLines) */
+.note-line { display: block; white-space: nowrap; }
+.note-line.wrap { white-space: normal; }
 .extract-server-note.unset { color: #c0392b; animation: folder-path-warn-blink 2.5s ease-in-out infinite; }
-.extract-server-note.small { align-self: center; padding: 2px 10px; font-size: 12px; font-weight: normal; background: transparent; color: #8fb8f0; animation: none; }
+.extract-server-note.small { align-self: center; text-align: center; padding: 2px 10px; font-size: 12px; font-weight: normal; background: transparent; color: #8fb8f0; animation: none; }
 .extract-server-note.small.unset { color: #f0a090; }
 /* 赤字が黒の背景の上で読みにくいので、点滅していないときは白地にする */
 @keyframes folder-path-warn-blink {
@@ -235,7 +238,7 @@ table#result-table tbody tr.row-checked { background: #dcecff !important; outlin
 }
 #basepath-overlay.open { display: flex; }
 #basepath-box {
-  background: #fff; border-radius: 12px; padding: 28px 32px; width: 92%; max-width: 480px;
+  background: #fff; border-radius: 12px; padding: 28px 32px; width: 92%; max-width: 600px;
   box-shadow: 0 12px 40px rgba(0,0,0,.35);
 }
 .basepath-label { font-size: 15px; font-weight: bold; margin-bottom: 10px; }

@@ -363,7 +363,7 @@ async function askServerRoot(opts = {}) {
     note.textContent = opts.note || '';
     note.style.display = opts.note ? '' : 'none';
     const skip = document.getElementById('server-choice-skip');
-    skip.textContent = opts.skipLabel || '';
+    setNoteLines(skip, (opts.skipLabel || '').split('\n')); // 改行(\n)のところで行を分ける
     skip.style.display = opts.skipLabel ? '' : 'none';
     skip.onclick = opts.skipLabel ? () => { if (!busy) done({ server: '', root: null }); } : null;
     back.onclick = () => { if (!busy) done(null); };

@@ -221,7 +221,7 @@ async function startAppInner(mode) {
     const r = await askServerRoot({
       note: '図番のハイパーリンクに使います(絶対パスの貼り付けは不要です)',
       verb: '選びます',
-      skipLabel: 'サーバーを使わない(リンクはダウンロード時に絶対パスを貼り付け)',
+      skipLabel: 'サーバーを使わない\n(リンクはダウンロード時に絶対パスを貼り付け)',
     });
     if (!r) return; // 戻る
     extractServer = r.server;
@@ -486,7 +486,7 @@ window.addEventListener('resize', () => {
   if (document.getElementById('manual-overlay').classList.contains('open')) positionManualLink();
 });
 
-const manualPageSrc = n => `assets/manual/page${n}.png?v=20261210a`;
+const manualPageSrc = n => `assets/manual/page${n}.png?v=20261211a`;
 const manualPreloaded = new Set();
 function renderManualPage() {
   document.getElementById('manual-image').src = manualPageSrc(manualPage);
@@ -680,12 +680,24 @@ let pickSeq = 0;
 let extractServer = ''; // サーバー名('' = サーバーを使わない)
 let extractRoot = null; // そのサーバーの「①進行中工事」
 
+// 文を行ごとに分けて出す(文の途中で折り返さない。2026-12-11 ユーザー指示)。
+// lines: 文字列の配列。1行ずつ折り返さずに出す。名前など長さの決まらない行は { text, wrap: true } にすると、幅に合わせて折り返す
+function setNoteLines(el, lines) {
+  el.replaceChildren(...lines.filter(t => t && (t.text || typeof t === 'string')).map(t => {
+    const span = document.createElement('span');
+    span.className = 'note-line' + (t.wrap ? ' wrap' : '');
+    span.textContent = typeof t === 'string' ? t : t.text;
+    return span;
+  }));
+}
+
 function renderExtractServer() {
-  const txt = inputBook ? '' : extractRoot
-    ? `図面の場所: ${checkServerLabel(extractServer)}「${extractRoot.name}」(この中から選んだTDFは、図番に自動でリンクが付きます)`
-    : 'サーバーを使っていません(図番のリンクは、Excelダウンロードのときに絶対パスを貼り付けます)';
+  // 1行目=場所、2行目=かっこ書き
+  const lines = inputBook ? [] : extractRoot
+    ? [`図面の場所: ${checkServerLabel(extractServer)}「${extractRoot.name}」`, '(この中から選んだTDFは、図番に自動でリンクが付きます)']
+    : ['サーバーを使っていません', '(図番のリンクは、Excelダウンロードのときに絶対パスを貼り付けます)'];
   document.querySelectorAll('.extract-server-note').forEach(el => {
-    el.textContent = txt;
+    setNoteLines(el, lines);
     el.classList.toggle('unset', !extractRoot);
   });
 }
@@ -1212,7 +1224,7 @@ function askBasePath(label, initial, target) {
   return new Promise(resolve => {
     const overlay = document.getElementById('basepath-overlay');
     const textarea = document.getElementById('basepath-textarea');
-    document.querySelector('#basepath-box .basepath-label').textContent = label || '図面フォルダの絶対パスを入力してください';
+    setNoteLines(document.querySelector('#basepath-box .basepath-label'), Array.isArray(label) ? label : [label || '図面フォルダの絶対パスを入力してください']);
     document.querySelector('#basepath-box .basepath-target').textContent = target || 'TDFファイルが入っているフォルダ';
     const pasteBtn = document.getElementById('basepath-paste-btn');
     const okBtn = document.getElementById('basepath-ok-btn');
@@ -1330,10 +1342,13 @@ async function downloadExcel() {
     for (let i = 0; i < picks.length; i++) {
       const p = picks[i];
       // サーバーを選んでいるのに場所が分からない分(①進行中工事の外から取り込んだ)は、そのことを見出しに書く
-      const outside = extractRoot || extractedResults.some(r => r._dir) ? 'サーバーの「①進行中工事」の外から取り込んだため、場所が分かりません。' : '';
-      const label = picks.length === 1 && !p.isFolder && !outside ? '' :
-        outside + (p.isFolder ? `選んだフォルダ「${p.name}」の絶対パスを入力してください` : `「${p.name}」のTDFが入っているフォルダの絶対パスを入力してください`) +
-        (picks.length > 1 ? `(${i + 1}/${picks.length})` : '');
+      const outside = extractRoot || extractedResults.some(r => r._dir);
+      // 見出しは行に分けて出す(名前の行だけ幅に合わせて折り返す)
+      const label = picks.length === 1 && !p.isFolder && !outside ? '' : [
+        ...(outside ? ['サーバーの「①進行中工事」の外から取り込んだため、', '場所が分かりません。'] : []),
+        { text: p.isFolder ? `選んだフォルダ「${p.name}」の` : `「${p.name}」の`, wrap: true },
+        (p.isFolder ? '' : 'TDFが入っているフォルダの') + '絶対パスを入力してください' + (picks.length > 1 ? `(${i + 1}/${picks.length})` : ''),
+      ];
       const nameKey = (p.isFolder ? 'D:' : 'F:') + p.name;
       const val = await askBasePath(label, byName.get(nameKey) || '', p.isFolder ? `抽出のときに選んだフォルダ「${p.name}」` : '');
       basePaths.set(p.id, val);
