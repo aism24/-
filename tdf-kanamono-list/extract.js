@@ -2200,6 +2200,75 @@
         if (nSaya) { add(saya.size, saya.len, nSaya, sNote); sayaCounted = true; }
         Object.keys(others).forEach(function (ln) { add(saya.size, parseFloat(ln), others[ln], sNote); });
       }
+      // 板の表記と組にならない GEN の符号で、引出線の先が断面図の中の板(平行な2本の線)のもの(2026-12-11 ユーザー指摘、桜島 4G-08 の H断面「OGAR111」:
+      // 平面図の B 旗の CSb496 の仕口に Sb49b が付き、その中の補強板 PL-9 が平面図でウェブの両側に描かれている。断面は作図漏れで、H断面の板に引出線を引いて
+      // OGAR111 を書いている → PL-9 2枚)。今の読み方でどこにも出ていない符号だけ。
+      //  - サイズ = 引出線の先の2本の線の間(板厚)
+      //  - 本数 = その断面の小梁の名前(Sb49b)と同じ文字が図の中にあれば、そのそば(500以内)で、ウェブ(一番長い 板厚 の2本)に直交する 板厚 の2本の組の数。無ければ旗の数
+      (function () {
+        var gen = P.layers.indexOf('GEN') + 1; if (!gen) return;
+        var secTot = {};   // 断面ごとの場所の数(入れ子の断面は親の数。H断面は B断面の中)
+        var prop = function (L1, cnt, d) { if (d > 5 || !secInfo[L1]) return; secInfo[L1].nested.forEach(function (N) { secTot[N] = (secTot[N] || 0) + cnt; prop(N, cnt, d + 1); }); };
+        Object.keys(secCount).forEach(function (L1) { if (secCount[L1]) { secTot[L1] = (secTot[L1] || 0) + secCount[L1]; prop(L1, secCount[L1], 0); } });
+        var used = {}; Object.keys(items).forEach(function (k) { used[items[k].name] = 1; });
+        var hl = function (l) { return Math.abs(l[1] - l[3]) < 0.5; }, vl = function (l) { return Math.abs(l[0] - l[2]) < 0.5; };
+        T.forEach(function (m) {
+          if (m.lay !== gen || !RE_MARK.test(m.text) || used[m.text]) return;
+          var s = sectionOf(m, titles); if (!s || inView(v, m)) return;
+          var nFlag = secTot[s.letter] || 0; if (!nFlag) return;
+          if (T.some(function (u) { return u !== m && u.text === m.text && inView(v, u); })) return;
+          var tx0 = m.x - 30, tx1 = m.x + 18 * m.text.length + 30;
+          var ld = null;
+          L.forEach(function (l) {
+            if (ld) return;
+            [[0, 2], [2, 0]].forEach(function (ix) {
+              if (ld) return;
+              var ax = l[ix[0]], ay = l[ix[0] + 1], bx = l[ix[1]], by = l[ix[1] + 1];
+              if (ax < tx0 || ax > tx1 || Math.abs(ay - m.y) > 60 || Math.hypot(bx - ax, by - ay) < 150 || vl(l) || hl(l)) return;
+              ld = { x: bx, y: by };
+            });
+          });
+          if (!ld) return;
+          var t = 0, plen = 0;
+          L.forEach(function (a) {
+            if (t || !vl(a) && !hl(a)) return;
+            var v0 = vl(a), p0 = v0 ? a[0] : a[1], lo = Math.min(v0 ? a[1] : a[0], v0 ? a[3] : a[2]), hi = Math.max(v0 ? a[1] : a[0], v0 ? a[3] : a[2]);
+            var q = v0 ? ld.y : ld.x, pq = v0 ? ld.x : ld.y;
+            if (Math.abs(p0 - pq) > 1 || q < lo - 1 || q > hi + 1 || hi - lo < 50) return;
+            L.forEach(function (b) {
+              if (t || (v0 ? !vl(b) : !hl(b))) return;
+              var p1 = v0 ? b[0] : b[1], lo1 = Math.min(v0 ? b[1] : b[0], v0 ? b[3] : b[2]), hi1 = Math.max(v0 ? b[1] : b[0], v0 ? b[3] : b[2]);
+              var g = Math.abs(p1 - p0);
+              if (g < 3 || g > 40 || Math.abs(lo1 - lo) > 1 || Math.abs(hi1 - hi) > 1) return;
+              t = Math.round(g * 10) / 10; plen = hi - lo;
+            });
+          });
+          if (!t) return;
+          var n = 0;
+          var beam = T.filter(function (u) { return /^C?Sb[0-9A-Za-z]+$/.test(u.text) && sectionOf(u, titles) === s; }).map(function (u) { return u.text; });
+          T.filter(function (u) { return beam.indexOf(u.text) >= 0 && inView(v, u) && !sectionOf(u, titles); }).forEach(function (u) {
+            if (n) return;
+            var near = L.filter(function (l) { return (vl(l) || hl(l)) && Math.hypot((l[0] + l[2]) / 2 - u.x, (l[1] + l[3]) / 2 - u.y) < 500; });
+            var pairs = function (isV) {
+              var out = [];
+              near.forEach(function (a) {
+                if (isV ? !vl(a) : !hl(a)) return;
+                var p0 = isV ? a[0] : a[1], lo = Math.min(isV ? a[1] : a[0], isV ? a[3] : a[2]), hi = Math.max(isV ? a[1] : a[0], isV ? a[3] : a[2]);
+                if (near.some(function (b) { if (isV ? !vl(b) : !hl(b)) return false; var p1 = isV ? b[0] : b[1]; return Math.abs(p1 - p0 - t) < 0.3 && Math.abs(Math.min(isV ? b[1] : b[0], isV ? b[3] : b[2]) - lo) < 0.6 && Math.abs(Math.max(isV ? b[1] : b[0], isV ? b[3] : b[2]) - hi) < 0.6; }))
+                  if (!out.some(function (o) { return Math.abs(o.p - p0) < 0.6 && Math.abs(o.lo - lo) < 0.6; })) out.push({ p: p0, lo: lo, hi: hi });
+              });
+              return out;
+            };
+            var pv = pairs(true), ph = pairs(false);
+            var longest = function (ps) { return ps.reduce(function (x, o) { return Math.max(x, o.hi - o.lo); }, 0); };
+            // ウェブ = 一番長い組。板はそれに直交する組で、ウェブより短いもの
+            var webV = longest(pv) > longest(ph), ps = webV ? ph : pv, w = Math.max(longest(pv), longest(ph));
+            n = ps.filter(function (o) { return o.hi - o.lo < w; }).length;
+          });
+          add('PL-' + t, m.text, n || nFlag, s.sub || undefined);
+          used[m.text] = 1;
+        });
+      })();
       // NKソケット(2026-12-10 ユーザー指示「立面図にある NKソケット の本数も拾って」、桜島 3G-01・2G-01):
       // 「NKソケット」の書き込みがあれば、ソケットのレイヤの小さな長方形(28.4x50 など)を立面図で数える
       (function () {
@@ -2815,6 +2884,23 @@
                     if (mx2 >= 100) othersF += flagsBySec[L2].matched.length + flagsBySec[L2].unmatched;
                   });
                   if (nC - othersF > nPos) nPos = nC - othersF;
+                }
+                // 表記の右下に「(L=100)」があれば長さはそれ、本数は立面図の 長さ x 溝形鋼の高さ の箱(LGS下地のレイヤ)の数
+                // (2026-12-11 ユーザー指摘「[-75 の長さ 100 で 2本が正しい」、桜島 4G-05 P断面「[-75x40x5x7 / (L=100)」: 断面図の寸法 290 と旗1つで 290×1 にしていた。
+                //  立面図の梁の下の PL-9x100 の下に 100x75 の箱が2つ)
+                var labS = T.filter(function (u) { return u.text === shape && (sectionOf(u, titles) || {}).letter === L1; })[0];
+                var lqS = labS && T.find(function (u) { return /^\(?L=[0-9.]+\)?$/.test(u.text) && labS.y - u.y > 30 && labS.y - u.y < 180 && u.x - labS.x > 0 && u.x - labS.x < 600; });
+                if (lqS && cH && si.title.sub === 'LGS下地') {   // LGS下地の断面だけ(ALC下地の NM2B-03 の [-150「(L=255)」は別の読み方で端面5つ)
+                  var lenS = parseFloat(lqS.text.replace(/[^0-9.]/g, '')), layS = P.layers.indexOf(si.title.sub) + 1, seenB = {}, nB = 0;
+                  var vS = L.filter(function (l) { return l[4] === layS && Math.abs(l[0] - l[2]) < 0.5 && Math.abs(Math.abs(l[1] - l[3]) - cH) < 0.6 && inView(v, { x: l[0], y: (l[1] + l[3]) / 2 }); })
+                    .map(function (l) { return { x: l[0], y0: Math.min(l[1], l[3]), y1: Math.max(l[1], l[3]) }; });
+                  var hS = function (y, xa) { return L.some(function (l) { return l[4] === layS && Math.abs(l[1] - y) < 0.6 && Math.abs(l[3] - y) < 0.6 && Math.abs(Math.min(l[0], l[2]) - xa) < 0.6 && Math.abs(Math.abs(l[2] - l[0]) - lenS) < 0.6; }); };
+                  vS.forEach(function (a) {
+                    if (!vS.some(function (b) { return Math.abs(b.x - a.x - lenS) < 0.6 && Math.abs(b.y0 - a.y0) < 0.6 && Math.abs(b.y1 - a.y1) < 0.6; })) return;
+                    if (!hS(a.y0, a.x) || !hS(a.y1, a.x)) return;
+                    var k = Math.round(a.x) + ',' + Math.round(a.y0); if (seenB[k]) return; seenB[k] = 1; nB++;
+                  });
+                  len = lenS; if (nB > nPos) nPos = nB;   // 箱の数が今の本数より多いときだけ(26-14 NM2B-03 の [-150 は端面5つ・箱1つで 5 のまま)
                 }
                 add(shape, Math.round(len * 10) / 10, nPos * nLab, si.title.sub || '');
               } else {
