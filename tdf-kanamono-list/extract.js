@@ -1324,6 +1324,17 @@
         if (!si.plates[w0.text]) { si.plates[w0.text] = { size: 'PL-' + tw, n: 1, mekki: false }; bhSrc.add(w0.text); }
         return;
       }
+      // 3つのうち末尾が K でないものが1つだけなら、それがウェブ・K の2つが上下のフランジ(2026-12-11 ユーザー指摘「ウエブとフランジのマークが入れ替わってる。
+      // OGAR90 がウエブ PL-9」、桜島 4G-01 B断面「BH-496x199x9x16 / OGAR88K / OGAR89K / OGAR90」。2G-01 の OGAR3K・OGAR5・OGAR4K、3G-01 の OGAR69K・OGAR4K・OGAR70 も同じ形)
+      var noK = best.filter(function (u) { return !/K$/.test(u.text); });
+      if (!same && noK.length === 1) {
+        best.forEach(function (u) {
+          var w = u === noK[0], m = u.text;
+          if (!w && plateMarks.has(m)) return;
+          if (!si.plates[m]) { si.plates[m] = { size: 'PL-' + (w ? tw : tf), n: 1, mekki: false }; bhSrc.add(m); }
+        });
+        return;
+      }
       [[best[0], tf], [best[1], tw], [best[2], tf]].forEach(function (x, i) {
         var m = x[0].text;
         if (same && i === 2) return;
@@ -1965,7 +1976,10 @@
         // B断面(小梁の継手。間仕切用捨てPL の C-100 だけ)の中の b の旗が塞ぎPL の b断面を指していて食い違う。本当は d の旗と思われる)は、備考に「図面の断面？？」
         // 入れ子の旗が3つ以上ある大きな詳細図の断面(2026-12-09、桜島 3G-17A の H断面: 柱と梁の取り合いの中に ウ・エ・エ・オ)は除く
         var parentNoPl = !Object.keys(secInfo[L1].plates).some(function (m) { return m; }) && secInfo[L1].nested.length < 3;
-        secInfo[L1].nested.forEach(function (N) { addSecPlatesOnce([N], cnt, parentNoPl && Object.keys(secInfo[N].plates).some(function (m) { return m; })); addNested(N, cnt, depth + 1); });
+        // 親と入れ子の断面の副題が同じ(空でない)なら正しい旗(2026-12-11 ユーザー回答「コは正しい旗」、桜島 4G-01: ア断面(ACW下地)の中のコ断面(ACW下地)。
+        // N2G-05 は親の副題が空・入れ子が「塞ぎPL」)
+        var subP = secInfo[L1].title.sub || '';
+        secInfo[L1].nested.forEach(function (N) { addSecPlatesOnce([N], cnt, parentNoPl && !(subP && subP === (secInfo[N].title.sub || '')) && Object.keys(secInfo[N].plates).some(function (m) { return m; })); addNested(N, cnt, depth + 1); });
       }
       // (2026-12-10 の「深い入れ子の断面の板が浅い入れ子の断面と同じなら数えない」は取りやめ。同日ユーザー指摘「CSb396 に溶接付けされる Sb396 にも
       //  OGAR14 が2枚入る。合計12枚」、桜島 3G-06: G断面の中の N断面(CSb396 の PL-9 OGAR14 2枚)と、R断面の中の S断面(Sb396 の PL-9 OGAR14 2枚)は別の梁の板)
