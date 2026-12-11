@@ -1464,7 +1464,8 @@
       else if ((lt = T.filter(function (w) { return /^L=[0-9.]+$/.test(w.text) && T.some(function (k) { return /^(サヤ管|さや管|サヤ菅)/.test(k.text) && k !== title && Math.abs(k.x - w.x) < 300 && Math.abs(w.y - k.y) > 0 && Math.abs(w.y - k.y) < 300; }); })[0])) len = parseFloat(lt.text.slice(2));
       // 書き込みが1つの文字「サヤ菅 K11 L=220」(2026-12-01、26-16 EB3-3B-08)
       else if ((lt = T.filter(function (w) { return /^(サヤ管|さや管|サヤ菅)\s*K?[0-9]*\s*L=[0-9.]+$/.test(w.text); })[0])) len = parseFloat(/L=([0-9.]+)$/.exec(lt.text)[1]);
-      else { var ts = T.filter(function (w) { return /^<TS[0-9.]+>$/.test(w.text); }).map(function (w) { return parseFloat(w.text.slice(3)); }); if (ts.length && ts.every(function (x) { return x === ts[0]; })) len = ts[0]; }
+      // 凡例のかっこは全角の「〈TS140〉」もある(2026-12-11、桜島 4G-01: 読めずに長さを絵で測り、管1本を外径と内径で2回数えて 6→12 本になっていた)
+      else { var ts = T.filter(function (w) { return /^[<〈＜]TS[0-9.]+[>〉＞]$/.test(w.text); }).map(function (w) { return parseFloat(w.text.slice(3)); }); if (ts.length && ts.every(function (x) { return x === ts[0]; })) len = ts[0]; }
       // 「L=」も凡例も無いとき(2026-11-30、26-14 NM2B-02〜04): 長さは立面図の管の絵で測る(下の views の中で。ユーザー指示「実際の立面図でさや管の長さを測る」)
       var measure = !len && !below;
       if (measure) len = -1;
