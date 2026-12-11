@@ -982,7 +982,11 @@
         });
         if (tips.length !== 1) return;
         var st = sectionOf({ x: tips[0].x, y: tips[0].y, text: '' }, titles);
-        if (!far && !(st && tips[0].y < s.y)) return;
+        // 引出線の先が横に、符号の断面の見出しより別の断面の見出しにずっと近い(300より)ときも(2026-12-11 ユーザー指摘「OGAR84 1枚」、桜島 4G-13: B断面の
+        // 「PL-6x120 (オク側) / OGAR84」の符号が右の C断面〈旗2〉の見出しにわずかに近く、C断面の板にして 2枚にしていた。引出線は B断面の図の✕の板を指す)
+        var cxOf = function (q) { return (q.x + q.sx) / 2; };
+        var nearer = st && st !== s && Math.abs(tips[0].x - cxOf(st)) + 300 < Math.abs(tips[0].x - cxOf(s)) && sectionOf({ x: lb.x, y: lb.y, text: lb.mark }, titles) === st;   // 符号の文字も引出線の先の断面に近いときだけ
+        if (!far && !(st && tips[0].y < s.y) && !nearer) return;
         if (st && st !== s && /^[A-Za-z]$/.test(st.letter) && /^[A-Za-z]$/.test(s.letter)) s = st;
       })();
       var si = secInfo[s.letter];
@@ -2283,7 +2287,9 @@
             var ht = g[1] - h[1]; if (ht < 8 || ht > 150 || Math.abs(Math.min(g[0], g[2]) - x0) > 0.6 || Math.abs(Math.max(g[0], g[2]) - x1) > 0.6) return;
             var side = function (x) { return V.some(function (q) { return Math.abs(q[0] - x) < 0.6 && Math.abs(Math.min(q[1], q[3]) - h[1]) < 0.6 && Math.abs(Math.max(q[1], q[3]) - g[1]) < 0.6; }); };
             var c = { x: (x0 + x1) / 2, y: h[1] + ht / 2 };
-            if (side(x0) && side(x1) && inView(v, c) && !sectionOf(c, titles)) bx[x0.toFixed(1) + ',' + h[1].toFixed(1)] = 1;
+            // 立面図の梁の中(上下のフランジの間)の箱は、下の断面図の見出しに近くても数える(2026-12-11 ユーザー指摘「NKソケット 4本」、桜島 4G-13: 下の2つを断面図の絵として外していた)
+            var inBeam = elev && c.x >= elev.x0 && c.x <= elev.x1 && c.y <= elev.top && c.y >= elev.bot;
+            if (side(x0) && side(x1) && inView(v, c) && (inBeam || !sectionOf(c, titles))) bx[x0.toFixed(1) + ',' + h[1].toFixed(1)] = 1;
           });
         });
         var n = Object.keys(bx).length; if (!n) return;
@@ -2721,8 +2727,11 @@
       }
       Object.keys(secInfo).forEach(function (L1) {
         var si = secInfo[L1];
-        if (!si.shapes.length || si.joint) return;
+        // 継手の断面でも、副題が ALC下地・LGS下地 の断面の溝形鋼は読む(2026-12-11 ユーザー指摘「A断面 [-100 が2本」、桜島 4G-15: 小梁 BJ496B の継手の A断面〈ALC下地〉の
+        // 下フランジの下の [-100x50x5x7.5 2本。「BJ496B」で継手の断面として飛ばしていた)
+        if (!si.shapes.length || si.joint && !(/^(ALC|LGS)下地$/.test(si.title.sub || '') && si.shapes.some(function (x) { return x.charAt(0) === '['; }))) return;
         Array.from(new Set(si.shapes)).forEach(function (shape) {
+          if (si.joint && shape.charAt(0) !== '[') return;
           if (doneShape[shape]) return;
           // 副題「デッキ受け」の断面の山形鋼は、下の「平面図に上から見た形」で読む(2026-12-01、26-14 N2B-03 N3: ここで立面図の横線 545・267・300 を拾い、平面図の6か所を読んでいなかった)
           if (shape.charAt(0) === 'L' && /デッキ受/.test(si.title.sub || '') && !Object.keys(secInfo).some(function (q) { return secInfo[q].title.sub === '三方枠'; }) && deckPlan(shape).length) return;
@@ -2836,6 +2845,13 @@
                 if (shape.charAt(0) === '[' && anc && cH && cB) {
                   var at = function (x, y) { return Math.hypot(x - anc.x, y - anc.y) < 1; };
                   var vAt = vlines.filter(function (l) { return Math.abs(l.x - anc.x) < 1 && Math.abs(l.y1 - l.y0 - cH) < 0.6 && anc.y >= l.y0 - 1 && anc.y <= l.y1 + 1; })[0];
+                  // 引出線の先がフランジの先端(脚の長さの横線の端)のときは、その横線の反対の端の縦線(2026-12-11、桜島 4G-15 の A断面 [-100x50x5x7.5)
+                  if (!vAt) hlines.forEach(function (h) {
+                    if (vAt || Math.abs(h.y - anc.y) > 0.6 || Math.abs(h.x1 - h.x0 - cB) > 0.6) return;
+                    var ox = Math.abs(h.x0 - anc.x) < 1 ? h.x1 : Math.abs(h.x1 - anc.x) < 1 ? h.x0 : null; if (ox === null) return;
+                    var w0 = vlines.filter(function (l) { return Math.abs(l.x - ox) < 1 && Math.abs(l.y1 - l.y0 - cH) < 0.6 && (Math.abs(l.y0 - h.y) < 1 || Math.abs(l.y1 - h.y) < 1); })[0];
+                    if (w0) { vAt = w0; anc = { x: ox, y: anc.y }; }
+                  });
                   if (vAt) {
                     var hs2 = hlines.filter(function (h) { return (Math.abs(h.y - vAt.y0) < 0.6 || Math.abs(h.y - vAt.y1) < 0.6) && (Math.abs(h.x0 - vAt.x) < 0.6 || Math.abs(h.x1 - vAt.x) < 0.6); });
                     var side = hs2.filter(function (h) { return at(h.x0, h.y) || at(h.x1, h.y); }).map(function (h) { return h.x1 - h.x0; }).filter(function (w) { return Math.abs(w - cB) > 1 && w > cH / 2; });
@@ -3518,10 +3534,23 @@
         T.forEach(function (pt) {
           if (pt === t || pt.text !== t.text) return;
           var row = hlines.filter(function (h) { return Math.abs(h.y - pt.y) < 0.5; });
-          if (!row.some(function (h) { return Math.abs(h.x1 - pt.x) < 10; })) return;   // 文字の左から来る寸法線
-          var r0 = pt.x, grown = true;
+          // 文字の左から来る寸法線。文字の下まで伸びる線も(2026-12-11、桜島 4G-15: 線が文字の右 158 まで)
+          var under = row.filter(function (h) { return h.x0 < pt.x - 10 && h.x1 > pt.x - 10 && h.x1 < pt.x + 18 * pt.text.length + 300; })[0];
+          if (!row.some(function (h) { return Math.abs(h.x1 - pt.x) < 10; }) && !under) return;
+          var r0 = under ? under.x0 : pt.x, grown = true;
           while (grown) { grown = false; row.forEach(function (h) { if (h.x1 >= r0 - 1 && h.x0 < r0 - 0.5) { r0 = h.x0; grown = true; } }); }
-          vlines.forEach(function (l) { if (Math.abs(l.y1 - pt.y) < 0.5 && l.y1 - l.y0 > 300 && l.x > r0 + 1 && l.x < pt.x && inView(v, { x: l.x, y: l.y0 })) xs[Math.round(l.x)] = 1; });
+          var n0 = Object.keys(xs).length;
+          if (!under) vlines.forEach(function (l) { if (Math.abs(l.y1 - pt.y) < 0.5 && l.y1 - l.y0 > 300 && l.x > r0 + 1 && l.x < pt.x && inView(v, { x: l.x, y: l.y0 })) xs[Math.round(l.x)] = 1; });
+          // 取付位置を寸法線の下の斜線入りの箱(縦線2本・長さ80〜200・間20〜80、間に斜めの線)で描く図面(2026-12-11 ユーザー回答「ササラ受け OGFR5 = 8枚」、桜島 4G-15: 箱4つ。
+          // 寸法線が文字の下まで伸びる書き方では、寸法線に付く縦線は寸法の区切りなので数えない)
+          if (Object.keys(xs).length === n0) {
+            var vs = vlines.filter(function (l) { var ln = l.y1 - l.y0; return ln >= 80 && ln <= 200 && pt.y - l.y1 > 0 && pt.y - l.y1 < 150 && l.x > r0 - 1 && l.x < pt.x && inView(v, { x: l.x, y: l.y0 }); });
+            vs.forEach(function (a) {
+              var b = vs.filter(function (q) { return q.x - a.x >= 20 && q.x - a.x <= 80 && Math.abs(q.y0 - a.y0) < 0.5 && Math.abs(q.y1 - a.y1) < 0.5; })[0]; if (!b) return;
+              var diag = L.some(function (l) { return Math.abs(l[0] - l[2]) > 5 && Math.abs(l[1] - l[3]) > 5 && Math.min(l[0], l[2]) >= a.x - 0.5 && Math.max(l[0], l[2]) <= b.x + 0.5 && Math.min(l[1], l[3]) >= a.y0 - 0.5 && Math.max(l[1], l[3]) <= a.y1 + 0.5; });
+              if (diag) xs['box' + Math.round(a.x)] = 1;
+            });
+          }
         });
         var np = Object.keys(xs).length; if (!np) return;
         var cnt = {}; mk.forEach(function (w) { cnt[w.text] = (cnt[w.text] || 0) + 1; });
@@ -3626,7 +3655,8 @@
       //  長さ = 図の中の数字のうち、同じレイヤの線の長さと同じもの。本数 = 図の外(この製品の図の中)の同じレイヤの縦・横の線で、長さが同じもの(立面図の2本)。
       //  吊りピース・ネット受けのピースは除く(拾わない決まり)
       T.forEach(function (lb) {
-        if (!/^L-[0-9.]+x[0-9.]+x[0-9.]+$/.test(lb.text) || lb.lay <= 0) return;
+        var chM = /^\[-([0-9.]+)x([0-9.]+)x[0-9.]+x[0-9.]+$/.exec(lb.text);
+        if (!/^L-[0-9.]+x[0-9.]+x[0-9.]+$/.test(lb.text) && !chM || lb.lay <= 0) return;
         var lname = P.layers[lb.lay - 1] || ''; if (!/ピース/.test(lname) || /吊|ネット/.test(lname)) return;
         if (Object.keys(items).some(function (k) { return items[k].size === lb.text; })) return;
         var ttl = T.filter(function (u) { return u.lay === lb.lay && /ピース$/.test(u.text) && u.y < lb.y && lb.y - u.y < 3000 && Math.abs(u.x - lb.x) < 1500; }).sort(function (a, b) { return (lb.y - a.y) - (lb.y - b.y); })[0];
@@ -3640,8 +3670,25 @@
           var n = parseFloat(u.text);
           if (n > len && mine.some(function (l) { return inBox(l[0], l[1]) && Math.abs(Math.hypot(l[2] - l[0], l[3] - l[1]) - n) <= 1; })) len = n;
         });
+        // 溝形鋼で寸法の数字が無い図(2026-12-11 ユーザー回答「設備ピース断面2か所」、桜島 4G-15: [-100x50x5x7.5 の横から見た図 400、数字なし):
+        //  長さ = 図の中の、間が H(100)の同じ長さの横線2本の長さ。本数 = 図の外(この製品の図の中)の端から見た溝形鋼(長さ B の横線2本・間 H)の数
+        var A = chM ? parseFloat(chM[1]) : 0, B = chM ? parseFloat(chM[2]) : 0;
+        var hm = mine.filter(function (l) { return Math.abs(l[1] - l[3]) < 0.5; }).map(function (l) { return { y: l[1], x0: Math.min(l[0], l[2]), x1: Math.max(l[0], l[2]) }; });
+        var pairOf = function (a) { return hm.some(function (b) { return Math.abs(b.y - a.y - A) <= 1 && Math.abs(b.x0 - a.x0) < 0.5 && Math.abs(b.x1 - a.x1) < 0.5; }); };
+        if (!len && chM) hm.forEach(function (a) { if (inBox(a.x0, a.y) && inBox(a.x1, a.y) && a.x1 - a.x0 > len && pairOf(a)) len = Math.round((a.x1 - a.x0) * 10) / 10; });
         if (!len) return;
-        var n = mine.filter(function (l) { var mx = (l[0] + l[2]) / 2, my = (l[1] + l[3]) / 2; return !inBox(mx, my) && inView(v, { x: mx, y: my }) && Math.abs(Math.hypot(l[2] - l[0], l[3] - l[1]) - len) <= 1; }).length;
+        var outL = mine.filter(function (l) { var mx = (l[0] + l[2]) / 2, my = (l[1] + l[3]) / 2; return !inBox(mx, my) && inView(v, { x: mx, y: my }) && Math.abs(Math.hypot(l[2] - l[0], l[3] - l[1]) - len) <= 1; });
+        var n = outL.length;
+        // 溝形鋼は上から見た図に線が2本(間 B)ずつ描かれるので、組(重なりは1つ)で数える
+        if (chM) {
+          var keys = {};
+          outL.forEach(function (a) {
+            var vert = Math.abs(a[0] - a[2]) < 0.5, c = vert ? a[0] : a[1], s0 = vert ? Math.min(a[1], a[3]) : Math.min(a[0], a[2]);
+            if (outL.some(function (b) { var vb = Math.abs(b[0] - b[2]) < 0.5; return vb === vert && Math.abs((vb ? b[0] : b[1]) - c - B) <= 1 && Math.abs((vb ? Math.min(b[1], b[3]) : Math.min(b[0], b[2])) - s0) < 1; })) keys[Math.round(c) + ':' + Math.round(s0)] = 1;
+          });
+          n = Object.keys(keys).length;
+        }
+        if (!n && chM) n = hm.filter(function (a) { var mx = (a.x0 + a.x1) / 2; return !inBox(mx, a.y) && inView(v, { x: mx, y: a.y }) && Math.abs(a.x1 - a.x0 - B) <= 1 && pairOf(a); }).length;
         if (n) add(lb.text, len, n, ttl.text);
       });
       // デッキ受けの山形鋼の長さ(2026-12-10 ユーザー指摘「デッキ受け L-100x75x7 の 3765.2 と 3831 が不足。その下の 1831+2000、1765+2000 を備考に」、
