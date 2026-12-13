@@ -3673,14 +3673,19 @@
           if (!under) vlines.forEach(function (l) { if (Math.abs(l.y1 - pt.y) < 0.5 && l.y1 - l.y0 > 300 && l.x > r0 + 1 && l.x < pt.x && inView(v, { x: l.x, y: l.y0 })) xs[Math.round(l.x)] = 1; });
           // 取付位置を寸法線の下の斜線入りの箱(縦線2本・長さ80〜200・間20〜80、間に斜めの線)で描く図面(2026-12-11 ユーザー回答「ササラ受け OGFR5 = 8枚」、桜島 4G-15: 箱4つ。
           // 寸法線が文字の下まで伸びる書き方では、寸法線に付く縦線は寸法の区切りなので数えない)
-          if (Object.keys(xs).length === n0) {
-            var vs = vlines.filter(function (l) { var ln = l.y1 - l.y0; return ln >= 80 && ln <= 200 && pt.y - l.y1 > 0 && pt.y - l.y1 < 150 && l.x > r0 - 1 && l.x < pt.x && inView(v, { x: l.x, y: l.y0 }); });
+          // 箱が寸法線の下の別の寸法線(取付位置の寸法)の下に描かれる図面(2026-12-14 ユーザー指摘「ササラが取り込めていない(OGFR5×8枚)」、桜島 5G-15: 箱は文字の約460下)は、
+          // 150以内に箱が無いときだけ700まで探し、箱の左右どちらかの辺が「ササラ受け」の寸法線から下りる縦線(箱の上端より下まで伸びる)と同じ位置のものに限る
+          [[150, false], [700, true]].forEach(function (lim) {
+            if (Object.keys(xs).length !== n0) return;
+            var vs = vlines.filter(function (l) { var ln = l.y1 - l.y0; return ln >= 80 && ln <= 200 && pt.y - l.y1 > 0 && pt.y - l.y1 < lim[0] && l.x > r0 - 1 && l.x < pt.x && inView(v, { x: l.x, y: l.y0 }); });
+            var ext = function (x, y0) { return vlines.some(function (l) { return Math.abs(l.x - x) < 0.5 && Math.abs(l.y1 - pt.y) < 0.5 && l.y0 <= y0 + 0.5; }); };
             vs.forEach(function (a) {
               var b = vs.filter(function (q) { return q.x - a.x >= 20 && q.x - a.x <= 80 && Math.abs(q.y0 - a.y0) < 0.5 && Math.abs(q.y1 - a.y1) < 0.5; })[0]; if (!b) return;
+              if (lim[1] && !ext(a.x, a.y0) && !ext(b.x, a.y0)) return;
               var diag = L.some(function (l) { return Math.abs(l[0] - l[2]) > 5 && Math.abs(l[1] - l[3]) > 5 && Math.min(l[0], l[2]) >= a.x - 0.5 && Math.max(l[0], l[2]) <= b.x + 0.5 && Math.min(l[1], l[3]) >= a.y0 - 0.5 && Math.max(l[1], l[3]) <= a.y1 + 0.5; });
               if (diag) xs['box' + Math.round(a.x)] = 1;
             });
-          }
+          });
         });
         var np = Object.keys(xs).length; if (!np) return;
         var cnt = {}; mk.forEach(function (w) { cnt[w.text] = (cnt[w.text] || 0) + 1; });
