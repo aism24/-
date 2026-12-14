@@ -2823,7 +2823,11 @@
         // 敷居受けの形鋼 = 断面図で「敷居受け」の文字の横に書かれた山形鋼。デッキ受けの形鋼 = 副題「デッキ受け」の断面のそれ以外の山形鋼
         var sillT = T.filter(function (t) { return /^L-[0-9]/.test(t.text) && sectionOf(t, titles) && T.some(function (u) { return u.text === '敷居受け' && Math.abs(u.y - t.y) < 30 && Math.abs(u.x - t.x) < 800; }); });   // 同じ高さの左右800以内(N2G-18 は567)
         var sillL = sillT.length ? sillT[0].text : null;
-        var dk = Object.keys(secInfo).find(function (k) { return secInfo[k].title.sub === 'デッキ受け' && secInfo[k].shapes.length; });
+        // 副題「デッキ受け」の断面が2つ以上あるときは、平面図に表記が直接書かれていない山形鋼の断面(2026-12-14 ユーザー指摘「L-75 は 411.8・448.1・489.1・530.1」、
+        // 26-14 N3G-20: b断面 L-100x75x7 は平面図に「デッキ受け L-100x75x7」と書かれた別の材。開口の枠の材は c断面 L-75x75x6)
+        var dks = Object.keys(secInfo).filter(function (k) { return secInfo[k].title.sub === 'デッキ受け' && secInfo[k].shapes.length; });
+        var inPlanText = function (k) { return secInfo[k].shapes.some(function (x) { return /^L-/.test(x) && T.some(function (t) { return t.text === x && inView(v, t) && !sectionOf(t, titles); }); }); };
+        var dk = dks.length > 1 ? (dks.filter(function (k) { return !inPlanText(k); })[0] || dks[0]) : dks[0];
         var deckL = dk ? secInfo[dk].shapes.filter(function (x) { return /^L-/.test(x) && x !== sillL; }) : [];
         var nums = T.filter(function (t) { return inView(v, t) && !sectionOf(t, titles) && /^[0-9]+(\.[0-9])?$/.test(t.text) && parseFloat(t.text) >= 100; });
         var mem = [];
@@ -2936,6 +2940,36 @@
         if (!u || !(inView(v, u) || views.length === 1)) return;
         if (labels.some(function (lb) { return Math.abs(lb.sx - u.x) < 1 && Math.abs(lb.sy - u.y) < 1; })) return;
         add(plateSize(u.text), '', plateCount(u.text), '下がり止め');
+      });
+      // 平面図の「FB-6x65 ── 下がり止め」の表記で、上(100〜400)に「(工場取付)」があるもの(2026-12-14 ユーザー指摘「工場取付けの FB-6x65 が2本漏れている」、
+      // 26-14 N3G-20: 開口の左右に1つずつ)= 表記1つ = 1本・切板名空欄(長さの書き込みなし)・備考 下がり止め。「(現場取付)」のものは拾わない
+      T.forEach(function (u) {
+        if (!/^FB-[0-9.]+x[0-9.]+$/.test(u.text) || !inView(v, u) || sectionOf(u, titles)) return;
+        if (!T.some(function (w) { return w.text === '下がり止め' && Math.abs(w.y - u.y) < 60 && w.x - u.x > 0 && w.x - u.x < 600; })) return;
+        if (!T.some(function (w) { return /^\(?工場取付\)?$/.test(w.text) && w.y - u.y > 100 && w.y - u.y < 400 && Math.abs(w.x - u.x) < 300; })) return;
+        // 長さ = 引出線の先の平面図の四角(×印。1000以内で一番近いもの)を測った大きさ(2026-12-14 ユーザー指示「長さは計測して 65」)。
+        // 四角の縦・横のうち FB の幅と違うほう(どちらも同じならその値)。四角が無ければ空欄
+        var fw = parseFloat(u.text.split('x')[1]), box = null;
+        L.forEach(function (a) {
+          var w = Math.abs(a[2] - a[0]), h = Math.abs(a[3] - a[1]);
+          if (w < 20 || h < 20 || w > 150 || h > 150) return;
+          var cx = (a[0] + a[2]) / 2, cy = (a[1] + a[3]) / 2, d = Math.hypot(cx - u.x, cy - u.y);
+          if (d > 1000 || (box && box.d <= d)) return;
+          if (!L.some(function (b) { return b !== a && Math.abs(Math.abs(b[2] - b[0]) - w) < 15 && Math.abs(Math.abs(b[3] - b[1]) - h) < 15 && (b[2] - b[0]) * (b[3] - b[1]) * (a[2] - a[0]) * (a[3] - a[1]) < 0 && Math.hypot((b[0] + b[2]) / 2 - cx, (b[1] + b[3]) / 2 - cy) < 15; })) return;
+          box = { d: d, x0: Math.min(a[0], a[2]) - 15, x1: Math.max(a[0], a[2]) + 15, y0: Math.min(a[1], a[3]) - 15, y1: Math.max(a[1], a[3]) + 15 };
+        });
+        var flen = '';
+        if (box) {
+          var x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+          L.forEach(function (a) {
+            if (Math.abs(a[0] - a[2]) > 0.5 && Math.abs(a[1] - a[3]) > 0.5) return;
+            // ×印の線の範囲(15の余裕)に両端が入る縦横の線 = 四角の枠
+            if ([a[0], a[2]].some(function (x) { return x < box.x0 || x > box.x1; }) || [a[1], a[3]].some(function (y) { return y < box.y0 || y > box.y1; })) return;
+            x0 = Math.min(x0, a[0], a[2]); x1 = Math.max(x1, a[0], a[2]); y0 = Math.min(y0, a[1], a[3]); y1 = Math.max(y1, a[1], a[3]);
+          });
+          if (x1 > x0 && y1 > y0) { var bw = Math.round((x1 - x0) * 10) / 10, bh = Math.round((y1 - y0) * 10) / 10; flen = Math.abs(bw - fw) < 1 ? bh : bw; }
+        }
+        add(u.text, flen, 1, '下がり止め');
       });
       // 間仕切用捨てPL の断面の符号の無い板の表記(PL-12x100x100)が平面図にもあれば、平面図の表記1つ = 1枚(2026-11-27 ユーザー指示、26-14 N2G-18 a断面 = 6枚)
       Object.keys(secInfo).forEach(function (k) {
