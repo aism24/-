@@ -559,6 +559,21 @@
       us.add(sz); um.add(m);
       out.push({ size: withLen(sz.t), cnt: cntOf(sz.t), mark: m.text, x: m.x, y: m.y, sx: sz.t.x, sy: sz.t.y, mekki: false });
     });
+    // まだ組にならない引出線のある表記(引出線が文字の書き始めから右へ伸びるもの。文字と同じ高さの線も)と符号: 符号が表記の左(符号の右端から表記の書き始めまで600以内)・
+    // 高さの差150以内に空いている符号が1つだけあれば組にする(2026-12-14 ユーザー指摘「b断面 AGAR17 が1枚不足」、26-14 N3G-07: b断面の左の「PL-6」の
+    // <AGAR17> は表記の左上(距離485)に書かれていて組にならず、1枚になっていた)
+    sizes.forEach(function (sz) {
+      if (us.has(sz)) return;
+      var h = sz.h || hlines.filter(function (l) { return Math.abs(l.y - sz.t.y) < 2 && l.x1 - l.x0 > 200; })[0];
+      if (!h || Math.abs(h.x0 - sz.t.x) > 2) return;
+      var leftOf = function (k, o) { var g = o.t.x - (k.x + 36 * k.text.length); return g >= 0 && g < 600 && Math.abs(k.y - o.t.y) < 150; };
+      var cs = marks.filter(function (k) { return !um.has(k) && leftOf(k, sz); });
+      if (cs.length !== 1) return;
+      var m = cs[0];
+      if (sizes.some(function (o) { return o !== sz && !us.has(o) && leftOf(m, o); })) return;
+      us.add(sz); um.add(m);
+      out.push({ size: withLen(sz.t), cnt: cntOf(sz.t), mark: m.text, x: m.x, y: m.y, sx: sz.t.x, sy: sz.t.y, mekki: false });
+    });
     // 文字と同じ高さの引出線(文字の書き始めから右へ)の右端から斜めの線が2本以上出ていれば、その本数を枚数にする
     // (2026-11-27 ユーザー指摘「AGAR34 は8枚。2か所から引っ張ってる」、26-14 N2G-09 の A・B・D・E断面「PL-9x200x140.5」)。表記に枚数(2PL-9)があるものは数えない
     if (allLines) out.forEach(function (o) {
