@@ -657,6 +657,26 @@
       us.add(sz); um.add(m);
       out.push({ size: withLen(sz.t), cnt: cntOf(sz.t), mark: m.text, x: m.x, y: m.y, sx: sz.t.x, sy: sz.t.y, mekki: false });
     });
+    // 文字の書き始めで終わる線(文字と同じ高さ)の表記が組にならず、線の左端の左上・左下(文字の端から700以内・線の上下30〜250)の符号がほかの表記に取られていて、
+    // その表記も文字の書き始めで終わる線を持ち、線の左端の左上・左下に空いている符号が1つあれば、付け替えて両方を組にする
+    // (2026-12-14 ユーザー指摘「AGAR50AM は b断面で各2枚」、26-14 N3G-25 b断面: 「スリットあり ── PL-12」が2つ並び、右の線の左端の左下の <AGAR50AM> を
+    //  左の PL-12 が近さで取り、左の線の左端の左下の <AGAR50AM> が余っていた)
+    if (allLines) sizes.forEach(function (sz) {
+      if (us.has(sz)) return;
+      var lineTo = function (x, y) { return hlines.filter(function (l) { return Math.abs(l.y - y) < 2 && Math.abs(l.x1 - x) < 2 && l.x1 - l.x0 > 200; })[0]; };
+      var near = function (k, hh) { var g = hh.x0 - (k.x + 18 * (k.text.length + 2)); return g >= -300 && g < 700 && Math.abs(k.y - hh.y) > 30 && Math.abs(k.y - hh.y) < 250; };
+      var h = lineTo(sz.t.x, sz.t.y); if (!h) return;
+      if (marks.some(function (k) { return !um.has(k) && near(k, h); })) return;
+      marks.filter(function (k) { return um.has(k) && near(k, h); }).some(function (k) {
+        var os = out.filter(function (q) { return q.x === k.x && q.y === k.y && q.mark === k.text; }); if (os.length !== 1) return false;
+        var o = os[0], h2 = lineTo(o.sx, o.sy); if (!h2 || h2 === h) return false;
+        var f2 = marks.filter(function (k2) { return !um.has(k2) && near(k2, h2); }); if (f2.length !== 1) return false;
+        o.mark = f2[0].text; o.x = f2[0].x; o.y = f2[0].y; um.add(f2[0]);
+        us.add(sz);
+        out.push({ size: withLen(sz.t), cnt: cntOf(sz.t), mark: k.text, x: k.x, y: k.y, sx: sz.t.x, sy: sz.t.y, mekki: false });
+        return true;
+      });
+    });
     // 文字と同じ高さの引出線(文字の書き始めから右へ)の右端から斜めの線が2本以上出ていれば、その本数を枚数にする
     // (2026-11-27 ユーザー指摘「AGAR34 は8枚。2か所から引っ張ってる」、26-14 N2G-09 の A・B・D・E断面「PL-9x200x140.5」)。表記に枚数(2PL-9)があるものは数えない
     if (allLines) out.forEach(function (o) {
@@ -2781,6 +2801,8 @@
         }
         // 板の表記のすぐ上(150以内)に「下がり止め」があれば備考に(2026-12-11 ユーザー回答「O-K15 の備考は下がり止め」、桜島 4G-17: 「下がり止め / PL-16」の表記)
         if (!nt && T.some(function (u) { return u.text === '下がり止め' && Math.abs(u.x - lb.sx) < 300 && u.y - lb.sy > 0 && u.y - lb.sy < 150; })) nt = '下がり止め';
+        // 「PL-12x300x293 袖壁取合」の表記の右(1000以内・同じ高さ)の「袖壁取合」は備考に(2026-12-14 ユーザー回答「N2G-22 にそろえる」、26-14 N3G-24 の <AGASD3>)
+        if (!nt && m3 && T.some(function (u) { return u.text === '袖壁取合' && Math.abs(u.y - lb.sy) < 30 && u.x > lb.sx && u.x - lb.sx < 1000; })) nt = '袖壁取合';
         add(lb.size, lb.mark, c, nt);
       });   // lb.note = 継手・マーク漏れ(2026-11-27)
 
