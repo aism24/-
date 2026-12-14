@@ -657,6 +657,18 @@
       if (o.note) return;
       if (texts.some(function (u) { return u.text === '捨てPL' && u.y < o.sy && u.y > o.y && u.x > Math.min(o.x, o.sx) - 200 && u.x < Math.max(o.x, o.sx) + 200; })) o.note = '捨てPL';
     });
+    // 符号の無い「サイドPL-25」(端部の板。図面の符号の書き忘れ): 同じ図面のもう一方の端部の同じサイズのサイドPL の符号がただ1つなら、その符号で4枚
+    // (2026-12-14 ユーザー指摘「再度PL-25の右端部がマークが漏れている」、26-14 N3G-16: 左端は「サイドPL-25 <AGSA4>」、右端は「サイドPL-25」だけ)
+    sizes.forEach(function (sz) {
+      if (sz.t.pre !== 'サイド' || out.some(function (o) { return Math.abs(o.sx - sz.t.x) < 1 && Math.abs(o.sy - sz.t.y) < 1; })) return;
+      var ms = {};
+      sizes.forEach(function (o2) {
+        if (o2 === sz || o2.t.pre !== 'サイド' || plateSize(o2.t.text) !== plateSize(sz.t.text)) return;
+        out.forEach(function (o) { if (Math.abs(o.sx - o2.t.x) < 1 && Math.abs(o.sy - o2.t.y) < 1) ms[o.mark] = 1; });
+      });
+      var mk = Object.keys(ms); if (mk.length !== 1) return;
+      out.push({ size: withLen(sz.t), cnt: cntOf(sz.t), mark: mk[0], x: sz.t.x, y: sz.t.y, sx: sz.t.x, sy: sz.t.y, mekki: false });
+    });
     return out;
   }
 
