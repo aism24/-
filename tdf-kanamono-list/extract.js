@@ -614,6 +614,19 @@
       us.add(sz.orig); um.add(m);
       out.push({ size: withLen(sz.t), cnt: cntOf(sz.t), mark: m.text, x: m.x, y: m.y, sx: sz.t.x, sy: sz.t.y, mekki: false });
     });
+    // 文字の書き始めで終わる左向きの線(文字と同じ高さ。書き始めから板へ斜めの線)の左端の左上の符号(文字の端から線の左端まで700以内・線の上30〜250)
+    // (2026-12-14 ユーザー指摘「b断面の AGABT5FK と AGAR10 を再確認」、26-14 N3G-17 b断面: 「PL-9x100」の線の左端の左上に <AGABT5FK>、「PL-9」の線の左端の左上に <AGAR10>)
+    sizes.forEach(function (sz) {
+      if (us.has(sz)) return;
+      var h = hlines.filter(function (l) { return Math.abs(l.y - sz.t.y) < 2 && Math.abs(l.x1 - sz.t.x) < 2 && l.x1 - l.x0 > 200; })[0]; if (!h) return;
+      if (!allLines.some(function (q) { return Math.abs(q[1] - q[3]) > 0.5 && Math.abs(q[0] - q[2]) > 0.5 && (Math.hypot(q[0] - h.x1, q[1] - h.y) < 1 || Math.hypot(q[2] - h.x1, q[3] - h.y) < 1); })) return;
+      var ok = function (k, hh) { var g = hh.x0 - (k.x + 18 * (k.text.length + 2)); return g >= 0 && g < 700 && k.y - hh.y > 30 && k.y - hh.y < 250; };
+      var cs = marks.filter(function (k) { return !um.has(k) && ok(k, h); });
+      if (cs.length !== 1) return;
+      var m = cs[0];
+      us.add(sz); um.add(m);
+      out.push({ size: withLen(sz.t), cnt: cntOf(sz.t), mark: m.text, x: m.x, y: m.y, sx: sz.t.x, sy: sz.t.y, mekki: false });
+    });
     // 文字と同じ高さの引出線(文字の書き始めから右へ)の右端から斜めの線が2本以上出ていれば、その本数を枚数にする
     // (2026-11-27 ユーザー指摘「AGAR34 は8枚。2か所から引っ張ってる」、26-14 N2G-09 の A・B・D・E断面「PL-9x200x140.5」)。表記に枚数(2PL-9)があるものは数えない
     if (allLines) out.forEach(function (o) {
@@ -837,6 +850,14 @@
         if (!near && !cur) {
           var pt = T.filter(function (u) { return /^G?PL-[0-9]/.test(u.text) && u.y - m.y > 0 && u.y - m.y < 150 && u.x - m.x > -100 && u.x - m.x < 700; }).sort(function (a, b) { return dist(a, m) - dist(b, m); })[0];
           if (pt) { labels.push({ size: plateSize(pt.text), cnt: plateCount(pt.text), mark: name, x: m.x, y: m.y, sx: pt.x, sy: pt.y, mekki: false }); return; }
+          // 「PL-9x100」の文字の書き始めで終わる左向きの線の左端の左上の符号も、その表記の板(26-14 N3G-17 b断面の <AGABT5FK>。上の板の組の読み方と同じ)
+          var pl = T.filter(function (u) {
+            if (!/^G?PL-[0-9.]+x[0-9]/.test(u.text) || labels.some(function (lb) { return Math.abs(lb.sx - u.x) < 1 && Math.abs(lb.sy - u.y) < 1; })) return false;
+            var h = hlines.filter(function (l) { return Math.abs(l.y - u.y) < 2 && Math.abs(l.x1 - u.x) < 2 && l.x1 - l.x0 > 200; })[0]; if (!h) return false;
+            var g = h.x0 - (m.x + 18 * m.text.length);
+            return g >= 0 && g < 700 && m.y - h.y > 30 && m.y - h.y < 250;
+          });
+          if (pl.length === 1) { labels.push({ size: plateSize(pl[0].text), cnt: plateCount(pl[0].text), mark: name, x: m.x, y: m.y, sx: pl[0].x, sy: pl[0].y, mekki: false }); return; }
         }
         if (!near) {
           var s0 = sectionOf(m, titles);
