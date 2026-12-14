@@ -434,7 +434,16 @@
     });
     var mekkis = texts.filter(function (t) { return /めっき/.test(t.text); });
     var pairs = [];
-    sizes.forEach(function (s) { marks.forEach(function (m) { var d = dSeg(center(m), s.h, s.t); if (d < 420) pairs.push({ s: s, m: m, d: d }); }); });
+    // 組を作るときの近さは、文字と同じ高さで文字の書き始めから右へ伸びる線(表記の下線。先が斜めの線に分かれる)でも測る(線は引出線として扱わない。
+    // 2026-12-14、26-14 N3G-11: 「PL-9x200x140.5」の線のすぐ下の <AGAR34> を、文字の書き始めで測って 334 とし、左上の「PL-9」(308)と組にしていた)
+    sizes.forEach(function (s) {
+      if (s.h || !allLines) return;
+      s.hs = hlines.filter(function (h) {
+        if (Math.abs(s.t.y - h.y) >= 3 || Math.abs(h.x0 - s.t.x) >= 5 || h.x1 - h.x0 <= 18 * s.t.text.length * 2) return false;
+        return allLines.filter(function (l) { return Math.abs(l[1] - l[3]) >= 10 && (Math.hypot(l[0] - h.x1, l[1] - h.y) < 1 || Math.hypot(l[2] - h.x1, l[3] - h.y) < 1); }).length >= 1;
+      })[0] || null;
+    });
+    sizes.forEach(function (s) { marks.forEach(function (m) { var d = Math.min(dSeg(center(m), s.h, s.t), s.hs ? dSeg(center(m), s.hs, s.t) : Infinity); if (d < 420) pairs.push({ s: s, m: m, d: d }); }); });
     pairs.sort(function (a, b) { return a.d - b.d; });
     var us = new Set(), um = new Set(), out = [];
     // 近い順に組にすると相手の無くなる符号があるときは、組を1つ付け替えて組を増やす(2026-12-01、26-14 N2B-03 N3: ABG11K が「PL-16x200」と組になり ABG6 が漏れていた。
@@ -451,6 +460,9 @@
           // 英字の頭2文字で比べる(2026-12-01、26-16 EB3-3B-11 の NBE13(GPL)と NBER26(PL)。頭の違う EV と MG などは今までどおり付け替えない)
           var hd = function (t) { return (/^[A-Z]{1,2}/.exec(t) || [''])[0]; };
           if (hd(m.text) !== hd(cur.m.text)) return false;
+          // 今の組の符号が表記の引出線のすぐそば(100未満)なら付け替えない(2026-12-14 ユーザー指摘「引き出し線の考え方が間違ってる」、26-14 N3G-11: 「PL-9x200x140.5」の
+          // 線のすぐ下の <AGAR34>(44)を左上の「PL-9」へ付け替え、<AGAR28> を PL-9x200x140.5 にしていた。AGAR34 = 8・AGAR28 = 3・AGAR29 = 1)
+          if (cur.d < 100) return false;
           var alt = pairs.filter(function (q) { return q.m === cur.m && !taken.has(q.s); })[0];
           if (!alt) return false;
           bySz.set(p.s, p); bySz.set(alt.s, alt); taken.add(alt.s); tm.add(m); fix.push(p, alt); return true;
@@ -571,6 +583,22 @@
       if (cs.length !== 1) return;
       var m = cs[0];
       if (sizes.some(function (o) { return o !== sz && !us.has(o) && leftOf(m, o); })) return;
+      us.add(sz); um.add(m);
+      out.push({ size: withLen(sz.t), cnt: cntOf(sz.t), mark: m.text, x: m.x, y: m.y, sx: sz.t.x, sy: sz.t.y, mekki: false });
+    });
+    // まだ組にならない引出線のある表記と符号: 符号が引出線の端の先にあるとき、符号の文字の端から線までの近さが420未満で、空いている符号が1つだけなら組にする
+    // (2026-12-14、26-14 N3G-11: A・B・D・E断面の「PL-9」の引出線の左端の左上の <AGAR28>・<AGAR29>。文字の中央からは約450、文字の端からは350〜358・高さの差約100)
+    sizes.forEach(function (sz) {
+      if (us.has(sz) || !sz.h) return;
+      var dEnd = function (k, h) {
+        var lx = k.x, rx = k.x + 36 * k.text.length, dx = rx < h.x0 ? h.x0 - rx : (lx > h.x1 ? lx - h.x1 : 0);
+        return Math.hypot(dx, k.y - h.y);
+      };
+      // 線との高さの差は150未満(WB1-3G-05 の GPL-12 の線の左の TB489〈高さの差317〉は組にしない)
+      var cs = marks.filter(function (k) { return !um.has(k) && dEnd(k, sz.h) < 420 && Math.abs(k.y - sz.h.y) < 150; });
+      if (cs.length !== 1) return;
+      var m = cs[0];
+      if (sizes.some(function (o) { return o !== sz && !us.has(o) && o.h && dEnd(m, o.h) < dEnd(m, sz.h); })) return;
       us.add(sz); um.add(m);
       out.push({ size: withLen(sz.t), cnt: cntOf(sz.t), mark: m.text, x: m.x, y: m.y, sx: sz.t.x, sy: sz.t.y, mekki: false });
     });
