@@ -846,6 +846,26 @@
       T.forEach(function (m) {
         var a = /^<([A-Z][A-Z0-9]*)>$/.exec(m.text); if (!a || /^TS[0-9]/.test(a[1])) return;
         if (labels.some(function (lb) { return lb.mark === a[1] && Math.abs(lb.x - m.x) < 1 && Math.abs(lb.y - m.y) < 1; })) return;
+        // 板の表記が書き忘れで、符号の右(文字の端から500以内・同じ高さ)の1点から斜めの線が2本以上板へ出ているだけのもの:
+        // 同じ符号がほかの断面で表記と組になっていればそのサイズで、線の本数 = 枚数
+        // (2026-12-14 ユーザー指摘「H断面は図面間違いで PL-9x200x140.5 が漏れ、切板マークだけを強引に2本引き出して AGAR34。本来 AGAR34×12枚」、26-14 N3G-15)
+        var known = labels.filter(function (lb) { return lb.mark === a[1] && RE_PLATE.test(lb.size); })[0];
+        if (known) {
+          var rx = m.x + 36 * a[1].length, ends = {};
+          L.forEach(function (l) {
+            if (Math.abs(l[1] - l[3]) < 0.5 || Math.abs(l[0] - l[2]) < 0.5) return;
+            [[l[0], l[1]], [l[2], l[3]]].forEach(function (p) {
+              if (p[0] - rx < 0 || p[0] - rx > 500 || Math.abs(p[1] - m.y) > 100) return;
+              var k = Math.round(p[0]) + ',' + Math.round(p[1]); ends[k] = (ends[k] || 0) + 1;
+            });
+          });
+          var ek = Object.keys(ends).filter(function (k) { return ends[k] >= 2; });
+          if (ek.length === 1) {
+            var ep = ek[0].split(',').map(Number);
+            var hasH = hlines.some(function (h) { return Math.abs(h.y - ep[1]) < 2 && h.x0 - 1 <= ep[0] && h.x1 + 1 >= ep[0]; });
+            if (!hasH) { labels.push({ size: known.size, cnt: ends[ek[0]], mark: a[1], x: m.x, y: m.y, sx: ep[0], sy: ep[1], mekki: false }); return; }
+          }
+        }
         var pt = T.filter(function (u) { return /^(?:[0-9]+)?(G?PL|FB)-[0-9.]+(x[0-9.]+)*$/.test(u.text) && (dist(u, m) < 400 || (Math.abs(u.y - m.y) < 80 && Math.abs(u.x - m.x) < 900)) && !labels.some(function (lb) { return Math.abs(lb.sx - u.x) < 1 && Math.abs(lb.sy - u.y) < 1; }); })
           .sort(function (x, y) { return dist(x, m) - dist(y, m); })[0];
         if (pt) {
