@@ -3087,7 +3087,7 @@
 
       // 下フランジから吊り下げる ALC下地の溝形鋼(2026-12-14 ユーザー指摘「T、U断面の[-150が漏れている」、桜島 5G-17・4G-17 の T断面、4G-18 の G断面
       // 「[-150x75x6.5x10 / (下FLG取付)」): 表記の下線(左へ断面図の下まで伸びる横線)の上(2000以内)・下線の範囲の中に、フランジ幅(75)だけ離れた
-      // 長さの同じ縦線の組(長さ300以上)で描かれた溝形鋼1つ = 1本、長さ = 線の長さ。断面 = 下線のすぐ下(600以内)の見出し。その旗が図にあるときだけ。
+      // 長さの同じ縦線の組(長さ300以上)で描かれた溝形鋼1つ = 1本、長さ = 線の長さ。断面 = 下線のすぐ下(600以内)の見出し。その旗が図にあるときだけ(旗の数は掛けない)。
       // 同じ溝形鋼を U断面で読んでいる(doneShape)と、ここまで読んでいなかった
       var sideFlagAt = function (t) {
         return [-1, 1].some(function (sg) {
@@ -3120,7 +3120,13 @@
           if (seenX.some(function (x) { return Math.abs(x - a.x) < 1; })) return; seenX.push(a.x);
           var ln = Math.round((a.b - a.a) * 10) / 10; byLen[ln] = (byLen[ln] || 0) + 1;
         });
-        Object.keys(byLen).forEach(function (ln) { add(t.text, parseFloat(ln), byLen[ln], 'ALC下地'); });
+        // U断面(梁のウエブから柱へ渡す溝形鋼)と同じ部分を示す(2026-12-14 ユーザー回答「T断面は1か所 = 4本。UとTも同じ部分を示す」、4G-18 の G・H断面も同じ):
+        // 同じ溝形鋼・同じ長さをもう読んでいれば足さず、多いほうの本数にする。T の旗が左右に2つあっても、範囲の両端なので掛けない
+        Object.keys(byLen).forEach(function (ln) {
+          var it = items[t.text + '|' + parseFloat(ln)];
+          if (it) { it.n = Math.max(it.n, byLen[ln]); return; }
+          add(t.text, parseFloat(ln), byLen[ln], 'ALC下地');
+        });
       });
 
       // 図に引出線で直接書かれた形鋼(別の書き方の図面。例 WR-2G-2 の「デッキ受け L-65x65x6」。2026-11-19)
