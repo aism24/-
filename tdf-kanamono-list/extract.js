@@ -588,18 +588,30 @@
     });
     // まだ組にならない引出線のある表記と符号: 符号が引出線の端の先にあるとき、符号の文字の端から線までの近さが420未満で、空いている符号が1つだけなら組にする
     // (2026-12-14、26-14 N3G-11: A・B・D・E断面の「PL-9」の引出線の左端の左上の <AGAR28>・<AGAR29>。文字の中央からは約450、文字の端からは350〜358・高さの差約100)
+    // 文字と同じ高さで書き始めから右へ伸びる線(左端から斜めの線が板へ)の右端の先の符号も同じに見る
+    // (2026-12-14 ユーザー指摘「AGAR35K の枚数が違う」、26-14 N3G-13: d断面の「2PL-9」の線の右端の右上に <AGAR35K>。今まではマーク漏れになっていた)
+    var sameLine = function (t) {
+      return hlines.filter(function (l) {
+        return Math.abs(l.y - t.y) < 2 && Math.abs(l.x0 - t.x) < 2 && l.x1 - l.x0 > 36 * t.text.length &&
+          allLines.some(function (q) { return Math.abs(q[1] - q[3]) > 0.5 && Math.abs(q[0] - q[2]) > 0.5 && (Math.hypot(q[0] - l.x0, q[1] - l.y) < 1 || Math.hypot(q[2] - l.x0, q[3] - l.y) < 1); });
+      })[0];
+    };
     sizes.forEach(function (sz) {
-      if (us.has(sz) || !sz.h) return;
+      if (us.has(sz)) return;
+      var ownH = sz.h, rightOnly = false;
+      if (!ownH) { ownH = sameLine(sz.t); rightOnly = true; }
+      if (!ownH) return;
+      sz = { t: sz.t, h: ownH, orig: sz, rightOnly: rightOnly };
       var dEnd = function (k, h) {
         var lx = k.x, rx = k.x + 36 * k.text.length, dx = rx < h.x0 ? h.x0 - rx : (lx > h.x1 ? lx - h.x1 : 0);
         return Math.hypot(dx, k.y - h.y);
       };
       // 線との高さの差は150未満(WB1-3G-05 の GPL-12 の線の左の TB489〈高さの差317〉は組にしない)
-      var cs = marks.filter(function (k) { return !um.has(k) && dEnd(k, sz.h) < 420 && Math.abs(k.y - sz.h.y) < 150; });
+      var cs = marks.filter(function (k) { return !um.has(k) && dEnd(k, sz.h) < 420 && Math.abs(k.y - sz.h.y) < 150 && (!sz.rightOnly || k.x > sz.h.x1); });
       if (cs.length !== 1) return;
       var m = cs[0];
-      if (sizes.some(function (o) { return o !== sz && !us.has(o) && o.h && dEnd(m, o.h) < dEnd(m, sz.h); })) return;
-      us.add(sz); um.add(m);
+      if (sizes.some(function (o) { return o !== sz.orig && !us.has(o) && o.h && dEnd(m, o.h) < dEnd(m, sz.h); })) return;
+      us.add(sz.orig); um.add(m);
       out.push({ size: withLen(sz.t), cnt: cntOf(sz.t), mark: m.text, x: m.x, y: m.y, sx: sz.t.x, sy: sz.t.y, mekki: false });
     });
     // 文字と同じ高さの引出線(文字の書き始めから右へ)の右端から斜めの線が2本以上出ていれば、その本数を枚数にする
@@ -836,7 +848,34 @@
         if (labels.some(function (lb) { return lb.mark === a[1] && Math.abs(lb.x - m.x) < 1 && Math.abs(lb.y - m.y) < 1; })) return;
         var pt = T.filter(function (u) { return /^(?:[0-9]+)?(G?PL|FB)-[0-9.]+(x[0-9.]+)*$/.test(u.text) && (dist(u, m) < 400 || (Math.abs(u.y - m.y) < 80 && Math.abs(u.x - m.x) < 900)) && !labels.some(function (lb) { return Math.abs(lb.sx - u.x) < 1 && Math.abs(lb.sy - u.y) < 1; }); })
           .sort(function (x, y) { return dist(x, m) - dist(y, m); })[0];
-        if (pt) { labels.push({ size: plateSize(pt.text), cnt: plateCount(pt.text), mark: a[1], x: m.x, y: m.y, sx: pt.x, sy: pt.y, mekki: false }); return; }
+        if (pt) {
+          var nl = { size: plateSize(pt.text), cnt: plateCount(pt.text), mark: a[1], x: m.x, y: m.y, sx: pt.x, sy: pt.y, mekki: false };
+          // 拡大図の板(2026-12-14 ユーザー指摘「AGAR5AK の数え方、断面の捉え方を再調整」、26-14 N3G-13: 拡大図「PL-9 <AGAR5AK>」の線は文字と同じ高さで、
+          // 文字の書き始めから斜めの線が2本出て✕の入った箱(角を落とした板)を指す): 2本 = 2枚とし、箱の大きさを覚える(立面図の同じ形の箱の数で数える。N2G-11 の AGAR5K と同じ)
+          (function () {
+            if (plateCount(pt.text) !== 1) return;
+            var h = hlines.filter(function (l) { return Math.abs(l.y - pt.y) < 2 && Math.abs(l.x0 - pt.x) < 2 && l.x1 - l.x0 > 200; })[0]; if (!h) return;
+            var tips = [];
+            L.forEach(function (l) {
+              if (Math.abs(l[1] - l[3]) < 0.5) return;
+              if (Math.hypot(l[0] - h.x0, l[1] - h.y) < 1) tips.push({ x: l[2], y: l[3] }); else if (Math.hypot(l[2] - h.x0, l[3] - h.y) < 1) tips.push({ x: l[0], y: l[1] });
+            });
+            if (tips.length !== 2) return;
+            var bx = null;
+            tips.forEach(function (tp) {
+              if (bx) return;
+              L.forEach(function (l) {
+                if (bx) return;
+                var x0 = Math.min(l[0], l[2]), x1 = Math.max(l[0], l[2]), y0 = Math.min(l[1], l[3]), y1 = Math.max(l[1], l[3]);
+                if (x1 - x0 < 5 || y1 - y0 < 5 || tp.x < x0 - 3 || tp.x > x1 + 3 || tp.y < y0 - 3 || tp.y > y1 + 3) return;
+                if (L.some(function (q) { return Math.abs(q[0] - q[2]) < 0.5 && (Math.abs(q[0] - x0) < 1 || Math.abs(q[0] - x1) < 1) && Math.abs(Math.abs(q[1] - q[3]) - (y1 - y0)) < 1; })) bx = { w: x1 - x0, h: y1 - y0 };
+              });
+            });
+            if (!bx) return;
+            nl.cnt = 2; nl.xbox = bx;
+          })();
+          labels.push(nl); return;
+        }
         // 1つの板の表記に符号が2つ付いている(2026-11-27 ユーザー指示、26-14 N2G-06 R の F断面「PL-9 <AGR8>」の左下に <AGR65>):
         // 300以内の表記がもう別の符号と組なら、この符号も同じ表記と組にする。ほかの断面で同じサイズに付いていない側の符号は備考「図面の符号？？」
         // 300 → 400(2026-12-10 ユーザー指示「-17でも <K16> がダブっているので同様の処置」、桜島 3G-17: 下がり止めの <K16> と PL-19 は約345離れている。3G-16 の <K14> は約160)
