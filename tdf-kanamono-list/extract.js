@@ -630,7 +630,7 @@
       if (us.has(sz)) return;
       var h = hlines.filter(function (l) { return Math.abs(l.y - sz.t.y) < 2 && Math.abs(l.x1 - sz.t.x) < 2 && l.x1 - l.x0 > 200; })[0]; if (!h) return;
       if (!allLines.some(function (q) { return Math.abs(q[1] - q[3]) > 0.5 && Math.abs(q[0] - q[2]) > 0.5 && (Math.hypot(q[0] - h.x1, q[1] - h.y) < 1 || Math.hypot(q[2] - h.x1, q[3] - h.y) < 1); })) return;
-      var ok = function (k, hh) { var g = hh.x0 - (k.x + 18 * (k.text.length + 2)); return g >= 0 && g < 700 && k.y - hh.y > 30 && k.y - hh.y < 250; };
+      var ok = function (k, hh) { var g = hh.x0 - (k.x + 18 * (k.text.length + 2)); return g >= -300 && g < 700 && k.y - hh.y > 30 && k.y - hh.y < 250; };
       var cs = marks.filter(function (k) { return !um.has(k) && ok(k, h); });
       if (cs.length !== 1) return;
       var m = cs[0];
@@ -864,8 +864,9 @@
           var pl = T.filter(function (u) {
             if (!/^G?PL-[0-9.]+x[0-9]/.test(u.text) || labels.some(function (lb) { return Math.abs(lb.sx - u.x) < 1 && Math.abs(lb.sy - u.y) < 1; })) return false;
             var h = hlines.filter(function (l) { return Math.abs(l.y - u.y) < 2 && Math.abs(l.x1 - u.x) < 2 && l.x1 - l.x0 > 200; })[0]; if (!h) return false;
+            // 符号の右端が線の左端より少し右(300以内)にかかっていてもよい(2026-12-14 ユーザー指摘「PL-9x100 とは？？」、26-14 N3G-19 b断面の <AGABT5FK> は線の左端の真上。N2G-17 と同じ PL-9x100 4)
             var g = h.x0 - (m.x + 18 * m.text.length);
-            return g >= 0 && g < 700 && m.y - h.y > 30 && m.y - h.y < 250;
+            return g >= -300 && g < 700 && m.y - h.y > 30 && m.y - h.y < 250;
           });
           if (pl.length === 1) { labels.push({ size: plateSize(pl[0].text), cnt: plateCount(pl[0].text), mark: name, x: m.x, y: m.y, sx: pl[0].x, sy: pl[0].y, mekki: false }); return; }
         }
