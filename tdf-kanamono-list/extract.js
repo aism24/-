@@ -558,11 +558,15 @@
     sizes.forEach(function (sz) {
       if (us.has(sz) || sz.h) return;
       var sx1 = sz.t.x + 36 * sz.t.text.length / 2 * 2;
+      // 文字の書き始めで終わる左向きの引出線(書き始めから板へ斜めの線)のある表記は、右の符号と組にしない(2026-12-14 ユーザー指摘「BT10FK・AGAR58 を確認」、
+      // 26-14 N3G-21 d断面: 「PL-9x100」の線の左端の左上が <AGABT10FK>。右の <AGAR58> は右下の「PL-9」の線の右端の上)
+      var leftLead = allLines && hlines.some(function (l) { return Math.abs(l.y - sz.t.y) < 2 && Math.abs(l.x1 - sz.t.x) < 2 && l.x1 - l.x0 > 200 &&
+        allLines.some(function (q) { return Math.abs(q[1] - q[3]) > 0.5 && Math.abs(q[0] - q[2]) > 0.5 && (Math.hypot(q[0] - l.x1, q[1] - l.y) < 1 || Math.hypot(q[2] - l.x1, q[3] - l.y) < 1); }); });
       var cs = marks.filter(function (k) {
         if (um.has(k) || Math.abs(k.y - sz.t.y) >= 100) return false;
         var kx1 = k.x + 36 * k.text.length / 2 * 2;
         var gl = sz.t.x - kx1, gr = k.x - sx1;
-        return (gl >= 0 && gl < 600) || (gr >= 0 && gr < 600);
+        return (gl >= 0 && gl < 600) || (gr >= 0 && gr < 600 && !leftLead);
       });
       if (cs.length !== 1) return;
       var m = cs[0];
@@ -632,6 +636,8 @@
       if (!allLines.some(function (q) { return Math.abs(q[1] - q[3]) > 0.5 && Math.abs(q[0] - q[2]) > 0.5 && (Math.hypot(q[0] - h.x1, q[1] - h.y) < 1 || Math.hypot(q[2] - h.x1, q[3] - h.y) < 1); })) return;
       var ok = function (k, hh) { var g = hh.x0 - (k.x + 18 * (k.text.length + 2)); return g >= -300 && g < 700 && k.y - hh.y > 30 && k.y - hh.y < 250; };
       var cs = marks.filter(function (k) { return !um.has(k) && ok(k, h); });
+      // 左上に無ければ左下(線の下30〜250)も(2026-12-14 ユーザー指摘「AGAR70 を確認」、26-14 N3G-21 e断面: 「スリットあり ── PL-9」の線の左端の左下に <AGAR70>)
+      if (!cs.length) cs = marks.filter(function (k) { var g = h.x0 - (k.x + 18 * (k.text.length + 2)); return !um.has(k) && g >= -300 && g < 700 && h.y - k.y > 30 && h.y - k.y < 250; });
       if (cs.length !== 1) return;
       var m = cs[0];
       us.add(sz); um.add(m);
@@ -938,6 +944,15 @@
             if (!bx) return;
             nl.cnt = 2; nl.xbox = bx;
           })();
+          // 表記に枚数があるもの(「2PL-9」)で、文字の書き始めで終わる引出線の端から斜めの線が2本以上出ていれば、枚数 × 本数
+          // (2026-12-14 ユーザー指摘「B断面の AGAR5AK は6枚」、26-14 N3G-21: 「<AGAR5AK> ── 2PL-9」の線の右端から✕の箱2つへ = 4枚。N2G-19 と同じ数え方)
+          if (plateCount(pt.text) > 1 && !nl.xbox) {
+            var h2 = hlines.filter(function (l) { return Math.abs(l.y - pt.y) < 2 && Math.abs(l.x1 - pt.x) < 2 && l.x1 - l.x0 > 200; })[0];
+            if (h2) {
+              var nd = L.filter(function (l) { return Math.abs(l[1] - l[3]) >= 0.5 && (Math.hypot(l[0] - h2.x1, l[1] - h2.y) < 1 || Math.hypot(l[2] - h2.x1, l[3] - h2.y) < 1); }).length;
+              if (nd >= 2) nl.cnt = plateCount(pt.text) * nd;
+            }
+          }
           labels.push(nl); return;
         }
         // 1つの板の表記に符号が2つ付いている(2026-11-27 ユーザー指示、26-14 N2G-06 R の F断面「PL-9 <AGR8>」の左下に <AGR65>):
@@ -1011,6 +1026,49 @@
     }
     var secInfo = {};
     titles.forEach(function (s) { secInfo[s.letter] = { title: s, plates: {}, plateT: new Set(), shapes: [], joint: false, dims: [], nested: [] }; });
+    // 符号の無い拡大図の板(2026-12-14 ユーザー指摘「B断面の AGAR5AK は6枚。右側の拡大図はマーク漏れ」、26-14 N3G-21): 文字の書き始めから斜めの線が2本出て
+    // ✕の入った箱を指す「PL-9」で、同じサイズの符号付きの板の引出線の先の✕の箱と同じ形(縮尺違い 1.5〜6倍)なら、その符号で2枚・箱の形を覚える(N3G-13 と同じ数え方)
+    (function () {
+      var tipsAt = function (ex, ey) {
+        var r = [];
+        L.forEach(function (l) {
+          if (Math.abs(l[1] - l[3]) < 0.5) return;
+          if (Math.hypot(l[0] - ex, l[1] - ey) < 1) r.push({ x: l[2], y: l[3] }); else if (Math.hypot(l[2] - ex, l[3] - ey) < 1) r.push({ x: l[0], y: l[1] });
+        });
+        return r;
+      };
+      var boxAt = function (tp) {
+        var bx = null;   // 指す点を含む一番小さい箱
+        L.forEach(function (l) {
+          var x0 = Math.min(l[0], l[2]), x1 = Math.max(l[0], l[2]), y0 = Math.min(l[1], l[3]), y1 = Math.max(l[1], l[3]);
+          if (x1 - x0 < 5 || y1 - y0 < 5 || tp.x < x0 - 3 || tp.x > x1 + 3 || tp.y < y0 - 3 || tp.y > y1 + 3) return;
+          if (bx && (x1 - x0) * (y1 - y0) >= bx.w * bx.h) return;
+          if (L.some(function (q) { return Math.abs(q[0] - q[2]) < 0.5 && (Math.abs(q[0] - x0) < 1 || Math.abs(q[0] - x1) < 1) && Math.abs(Math.abs(q[1] - q[3]) - (y1 - y0)) < 1; })) bx = { w: x1 - x0, h: y1 - y0 };
+        });
+        return bx;
+      };
+      T.filter(function (t) { return /^PL-[0-9.]+$/.test(t.text); }).map(function (t) { return { t: t }; }).forEach(function (sz) {
+        if (labels.some(function (o) { return Math.abs(o.sx - sz.t.x) < 1 && Math.abs(o.sy - sz.t.y) < 1; })) return;
+        var h = hlines.filter(function (l) { return Math.abs(l.y - sz.t.y) < 2 && Math.abs(l.x0 - sz.t.x) < 2 && l.x1 - l.x0 > 200; })[0]; if (!h) return;
+        var tp = tipsAt(h.x0, h.y); if (tp.length !== 2) return;
+        var big = boxAt(tp[0]); if (!big) return;
+        var ms = {};
+        labels.forEach(function (o) {
+          if (plateSize(o.size) !== plateSize(sz.t.text) || o.xbox) return;
+          var hs = hlines.filter(function (l) { return Math.abs(l.y - o.sy) < 2 && (Math.abs(l.x0 - o.sx) < 2 || Math.abs(l.x1 - o.sx) < 2) && l.x1 - l.x0 > 200; });
+          hs.forEach(function (l) {
+            [l.x0, l.x1].forEach(function (ex) {
+              tipsAt(ex, l.y).forEach(function (t2) {
+                var sb = boxAt(t2); if (!sb) return;
+                var k = big.w / sb.w; if (k >= 1.5 && k <= 6 && Math.abs(big.h / sb.h - k) <= k * 0.03) ms[o.mark] = 1;
+              });
+            });
+          });
+        });
+        var mk = Object.keys(ms); if (mk.length !== 1) return;
+        labels.push({ size: sz.t.text, cnt: 2, mark: mk[0], x: sz.t.x, y: sz.t.y, sx: sz.t.x, sy: sz.t.y, mekki: false, xbox: big });
+      });
+    })();
     var elevLabels = [], sagLabels = [];
     // BH の表記から作った板の符号(2026-12-10 ユーザー指示「BH で手配されて切板対応しない場合がある」→ 注文書に無ければ備考「要確認(BH手配)」。
     // 照合はアプリが注文書を読んでから行う。ここでは出力の行に bh: true を付けるだけ)。ほかで板の表記と組になった符号(切板と分かるもの)は除く
@@ -2411,6 +2469,30 @@
             });
             nSaya += nS * nFree;
           });
+        }
+        // 「サヤ管 L=140」の書き込みが断面図の中にあり、管も立面図に無く断面図の中にだけ描かれているとき(2026-12-14 ユーザー指摘「さや管が漏れてる」、
+        // 26-14 N3G-21: B断面の「(梁芯取付) サヤ管 L=140 ── 325・275・415・585」と管2本): 断面図の中の管(外径だけ離れた長さ L の縦2本)の数 × その断面の旗の数
+        if (!nSaya && !saya.layers.length) {
+          // 断面図が大きく見出しから2800より上に描かれることがある(N3G-21 の B断面は約3000上)。近くに断面が無いときだけ上へ5000・横1900まで(上の secAt と同じ)
+          var secAt2 = function (o) {
+            var s0 = sectionOf(o, titles); if (s0) return s0;
+            var best = null, bs = Infinity, cx = o.x + (o.text ? 18 * o.text.length : 0);
+            titles.forEach(function (s) { var dy = o.y - s.y, dx = Math.abs(cx - (s.x + s.sx) / 2); if (dy <= 0 || dy > 5000 || dx > 1900) return; var sc = dy + 2 * dx; if (sc < bs) { bs = sc; best = s; } });
+            return best;
+          };
+          var labS = T.filter(function (t) { return /^(サヤ管|さや管|サヤ菅)\s*L=([0-9.]+)$/.test(t.text) && parseFloat(/L=([0-9.]+)$/.exec(t.text)[1]) === saya.len; })
+            .map(function (t) { return secAt2(t); }).filter(Boolean)[0];
+          if (labS) {
+            var nF = T.filter(function (f) { return f.text === labS.letter && Math.hypot(f.x - labS.x, f.y - labS.y) > 50 && inView(v, f) && !sectionOf(f, titles) && flagLineX(f) !== null; }).length;
+            var pv = L.filter(function (l) { return Math.abs(l[0] - l[2]) < 0.5 && Math.abs(Math.abs(l[3] - l[1]) - saya.len) < 0.6 && secAt2({ x: l[0], y: (l[1] + l[3]) / 2 }) === labS; })
+              .map(function (l) { return { p: l[0], a: Math.min(l[1], l[3]) }; });
+            var seenP = {}, nP = 0;
+            pv.forEach(function (a) {
+              if (!pv.some(function (b2) { return Math.abs(b2.p - a.p - saya.od) < 0.6 && Math.abs(b2.a - a.a) < 0.6; })) return;
+              var k = a.p.toFixed(1) + ',' + a.a.toFixed(1); if (seenP[k]) return; seenP[k] = 1; nP++;
+            });
+            nSaya = nP * nF;
+          }
         }
         var multi = Object.keys(others).length > 0, sNote = multi ? 'サヤ管・要確認(長さ)' : 'サヤ管';
         if (nSaya) { add(saya.size, saya.len, nSaya, sNote); sayaCounted = true; }
