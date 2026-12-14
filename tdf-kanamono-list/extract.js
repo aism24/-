@@ -812,8 +812,16 @@
         // 1つの板の表記に符号が2つ付いている(2026-11-27 ユーザー指示、26-14 N2G-06 R の F断面「PL-9 <AGR8>」の左下に <AGR65>):
         // 300以内の表記がもう別の符号と組なら、この符号も同じ表記と組にする。ほかの断面で同じサイズに付いていない側の符号は備考「図面の符号？？」
         // 300 → 400(2026-12-10 ユーザー指示「-17でも <K16> がダブっているので同様の処置」、桜島 3G-17: 下がり止めの <K16> と PL-19 は約345離れている。3G-16 の <K14> は約160)
-        var ut = T.filter(function (u) { return /^(?:[0-9]+)?(G?PL|FB)-[0-9.]+(x[0-9.]+)*$/.test(u.text) && dist(u, m) < 400; })
-          .sort(function (x, y) { return dist(x, m) - dist(y, m); })[0];
+        // 表記の引出線(表記のすぐ下の横線)の端に書かれた符号も、線までの近さで見る(2026-12-14 ユーザー指摘「A断面の AG104×2枚が未抽出。AG21×2 と重複」、
+        // 26-14 N3G-08: A断面の「GPL-9 / <AG21>」の引出線が左へ伸び、その左端の上に <AG104>。表記の文字からは約880離れている)
+        var mc = { x: m.x + 18 * a[1].length, y: m.y };
+        var dLab = function (u) {
+          var dl = hlines.filter(function (h) { return u.y - h.y >= -1 && u.y - h.y <= 40 && h.x0 <= u.x + 25 && h.x1 >= u.x + 25; })
+            .map(function (h) { return Math.hypot(mc.x - Math.max(h.x0, Math.min(h.x1, mc.x)), mc.y - h.y); });
+          return Math.min.apply(null, [dist(u, m)].concat(dl));
+        };
+        var ut = T.filter(function (u) { return /^(?:[0-9]+)?(G?PL|FB)-[0-9.]+(x[0-9.]+)*$/.test(u.text) && dLab(u) < 400; })
+          .sort(function (x, y) { return dLab(x) - dLab(y); })[0];
         var other = ut && labels.filter(function (lb) { return Math.abs(lb.sx - ut.x) < 1 && Math.abs(lb.sy - ut.y) < 1 && lb.mark && lb.mark !== a[1] && !lb.note; });
         if (!other || other.length !== 1) return;
         var mine = { size: plateSize(ut.text), cnt: plateCount(ut.text), mark: a[1], x: m.x, y: m.y, sx: ut.x, sy: ut.y, mekki: false };
