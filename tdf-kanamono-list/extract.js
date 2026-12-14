@@ -2290,19 +2290,33 @@
         while (grown) { grown = false; hlines.forEach(function (h) { if (Math.abs(h.y - row.y) >= 0.5) return; if (h.x0 <= rx1 + 1 && h.x1 > rx1) { rx1 = h.x1; grown = true; } if (h.x1 >= rx0 - 1 && h.x0 < rx0) { rx0 = h.x0; grown = true; } }); }
         var ds = T.filter(function (t) { return /^[0-9]+(\.[0-9]+)?$/.test(t.text) && Math.abs(t.y - row.y) < 60 && t.x > rx0 - 1 && t.x < rx1 && inView(v, t); });
         var n = ds.length - 1, f = flagsBySec[L1], have = f.matched.length + f.unmatched;
-        // 同じ副題の断面が図の中に2つ以上あり(1つの列を分け合う)、ほかの図でその副題の旗が1つの断面だけなら、その断面が残りの場所、ほかの断面は旗の数のまま
-        // (2026-12-14 ユーザー指摘「抽出漏れがある」、26-14 NM3B-08 N1: 目隠しルーバー 7か所に a・b の旗が1つずつ。N2 は b だけ6か所 → a 1・b 6。今までは a・b とも7か所)
+        // 同じ副題の断面が図の中に2つ以上あり(1つの列を分け合う)ときは、場所ごとに立面図の板の形(場所の縦の位置の、梁の上の短い横線〈板の印〉の並び)で分け、
+        // 旗に一番近い場所と同じ形の場所の数をその断面の数にする
+        // (2026-12-14 ユーザー指摘「a断面は2か所、残り5か所は b断面。立面図の切板形状を見れば左の2か所は小さなサイズの a断面とわかる」、26-14 NM3B-08 N1:
+        //  目隠しルーバー 7か所に a・b の旗が1つずつ。167・417 は印2本、1007〜 は印4本 → a 2・b 5。今までは a・b とも7か所)
         var grp = Object.keys(flagsBySec).filter(function (L2) { return secInfo[L2] && secInfo[L2].title.sub === sub; });
         if (grp.length >= 2) {
-          var only = {};
-          views.forEach(function (w) {
-            if (w === v) return;
-            var ls = {}; T.forEach(function (t) { if (inView(w, t) && grp.indexOf(t.text) >= 0 && flagLineX(t) !== null) ls[t.text] = 1; });
-            var k = Object.keys(ls); if (k.length === 1) only[k[0]] = 1;
+          var bx = []; hlines.forEach(function (h) { if (Math.abs(h.y - row.y) >= 0.5 || h.x1 < rx0 - 1 || h.x0 > rx1 + 1) return; [h.x0, h.x1].forEach(function (x) { if (x > rx0 + 1 && x < rx1 - 1 && !bx.some(function (q) { return Math.abs(q - x) < 1; })) bx.push(x); }); });
+          // 場所 = 列の寸法の区切りのうち、そこから縦の線(寸法の補助線)が出ているもの(列の右端の「200」の先〈梁の端〉は除く)
+          bx = bx.filter(function (x) { return L.some(function (l) { return Math.abs(l[0] - l[2]) < 0.5 && Math.abs(l[0] - x) < 0.5 && (Math.abs(l[1] - row.y) < 0.5 || Math.abs(l[3] - row.y) < 0.5) && Math.abs(l[1] - l[3]) > 100; }); });
+          bx.sort(function (a, b) { return a - b; });
+          if (bx.length !== n) return;
+          var sigOf = function (x) {
+            var ys = []; L.forEach(function (l) { if (Math.abs(l[1] - l[3]) < 0.5 && Math.abs(l[0] - l[2]) <= 60 && Math.abs((l[0] + l[2]) / 2 - x) < 5 && l[1] < row.y && row.y - l[1] < 1500) ys.push(Math.round(l[1])); });
+            return ys.sort(function (a, b) { return a - b; }).join(',');
+          };
+          var sigs = bx.map(sigOf);
+          if (sigs.some(function (g) { return !g; })) return;
+          var sigBy = {};
+          grp.forEach(function (L2) {
+            var ft = T.filter(function (t) { return t.text === L2 && inView(v, t) && flagLineX(t) !== null; })[0]; if (!ft) return;
+            var fx = flagLineX(ft), bi = 0; bx.forEach(function (x, i) { if (Math.abs(x - fx) < Math.abs(bx[bi] - fx)) bi = i; });
+            sigBy[L2] = sigs[bi];
           });
-          var main = Object.keys(only); if (main.length !== 1) return;
-          if (L1 !== main[0]) return;
-          n -= grp.filter(function (L2) { return L2 !== L1; }).reduce(function (a, L2) { return a + flagsBySec[L2].matched.length + flagsBySec[L2].unmatched; }, 0);
+          var used = grp.map(function (L2) { return sigBy[L2]; });
+          // 断面ごとに形が別で、すべての場所がどれかの断面の形のときだけ
+          if (used.some(function (g) { return !g; }) || used.some(function (g, i) { return used.indexOf(g) !== i; }) || sigs.some(function (g) { return used.indexOf(g) < 0; })) return;
+          n = sigs.filter(function (g) { return g === sigBy[L1]; }).length;
         }
         if (n > have) addSecPlatesOnce([L1], n - have);
       });
