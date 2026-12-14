@@ -692,7 +692,11 @@
       // 見出しが図の下で、その下の段の製品(表の行が見出しより下)の高さに入る断面は、下の段のもの(2026-12-01、26-16 EB3-3B-08: B792 の段の K断面で
       // B900A の右端が縮み、B900A の旗 D とサヤ管が図の外になっていた)
       var lowerRow = function (s) { return s.y < v.yMin && views.some(function (u) { return u !== v && u.labelY < v.labelY - 600 && s.y > u.labelTop && u.xr > v.x && u.x < v.xr; }); };   // 上下に重なる製品だけ(N2G-22 の左隣の製品は除く)
-      titles.forEach(function (s) { if (/^[A-Za-z]$/.test(s.letter) && s.y + 2000 > v.yMin && s.y < v.yMax && s.x > v.xr && !inYoryo(s) && !lowerRow(s)) v.x1 = Math.min(v.x1, s.x - 1200); });
+      // 図の右端は、製品の行の上の長い横線(梁のフランジ・寸法線。長さ3000以上で、製品の行の範囲から始まるもの)の右端より左にしない(2026-12-14 ユーザー指摘、桜島 5G-17:
+      // 下の段の J断面の見出しが製品の行より 1988 下で「見出しの上2000まで」に入り、梁の右端 15802 より左の 13696 で図を切って、K・P の旗・FB-6x100・U断面などを図の外にしていた)
+      var beamR = -Infinity;
+      L.forEach(function (l) { if (Math.abs(l[1] - l[3]) > 0.5) return; var x0 = Math.min(l[0], l[2]), x1 = Math.max(l[0], l[2]); if (x1 - x0 >= 3000 && l[1] > v.yMin && l[1] < v.yMin + 5000 && x0 < v.xr && x1 > v.x) beamR = Math.max(beamR, x1); });
+      titles.forEach(function (s) { if (/^[A-Za-z]$/.test(s.letter) && s.y + 2000 > v.yMin && s.y < v.yMax && s.x > v.xr && !inYoryo(s) && !lowerRow(s) && !(s.y < v.yMin && s.x - 1200 < beamR)) v.x1 = Math.min(v.x1, s.x - 1200); });
       // すべての断面(DK・カタカナも)で決めた右端。名前だけの断面図(外装ALC下地)を探すときだけ使う
       v.x1s = v.x1;
       titles.forEach(function (s) { if (s.y > v.yMin && s.y < v.yMax && s.x > v.xr) v.x1s = Math.min(v.x1s, s.x - 1200); });
@@ -716,7 +720,8 @@
     // 「めっき範囲」は下の図の範囲を示す書き込みで、副題ではない(2026-11-24 ユーザー指摘、WA2-3G-06: A断面のすぐ下の「めっき範囲」は D断面の上の書き込み。MG124・MGR50 はめっき範囲ではない)
     titles.forEach(function (s) {
       // 候補が2つ以上なら見出しに一番近いもの(2026-12-10 ユーザー指摘「C断面の備考は材質ではない」、桜島 3G-14: 見出しの下142の「ACW下地」でなく、312下の表題欄の「材  質」を取っていた)
-      var sub = T.filter(function (t) { return s.y - t.y > 60 && s.y - t.y < 320 && Math.abs(t.x - (s.x + s.sx) / 2) < 400 && !/^[A-Za-z]$/.test(t.text) && t.text !== 'SEC' && !/範囲$/.test(t.text) && !/^[0-9.]+$/.test(t.text) && !/^変更(事項|日)$/.test(t.text); })   // 表題欄の「変更事項」も副題にしない(2026-12-11、桜島 4G-17 A断面)。寸法の数字(「300」)は副題にしない(2026-12-01、26-16 EB3-3B-08 の D断面)
+      // 見出しの下 250 まで(320 → 250。2026-12-14 ユーザー指摘「F断面の備考が間違い」、桜島 5G-17: F断面の見出しの 309 下の表題欄の「ボルト径」を副題にしていた。副題は 130〜150 下)
+      var sub = T.filter(function (t) { return s.y - t.y > 60 && s.y - t.y < 250 && Math.abs(t.x - (s.x + s.sx) / 2) < 400 && !/^[A-Za-z]$/.test(t.text) && t.text !== 'SEC' && !/範囲$/.test(t.text) && !/^[0-9.]+$/.test(t.text) && !/^変更(事項|日)$/.test(t.text) && !/^[0-9]+-[0-9.]+φ/.test(t.text); })   // スタッドの「1-16φ(H=110)」も副題にしない(2026-12-14、桜島 5G-17: E断面の見出しの 209 下は上の B断面のスタッドの書き込み)。表題欄の「変更事項」も副題にしない(2026-12-11、桜島 4G-17 A断面)。寸法の数字(「300」)は副題にしない(2026-12-01、26-16 EB3-3B-08 の D断面)
         .sort(function (a, b) { return (s.y - a.y) - (s.y - b.y); })[0];
       s.sub = sub ? stripParen(sub.text) : '';
     });
@@ -1384,7 +1389,7 @@
       var cands = [];
       T.forEach(function (t) {
         if (!/[ぁ-んァ-ヶ一-龠]/.test(t.text) || /[0-9\s]/.test(t.text) || t.text.length < 3 || /SEC/.test(t.text) || !outsideStrict(t)) return;
-        if (titles.some(function (s) { return s.y - t.y > 60 && s.y - t.y < 320 && Math.abs(t.x - (s.x + s.sx) / 2) < 400; })) return;   // 断面の副題
+        if (titles.some(function (s) { return s.y - t.y > 60 && s.y - t.y < 250 && Math.abs(t.x - (s.x + s.sx) / 2) < 400; })) return;   // 断面の副題
         // 断面図の名前は単独で書かれている。すぐ近くに文字がある注記(「デッキ受け」の横の BT-640… など)は除く
         if (T.some(function (u) { return u !== t && Math.abs(u.y - t.y) < 150 && Math.abs(u.x - t.x) < 600; })) return;
         var cx = t.x + 18 * t.text.length;
@@ -1687,8 +1692,14 @@
           var colDwg = T.some(function (u) { return /柱\s*詳細図/.test(u.text) && !/参照/.test(u.text); });
           var side = (colDwg ? [-1] : [-1, 1]).some(function (sg) {
             var yl = t.y + sg * 95;
-            return L.some(function (l) { return Math.abs(l[0] - l[2]) < 0.5 && Math.abs(Math.abs(l[1] - l[3]) - 126) < 2 && Math.abs(Math.abs(l[0] - t.x) - 180) < 3 && Math.abs((sg < 0 ? Math.min(l[1], l[3]) : Math.max(l[1], l[3])) - yl) < 3; }) &&
-              L.some(function (l) { return Math.abs(l[1] - l[3]) < 0.5 && Math.abs(l[1] - yl) < 3 && Math.min(l[0], l[2]) <= t.x - 170 && Math.max(l[0], l[2]) >= t.x + 170; });
+            if (L.some(function (l) { return Math.abs(l[0] - l[2]) < 0.5 && Math.abs(Math.abs(l[1] - l[3]) - 126) < 2 && Math.abs(Math.abs(l[0] - t.x) - 180) < 3 && Math.abs((sg < 0 ? Math.min(l[1], l[3]) : Math.max(l[1], l[3])) - yl) < 3; }) &&
+              L.some(function (l) { return Math.abs(l[1] - l[3]) < 0.5 && Math.abs(l[1] - yl) < 3 && Math.min(l[0], l[2]) <= t.x - 170 && Math.max(l[0], l[2]) >= t.x + 170; })) return true;
+            // 文字の位置が少しずれた旗(2026-12-14、桜島 5G-17 の P: 4G-17 と同じ旗で、文字が約3右・約5上にずれて上の条件から外れ、OGR172 が漏れていた):
+            // 文字の下(上)の横線360(文字の左右160以上に伸びる)の端から、縦線126が出る形そのもので見る
+            return L.some(function (h) {
+              if (Math.abs(h[1] - h[3]) >= 0.5 || Math.abs(h[1] - yl) > 10 || Math.abs(Math.abs(h[0] - h[2]) - 360) > 5 || Math.min(h[0], h[2]) > t.x - 160 || Math.max(h[0], h[2]) < t.x + 160) return false;
+              return L.some(function (l) { return Math.abs(l[0] - l[2]) < 0.5 && Math.abs(Math.abs(l[1] - l[3]) - 126) < 2 && (Math.abs(l[0] - h[0]) < 1 || Math.abs(l[0] - h[2]) < 1) && Math.abs((sg < 0 ? Math.min(l[1], l[3]) : Math.max(l[1], l[3])) - h[1]) < 1; });
+            });
           });
           if (side) sideFlags.push(t.text);
         }
@@ -2593,7 +2604,8 @@
           lens[ln] = (lens[ln] || 0) + 1;
         });
         // 下線の無い表記(4G-17 の仕口の FB-6x100)は備考を空欄(2026-12-11 ユーザー回答「FB-6x100 110 はデッキ受けではない。空欄で OK」)
-        Object.keys(lens).forEach(function (ln) { add(t.text, parseFloat(ln), lens[ln] * mul, ul ? 'デッキ受け' : ''); });
+        // 下線の無い FB-6x50(2026-12-14、桜島 5G-17: 4G-17 と同じデッキ受けの FB-6x50 が下線なしで書かれ、備考が空欄になっていた)はデッキ受けのまま。空欄は幅100(仕口の FB-6x100)だけ
+        Object.keys(lens).forEach(function (ln) { add(t.text, parseFloat(ln), lens[ln] * mul, ul || fbW <= 50 ? 'デッキ受け' : ''); });
       });
 
       // FB: 表記の寸法の□(長さ×幅)を数える。梁が傾いていると□も傾くので、向きを問わず「長さLの平行な2本の線が幅Wだけ離れている」組を数える
@@ -3073,6 +3085,50 @@
         });
       });
 
+      // 下フランジから吊り下げる ALC下地の溝形鋼(2026-12-14 ユーザー指摘「T、U断面の[-150が漏れている」、桜島 5G-17・4G-17 の T断面、4G-18 の G断面
+      // 「[-150x75x6.5x10 / (下FLG取付)」): 表記の下線(左へ断面図の下まで伸びる横線)の上(2000以内)・下線の範囲の中に、フランジ幅(75)だけ離れた
+      // 長さの同じ縦線の組(長さ300以上)で描かれた溝形鋼1つ = 1本、長さ = 線の長さ。断面 = 下線のすぐ下(600以内)の見出し。その旗が図にあるときだけ(旗の数は掛けない)。
+      // 同じ溝形鋼を U断面で読んでいる(doneShape)と、ここまで読んでいなかった
+      var sideFlagAt = function (t) {
+        return [-1, 1].some(function (sg) {
+          var yl = t.y + sg * 95;
+          return L.some(function (h) {
+            if (Math.abs(h[1] - h[3]) >= 0.5 || Math.abs(h[1] - yl) > 10 || Math.abs(Math.abs(h[0] - h[2]) - 360) > 5 || Math.min(h[0], h[2]) > t.x - 160 || Math.max(h[0], h[2]) < t.x + 160) return false;
+            return L.some(function (l) { return Math.abs(l[0] - l[2]) < 0.5 && Math.abs(Math.abs(l[1] - l[3]) - 126) < 2 && (Math.abs(l[0] - h[0]) < 1 || Math.abs(l[0] - h[2]) < 1) && Math.abs((sg < 0 ? Math.min(l[1], l[3]) : Math.max(l[1], l[3])) - h[1]) < 1; });
+          });
+        });
+      };
+      var doneHang = {};
+      T.forEach(function (t) {
+        var m = /^\[-([0-9.]+)x([0-9.]+)x[0-9.]+x[0-9.]+$/.exec(t.text);
+        if (!m || isLeft(t) || !T.some(function (u) { return /下FLG取付/.test(u.text) && u.y > t.y && u.y - t.y < 300 && Math.abs(u.x - t.x) < 600; })) return;
+        var ul0 = hlines.filter(function (h) { return t.y - h.y >= 0 && t.y - h.y < 40 && h.x0 < t.x + 30 && h.x1 > t.x + 100; }).sort(function (a, b) { return (t.y - a.y) - (t.y - b.y); })[0];
+        if (!ul0) return;
+        // 下線に同じ高さでつながる横線(寸法線)を左へたどる
+        var ul = { y: ul0.y, x0: ul0.x0, x1: ul0.x1 }, grown = true;
+        while (grown) { grown = false; hlines.forEach(function (h) { if (Math.abs(h.y - ul.y) < 0.5 && h.x1 >= ul.x0 - 1 && h.x0 < ul.x0 - 0.5) { ul.x0 = h.x0; grown = true; } }); }
+        var sec = titles.filter(function (s) { return ul.y - s.y > 0 && ul.y - s.y < 600 && s.x > ul.x0 && s.x < ul.x1; }).sort(function (a, b) { return (ul.y - a.y) - (ul.y - b.y); })[0];
+        if (!sec || secInfo[sec.letter].title.sub !== 'ALC下地' || doneShapeAngles[sec.letter] || doneHang[sec.letter]) return;
+        if (!T.some(function (f) { return f.text === sec.letter && inView(v, f) && (flagLineX(f) !== null || sideFlagAt(f)); })) return;
+        doneHang[sec.letter] = 1;
+        var bw = parseFloat(m[2]);
+        var vs = L.filter(function (l) { var y0 = Math.min(l[1], l[3]); return Math.abs(l[0] - l[2]) < 0.5 && Math.abs(l[1] - l[3]) >= 300 && l[0] > ul.x0 && l[0] < ul.x1 && y0 > ul.y && y0 - ul.y < 2000; })
+          .map(function (l) { return { x: l[0], a: Math.min(l[1], l[3]), b: Math.max(l[1], l[3]) }; });
+        var byLen = {}, seenX = [];
+        vs.forEach(function (a) {
+          if (!vs.some(function (c) { return Math.abs(c.x - a.x - bw) < 0.6 && Math.abs(c.a - a.a) < 0.6 && Math.abs(c.b - a.b) < 0.6; })) return;
+          if (seenX.some(function (x) { return Math.abs(x - a.x) < 1; })) return; seenX.push(a.x);
+          var ln = Math.round((a.b - a.a) * 10) / 10; byLen[ln] = (byLen[ln] || 0) + 1;
+        });
+        // U断面(梁のウエブから柱へ渡す溝形鋼)と同じ部分を示す(2026-12-14 ユーザー回答「T断面は1か所 = 4本。UとTも同じ部分を示す」、4G-18 の G・H断面も同じ):
+        // 同じ溝形鋼・同じ長さをもう読んでいれば足さず、多いほうの本数にする。T の旗が左右に2つあっても、範囲の両端なので掛けない
+        Object.keys(byLen).forEach(function (ln) {
+          var it = items[t.text + '|' + parseFloat(ln)];
+          if (it) { it.n = Math.max(it.n, byLen[ln]); return; }
+          add(t.text, parseFloat(ln), byLen[ln], 'ALC下地');
+        });
+      });
+
       // 図に引出線で直接書かれた形鋼(別の書き方の図面。例 WR-2G-2 の「デッキ受け L-65x65x6」。2026-11-19)
       // 表記の左下が引出線の端。引出線のどちらかの端から出る線(指示線)の先にある形鋼を1本と数える。
       // 形鋼 = 同じ長さの平行な線が3本以上(梁が傾いていてもよい)。長さ = その線の長さ(小数第2位を四捨五入)
@@ -3138,7 +3194,9 @@
       // スリーブの補強リング(2026-11-27 ユーザー指示「500φ の孔だけは拾わない。EGリングやハイリングは拾う」、26-14 N2G-01 の「EGリングZタイプ-500ZN」):
       // リングの表記1つ = 1個、サイズ = 表記のまま、備考 スリーブ。孔の径だけの「500φ」・リングの孔の径「580φ」は数えない
       T.forEach(function (t) {
-        if (inView(v, t) && /^(EGリング|ハイリング)/.test(t.text)) add(t.text, '', 1, 'スリーブ');
+        // 製品の行のすぐ下(200以内)の表記も図の中(2026-12-14、桜島 5G-17: 右端の「ハイリング-500B」が製品の行より 2 下で、図の外として漏れていた)
+        var nearV = !isLeft(t) && t.y > v.yMin - 200 && t.y <= v.yMin && inView(v, { x: t.x, y: v.yMin + 1 });
+        if ((inView(v, t) || nearV) && /^(EGリング|ハイリング)/.test(t.text)) add(t.text, '', 1, 'スリーブ');
       });
       // スリーブの金物(2026-11-20 ユーザー指示)。そばに孔の書き込み(φ)があるものだけ。「(150φ)」「(下孔205φ)」は孔の大きさで金物ではない。サイズ欄は表記のまま、備考は「スリーブ」
       //  - 「150S」(EA1-3B-01): ウェブの片側の孔の上下に1つずつ付く → 1か所につき2個
