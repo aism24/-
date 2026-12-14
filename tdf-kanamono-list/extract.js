@@ -614,6 +614,16 @@
       us.add(sz.orig); um.add(m);
       out.push({ size: withLen(sz.t), cnt: cntOf(sz.t), mark: m.text, x: m.x, y: m.y, sx: sz.t.x, sy: sz.t.y, mekki: false });
     });
+    // 「HTB 3-M16 ── GPL-12」(ボルトの書き込みと板の表記が同じ線の上)の、ボルトの書き込みのすぐ下(下50〜250・横300以内)の符号はその板
+    // (2026-12-14 ユーザー指摘「e・f断面が拾えていない」、26-14 N3G-18 e・f断面〈目隠し下地〉の <AGAM1>。N2G-16 は符号が GPL-12 のすぐ下で組になっていた)
+    sizes.forEach(function (sz) {
+      if (us.has(sz)) return;
+      var bt = texts.filter(function (u) { return /^HTB [0-9]+-M[0-9]+$/.test(u.text) && Math.abs(u.y - sz.t.y) < 5 && sz.t.x - u.x > 0 && sz.t.x - u.x < 1200; })[0]; if (!bt) return;
+      var cs = marks.filter(function (k) { return !um.has(k) && Math.abs(k.x - bt.x) < 300 && bt.y - k.y > 50 && bt.y - k.y < 250; });
+      if (cs.length !== 1) return;
+      us.add(sz); um.add(cs[0]);
+      out.push({ size: withLen(sz.t), cnt: cntOf(sz.t), mark: cs[0].text, x: cs[0].x, y: cs[0].y, sx: sz.t.x, sy: sz.t.y, mekki: false });
+    });
     // 文字の書き始めで終わる左向きの線(文字と同じ高さ。書き始めから板へ斜めの線)の左端の左上の符号(文字の端から線の左端まで700以内・線の上30〜250)
     // (2026-12-14 ユーザー指摘「b断面の AGABT5FK と AGAR10 を再確認」、26-14 N3G-17 b断面: 「PL-9x100」の線の左端の左上に <AGABT5FK>、「PL-9」の線の左端の左上に <AGAR10>)
     sizes.forEach(function (sz) {
@@ -1000,7 +1010,7 @@
     }
     var secInfo = {};
     titles.forEach(function (s) { secInfo[s.letter] = { title: s, plates: {}, plateT: new Set(), shapes: [], joint: false, dims: [], nested: [] }; });
-    var elevLabels = [];
+    var elevLabels = [], sagLabels = [];
     // BH の表記から作った板の符号(2026-12-10 ユーザー指示「BH で手配されて切板対応しない場合がある」→ 注文書に無ければ備考「要確認(BH手配)」。
     // 照合はアプリが注文書を読んでから行う。ここでは出力の行に bh: true を付けるだけ)。ほかで板の表記と組になった符号(切板と分かるもの)は除く
     var bhSrc = new Set(), bhOnlyMemo = null;
@@ -1060,6 +1070,9 @@
     // 近くに断面が無いときだけ、上へ5000・横1900まで
     function sectionOfFar(lb) {
       var best = null, bs = Infinity, cx = lb.x + 18 * lb.mark.length;
+      // 「下がり止め(工場取付)」の詳細図の中の板(見出しの下2500以内・横1000以内)は、遠くの断面の板にしない
+      // (2026-12-14 ユーザー指摘「PL-9x60x250 AGA19 の備考は空欄」、26-14 N3G-18: 詳細図の <AGA19> を約3900下の a断面〈止水PL〉にしていた)
+      if (T.some(function (k) { return /^下がり止め.*工場/.test(k.text) && k.y - lb.y > 0 && k.y - lb.y < 2500 && Math.abs(k.x - lb.x) < 1000; })) return null;
       // 横に長い平面図の中の板(2026-12-10 ユーザー指摘「OGALR24K が1枚多い」、桜島 3G-03 の B断面(平面図): 見出しから横2500離れた <OGALR24K> を、
       // 平面図の下の ウ・オ断面にしていた): 符号と見出しの間に、両方の横の位置にかかる横線(平面図の枠・寸法線)がある見出しを先に使う
       var frame = titles.filter(function (s) {
@@ -1109,7 +1122,9 @@
         var fr = L.some(function (l) { return Math.abs(l[0] - l[2]) < 0.5 && Math.abs(l[0] - k.x) < 150 && Math.min(l[1], l[3]) < k.y + 200 && Math.max(l[1], l[3]) > lb.y; });
         return fr && T.some(function (k2) { return k2 !== k && k2.text === k.text && Math.hypot(k2.x - k.x, k2.y - k.y) > 2500; });
       })) { lb.kanaFig = true; elevLabels.push(lb); return; }
-      var s = sectionOf({ x: lb.x, y: lb.y, text: lb.mark }, titles) || sectionOf({ x: lb.sx, y: lb.sy, text: '' }, titles) || sectionOfFar(lb); if (!s) return;
+      var s = sectionOf({ x: lb.x, y: lb.y, text: lb.mark }, titles) || sectionOf({ x: lb.sx, y: lb.sy, text: '' }, titles) || sectionOfFar(lb);
+      if (!s && T.some(function (k) { return /^下がり止め.*工場/.test(k.text) && k.y - lb.y > 0 && k.y - lb.y < 2500 && Math.abs(k.x - lb.x) < 1000; })) { sagLabels.push(lb); return; }
+      if (!s) return;
       // 板の表記がある断面の見出しのすぐ下(80以内)に符号が書かれていれば、表記の断面(2026-12-01、26-14 N2B-05 の「PL-12」の下、「E SEC」の右の ABG45・ABG46 を下の A・B断面にしていた)
       var sL = sectionOf({ x: lb.sx, y: lb.sy, text: '' }, titles);
       if (sL && sL !== s && lb.y <= sL.y && sL.y - lb.y < 80 && lb.sy > sL.y) s = sL;
@@ -2008,7 +2023,7 @@
             if (others.some(function (L2) { return cntOf(L2) > cntOf(L1) || (cntOf(L2) === cntOf(L1) && order.indexOf(L2) < order.indexOf(L1)); })) return;
             var rest = h.n - others.reduce(function (a, L2) { return a + cntOf(L2); }, 0);
             if (rest > cntOf(L1)) f.unmatched = rest - f.matched.length;
-          } else if (h.n > cntOf(L1)) f.unmatched = h.n - f.matched.length;
+          } else if (h.n > cntOf(L1)) { f.unmatched = h.n - f.matched.length; f.byGroup = true; }
           // デッキ受けの断面で、立面図の板に当たらない旗だけのものは、旗が多くても平面図の板の数(2026-12-09 ユーザー指示「OGDK34 = 6枚」、桜島 3G-17:
           // DK1 平面図5か所・DK2 平面図1か所(旗は2つ)= 6)
           else if (h.n && h.n < cntOf(L1) && !f.matched.length && /デッキ受け/.test(secInfo[L1].title.sub || '')) f.unmatched = h.n;
@@ -2146,6 +2161,9 @@
       var secCount = {};   // 断面ごとの場所の数(入れ子の断面の数に使う)
       Object.keys(flagsBySec).forEach(function (L1) {
         var f = flagsBySec[L1];
+        // 立面図の同じ板の組の数で旗を増やした断面は、旗の無い板がその断面を引き継いだ分をもう数えているので引く
+        // (2026-12-14、26-14 N3G-18 d断面〈ALC下地〉: 同じ板4か所 = 旗1 + 引き継ぎ3。旗を 1 → 4 にしたうえで引き継ぎ3を足し、7 になっていた)
+        if (f.byGroup) f.unmatched = Math.max(0, f.unmatched - positions.filter(function (p) { return p.inherited && p.secs.indexOf(L1) >= 0; }).length);
         secCount[L1] = f.matched.length + f.unmatched;
         if (f.unmatched) addSecPlatesOnce([L1], f.unmatched);
       });
@@ -2907,6 +2925,8 @@
         });
         if (n > it.n) it.n = n;
       });
+      // 「下がり止め(工場取付)」の詳細図の中の符号の付いた板(PL-9x60x250 <AGA19>)= 1組 = 表記の枚数・備考空欄(2026-12-14 ユーザー指摘、26-14 N3G-18。N2G-16 と同じ)
+      sagLabels.forEach(function (lb) { if (inView(v, lb) || views.length === 1) add(lb.size, lb.mark, lb.cnt, ''); });
       // 「下がり止め(工場取付)」のすぐ下の符号の無い板の表記(2026-11-27 ユーザー指摘、26-14 N2G-16 の拡大図「PL-6x50x100」)= 表記1つ = 1枚・切板名空欄・備考 下がり止め。
       // 現場付けのものは拾わない
       T.forEach(function (k) {
@@ -3006,15 +3026,39 @@
           if (doneShape[shape]) return;
           // 平面図の寸法線に「デッキ受け L-100x75x7 ── 400 ── 1355.5」と書いてあれば、線の上の数字1つにつき1本(2026-12-14 ユーザー指摘「L-100 のデッキ受けが間違い。
           // 400×1本・1355.5×1本」、26-14 N3G-10: 立面図の横線 589・450・300・523 を拾っていた)。同じ形鋼の断面が2つ(a・b)あっても足さない
-          if (shape.charAt(0) === 'L' && /デッキ受/.test(si.title.sub || '')) {
+          if (shape.charAt(0) === 'L' && (/デッキ受/.test(si.title.sub || '') || si.title.sub === 'ファインフロア受け')) {
             var dl = (function () {
               var out = [];
               T.forEach(function (t) {
                 if (out.length || t.text !== si.title.sub || !inView(v, t) || sectionOf(t, titles)) return;
                 var u = T.filter(function (w) { return w.text === shape && Math.abs(w.y - t.y) < 30 && w.x > t.x && w.x - t.x < 1000; })[0]; if (!u) return;
-                if (!hlines.some(function (h) { return Math.abs(h.y - u.y) < 2 && h.x0 <= u.x + 5 && h.x1 >= u.x; })) return;
-                T.filter(function (w) { return /^[0-9]+(\.[0-9]+)?$/.test(w.text) && Math.abs(w.y - u.y) < 5 && w.x > u.x && w.x - u.x < 5000; })
-                  .forEach(function (w) { out.push(parseFloat(w.text)); });
+                var hl = hlines.filter(function (h) { return Math.abs(h.y - u.y) < 2 && h.x0 <= u.x + 5 && h.x1 >= u.x - 400; })[0]; if (!hl) return;
+                // 同じ線に別の書き込み(「ファインフロア受け L-150x90x9」など)があれば、数字はそれぞれ近いほうの書き込みのもの
+                // (2026-12-14 ユーザー指摘「L-100x75x7 335 → L-150x90x9」、26-14 N3G-18: 「デッキ受け L-100x75x7 ── 163 1430.5 119.5 … 150 335 485 ── ファインフロア受け L-150x90x9」)
+                var lbs = T.filter(function (w) { return Math.abs(w.y - u.y) < 5 && !/^[0-9]+(\.[0-9]+)?$/.test(w.text) && Math.abs(w.x - u.x) < 9000; });
+                var nums = T.filter(function (w) {
+                  if (!/^[0-9]+(\.[0-9]+)?$/.test(w.text) || Math.abs(w.y - u.y) >= 5 || Math.abs(w.x - u.x) > 7000) return false;
+                  var me = Math.min(Math.abs(w.x - t.x), Math.abs(w.x - u.x));
+                  return !lbs.some(function (o) { return o !== t && o !== u && Math.abs(w.x - o.x) < me; });
+                });
+                if (nums.every(function (w) { return w.x > u.x; }) && nums.length && !lbs.some(function (o) { return o !== t && o !== u && o.x > u.x && o.x < Math.max.apply(null, nums.map(function (w) { return w.x; })); })) {
+                  nums = nums.filter(function (w) { return w.x - u.x < 5000; });
+                }
+                // 線から下へ伸びる縦線(上の端が線の上)で両端を区切られた区間の数字だけが山形鋼の長さ(163・119.5・150・485 は間の寸法)。そういう区間が無ければ全部
+                var ticks = [];
+                L.forEach(function (l) {
+                  if (Math.abs(l[0] - l[2]) > 0.5 || Math.abs(l[1] - l[3]) < 100) return;
+                  var top = Math.max(l[1], l[3]), bot = Math.min(l[1], l[3]);
+                  if (bot < u.y - 2 && top >= u.y - 2) ticks.push({ x: l[0], own: Math.abs(top - u.y) < 2 });
+                });
+                var segOf = function (w) {
+                  var cx = w.x + 9 * w.text.length;
+                  var lf = ticks.filter(function (k) { return k.x < cx; }).sort(function (a, b) { return b.x - a.x; })[0];
+                  var rt = ticks.filter(function (k) { return k.x > cx; }).sort(function (a, b) { return a.x - b.x; })[0];
+                  return lf && rt && lf.own && rt.own;
+                };
+                var mem = nums.filter(segOf);
+                (mem.length ? mem : nums).forEach(function (w) { out.push(parseFloat(w.text)); });
               });
               return out;
             })();
