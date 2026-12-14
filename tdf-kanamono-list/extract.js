@@ -999,6 +999,11 @@
         var sg = function (x) { return x > lb.x ? 1 : -1; };
         if (sg(lb.sx) === sg((sL.x + sL.sx) / 2) && sg((s.x + s.sx) / 2) !== sg(lb.sx) && Math.abs(lb.x - lb.sx) < 600 && Math.abs(lb.x - (s.x + s.sx) / 2) > 1200) s = sL;
       }
+      // 符号が隣の断面の見出しに近くても、その断面の図に板の表記が1つも無く(形鋼だけの 間仕切用捨てPL など)、表記が別の英字の断面の中にあれば表記の断面
+      // (2026-12-14 ユーザー指摘「d断面のリブPLの枚数が不足」、26-14 N3G-10: d断面〈塞ぎPL〉の左の <AGAR21>・<AGAR16> が左の c断面〈間仕切用捨てPL。C-100 だけ〉に
+      //  わずかに近く、c断面の板にしていた)
+      if (sL && sL !== s && /^[A-Za-z]$/.test(sL.letter) && /^[A-Za-z]$/.test(s.letter) &&
+        !T.some(function (u) { return RE_PLATE.test(u.text.replace(/^(リブ|返し|サイド|カバー|Cov\.|捨て|ファスナー)/, '')) && sectionOf(u, titles) === s; })) s = sL;
       // 引出線の先が別の断面の図の中にあれば、その断面(2026-12-10、桜島 3G-08: F断面の「PL-6x115 (オク側) / OGAR83」は文字が右の A断面の見出しに近く、
       // A断面の板にしていた。引出線は F断面の図の中の✕の板を指している)。表記の引出線(横線)の端から出る斜めの線が1本だけのときの、その先
       (function () {
@@ -2879,6 +2884,22 @@
         Array.from(new Set(si.shapes)).forEach(function (shape) {
           if (si.joint && shape.charAt(0) !== '[') return;
           if (doneShape[shape]) return;
+          // 平面図の寸法線に「デッキ受け L-100x75x7 ── 400 ── 1355.5」と書いてあれば、線の上の数字1つにつき1本(2026-12-14 ユーザー指摘「L-100 のデッキ受けが間違い。
+          // 400×1本・1355.5×1本」、26-14 N3G-10: 立面図の横線 589・450・300・523 を拾っていた)。同じ形鋼の断面が2つ(a・b)あっても足さない
+          if (shape.charAt(0) === 'L' && /デッキ受/.test(si.title.sub || '')) {
+            var dl = (function () {
+              var out = [];
+              T.forEach(function (t) {
+                if (out.length || t.text !== si.title.sub || !inView(v, t) || sectionOf(t, titles)) return;
+                var u = T.filter(function (w) { return w.text === shape && Math.abs(w.y - t.y) < 30 && w.x > t.x && w.x - t.x < 1000; })[0]; if (!u) return;
+                if (!hlines.some(function (h) { return Math.abs(h.y - u.y) < 2 && h.x0 <= u.x + 5 && h.x1 >= u.x; })) return;
+                T.filter(function (w) { return /^[0-9]+(\.[0-9]+)?$/.test(w.text) && Math.abs(w.y - u.y) < 5 && w.x > u.x && w.x - u.x < 5000; })
+                  .forEach(function (w) { out.push(parseFloat(w.text)); });
+              });
+              return out;
+            })();
+            if (dl.length) { doneShape[shape] = 1; dl.forEach(function (len) { add(shape, len, 1, si.title.sub); }); return; }
+          }
           // 副題「デッキ受け」の断面の山形鋼は、下の「平面図に上から見た形」で読む(2026-12-01、26-14 N2B-03 N3: ここで立面図の横線 545・267・300 を拾い、平面図の6か所を読んでいなかった)
           if (shape.charAt(0) === 'L' && /デッキ受/.test(si.title.sub || '') && !Object.keys(secInfo).some(function (q) { return secInfo[q].title.sub === '三方枠'; }) && deckPlan(shape).length) return;
           // 断面図の山形鋼の表記のそばに「(L=100)」があれば、立面図の線では読まない(下の「L=」の読み方で読む。2026-12-11、桜島 4G-17: B断面の L-75x75x6 を
