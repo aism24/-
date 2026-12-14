@@ -2128,6 +2128,13 @@
           if (!p.inherited || p.ts.length !== 1) return;
           if (a.xs.some(function (x) { return Math.abs(x - p.x) <= 10; })) p.secs = [L1];
         });
+        // 旗の当たった板が ALC下地 の金物の位置(20以内)で、そば(600以内)に同じ断面を引き継いだ ALC下地 でない板があれば、旗はその板のもの
+        // (2026-12-14 ユーザー指摘「A断面の AGAR12 は6枚」、26-14 N3G-22: 中央の旗 A が補剛材の右の ALC下地の金物に当たり、中央の補剛材も A を引き継いで4か所になっていた)
+        positions.forEach(function (p) {
+          if (p.inherited || p.ts.length !== 1 || p.secs.length !== 1 || p.secs[0] === L1 || !a.xs.some(function (x) { return Math.abs(x - p.x) <= 20; })) return;
+          var q = positions.filter(function (q) { return q.inherited && q.secs.join(',') === p.secs[0] && Math.abs(q.x - p.x) < 600 && !a.xs.some(function (x) { return Math.abs(x - q.x) <= 20; }); });
+          if (q.length === 1) { q[0].inherited = false; p.secs = [L1]; p.inherited = true; }
+        });
       });
       // 板の数
       // 同じ場所を描いた断面(letters)の板を足す。各符号は、それを描いた断面の中で一番少ない枚数
@@ -2161,7 +2168,12 @@
         // 旗の無い板が断面を引き継いだ場所は、その板そのもの(GPL でない同じ板厚の PL)だけを足す
         // (2026-11-27 ユーザー確認、26-14 N2G-15: 旗の無い補剛材5か所が C断面(間柱 ESP3・小梁の取り付き)を引き継ぎ、ガセット AG13・AG31 まで6倍になっていた。AGAR8 は数える)
         var onlyP = p.inherited ? function (pl) { return /^PL-/.test(pl.size) && p.ts.some(function (t) { return Math.abs(thickOf(pl.size) - t) <= 1.6; }); } : null;
-        if ((p.x1 || p.x) - p.x >= 50 && p.secs.length >= 2) p.secs.forEach(function (L) { addSecPlatesOnce([L], 1, false, onlyP); });
+        // 別々の断面の旗がどれも300以上離れて同じ板に当たるとき(立面図で板が1か所しか読めない、別々の場所の断面)も、それぞれ別に足す
+        // (2026-12-14 ユーザー指摘「AGAR74 は3枚(E断面が漏れてる)」、26-14 N3G-23: ブレースの取り付きの C・D・E の旗(約400おき)が同じ板に当たり、
+        // C と E の <AGAR74> を1枚にまとめていた)
+        var fxOf = function (L) { return flagHits.filter(function (h) { return h.hit === p && h.L1 === L; }).map(function (h) { return h.fx; }); };
+        var apart = p.secs.length >= 2 && p.secs.every(function (L, i) { var a = fxOf(L); return a.length && p.secs.every(function (L2, j) { return j === i || fxOf(L2).every(function (x) { return a.every(function (y) { return Math.abs(x - y) >= 300; }); }); }); });
+        if (((p.x1 || p.x) - p.x >= 50 || apart) && p.secs.length >= 2) p.secs.forEach(function (L) { addSecPlatesOnce([L], 1, false, onlyP); });
         else addSecPlatesOnce(p.secs, 1, false, onlyP);
         p.secs.forEach(function (L) {
           var xs = flagHits.filter(function (h) { return h.hit === p && h.L1 === L; }).map(function (h) { return h.fx; }).sort(function (a, b) { return a - b; });
@@ -2193,6 +2205,14 @@
         // 基準: 旗の当たった板。当たっていなければ(N2G-17)旗の縦線から200以内の縦線のうち、同じ形が一番多く並ぶもの
         var cand = hit ? [Math.round(hit.x * 2) / 2] : pxs.filter(function (x) { return Math.abs(x - lf.fx) <= 200; });
         var n = 0, best = null; cand.forEach(function (x) { if (sigs[x]) { var c = countOf(x); if (c > n) { n = c; best = x; } } });
+        // 旗の当たった板がほかの断面の板と重なる場所(端部の補剛材)で、平面図に同じ形が並ばないときは、旗の縦線から200以内の縦線でも探す
+        // (2026-12-14 ユーザー指摘「A断面の AGAR12 は6枚」、26-14 N3G-22: 旗 b が左端の補剛材〈A断面〉に当たり、ALC下地の金物8か所が A断面を引き継いで AGAR12 18)
+        // 数が同じなら、立面図の板の位置(差1以内)と同じ縦線を基準にする(平面図の金物は板の位置から少しずれた線もある)
+        if (hit && n < 3 && hit.secs && hit.secs.length > 1) pxs.filter(function (x) { return Math.abs(x - lf.fx) <= 200; }).forEach(function (x) {
+          if (!sigs[x]) return;
+          var c = countOf(x), onP = positions.some(function (p) { return Math.abs(p.x - x) < 1; });
+          if (c > n || (c === n && c >= 3 && onP && !positions.some(function (p) { return Math.abs(p.x - best) < 1; }))) { n = c; best = x; }
+        });
         var xs = best === null ? [] : pxs.filter(function (x) { var k0 = Object.keys(sigs[best]); return k0.every(function (k) { return sigs[x][k]; }); });
         return { n: n, xs: xs, hit: hit };
       }
