@@ -514,6 +514,10 @@
     sizes.forEach(function (sz) {
       if (us.has(sz) || sz.h) return;
       var h = hlines.filter(function (l) { return Math.abs(l.y - sz.t.y) < 30 && Math.abs(l.x0 - sz.t.x) < 30 && l.x1 - l.x0 > 300; })[0];
+      // 文字と同じ高さで、文字の書き始めで終わる左向きの引出線(書き始めから板へ斜めの線)も同じに見る
+      // (2026-12-14 ユーザー指摘「抽出漏れがある」、26-14 NM3B-01 a断面「──── GPL-12×95×140」の線の上の ABF1、NM3B-06 B断面「──── GPL-9」の線の下の AB78)
+      if (!h && allLines) h = hlines.filter(function (l) { return Math.abs(l.y - sz.t.y) < 2 && Math.abs(l.x1 - sz.t.x) < 2 && l.x1 - l.x0 > 300 &&
+        allLines.some(function (q) { return Math.abs(q[1] - q[3]) > 10 && (Math.hypot(q[0] - l.x1, q[1] - l.y) < 1 || Math.hypot(q[2] - l.x1, q[3] - l.y) < 1); }); })[0];
       if (!h) return;
       var cs = marks.filter(function (k) { return !um.has(k) && Math.abs(k.y - h.y) < 350 && Math.abs(k.y - h.y) > 20 && k.x >= h.x0 && k.x <= h.x1; });
       if (cs.length !== 1) return;
@@ -612,7 +616,8 @@
         return Math.hypot(dx, k.y - h.y);
       };
       // 線との高さの差は150未満(WB1-3G-05 の GPL-12 の線の左の TB489〈高さの差317〉は組にしない)
-      var cs = marks.filter(function (k) { return !um.has(k) && dEnd(k, sz.h) < 420 && Math.abs(k.y - sz.h.y) < 150 && (!sz.rightOnly || k.x > sz.h.x1); });
+      // 書き始めから右へ伸びる線の右端の先(右上)の符号は高さの差300未満まで(2026-12-14 ユーザー指摘「抽出漏れがある」、26-14 NM3B-02 a断面: 右の「PLー6」の線の右端の右上 260 に ABZ17M)
+      var cs = marks.filter(function (k) { return !um.has(k) && dEnd(k, sz.h) < 420 && (Math.abs(k.y - sz.h.y) < 150 || (sz.rightOnly && k.y - sz.h.y > 0 && k.y - sz.h.y < 300)) && (!sz.rightOnly || k.x > sz.h.x1); });
       if (cs.length !== 1) return;
       var m = cs[0];
       if (sizes.some(function (o) { return o !== sz.orig && !us.has(o) && o.h && dEnd(m, o.h) < dEnd(m, sz.h); })) return;
@@ -780,6 +785,9 @@
     // サイズの表記の全角の「×」を「x」にそろえる(2026-11-30、26-14 NM2B-02〜05: 「GPL-12×95×140」「PL-6×110×163」「P-60.5φ×3.2」を板・管として読めていなかった)
     // 「ファスナーPL-16×350」「捨てPL-12×…」も(2026-12-01、26-14 N2B-13・15・31: ABER8・ABER3・ABER15・ABER6 が漏れていた)
     T.forEach(function (t) { if (/^(G\.?PL|PL|FB|P|L|C|\[|H|BH|BT|2PL|2L|リブPL|ファスナーPL|捨てPL)-?[0-9.]+φ?×[0-9.]/.test(t.text)) t.text = t.text.replace(/×/g, 'x'); });
+    // 板の表記の「PL」のあとの長音記号・ダッシュ「ー」「―」「−」「‐」も「-」にそろえる(2026-12-14 ユーザー指摘「抽出漏れがある」、26-14 NM3B-02 a断面〈止水PL〉:
+    // 「返しPLー6」「PLー6」を板として読めず、ABZ15M・ABZ16M・ABZ17M が全部漏れていた)
+    T.forEach(function (t) { if (/PL[ー―−‐‑–][0-9]/.test(t.text)) t.text = t.text.replace(/(PL)[ー―−‐‑–](?=[0-9])/g, '$1-'); });
     // 括弧付きの長さ「(L=100)」も「L=100」と同じ(2026-12-09、桜島 3G-17A の A・B断面の外装ALC下地 L-75x75x6)
     T.forEach(function (t) { var m = /^[(（](L=[0-9.]+)[)）]$/.exec(t.text); if (m) t.text = m[1]; });
     var titles = sectionTitles(T);
@@ -1215,7 +1223,19 @@
         var fr = L.some(function (l) { return Math.abs(l[0] - l[2]) < 0.5 && Math.abs(l[0] - k.x) < 150 && Math.min(l[1], l[3]) < k.y + 200 && Math.max(l[1], l[3]) > lb.y; });
         return fr && T.some(function (k2) { return k2 !== k && k2.text === k.text && Math.hypot(k2.x - k.x, k2.y - k.y) > 2500; });
       })) { lb.kanaFig = true; elevLabels.push(lb); return; }
-      var s = sectionOf({ x: lb.x, y: lb.y, text: lb.mark }, titles) || sectionOf({ x: lb.sx, y: lb.sy, text: '' }, titles) || sectionOfFar(lb);
+      // 符号も表記も断面の見出しより下(どの断面の図にも入らない)ときは、引出線の先(表記の書き始めで終わる線から出る斜めの線が1本だけ)の断面
+      // (2026-12-14 ユーザー指摘「抽出漏れがある」、26-14 NM3B-06 B断面: 「──── GPL-9 / AB78」が見出し「B SEC」の下に書かれ、引出線は B断面の図の板を指す)
+      var tipSec = function () {
+        var h = hlines.filter(function (q) { return Math.abs(lb.sy - q.y) < 2 && Math.abs(q.x1 - lb.sx) < 2 && q.x1 - q.x0 > 200; })[0];
+        if (!h) return null;
+        var tips = [];
+        L.forEach(function (l) {
+          if (Math.abs(l[1] - l[3]) < 10) return;
+          if (Math.hypot(l[0] - h.x1, l[1] - h.y) < 1) tips.push({ x: l[2], y: l[3] }); else if (Math.hypot(l[2] - h.x1, l[3] - h.y) < 1) tips.push({ x: l[0], y: l[1] });
+        });
+        return tips.length === 1 && tips[0].y > lb.sy ? sectionOf({ x: tips[0].x, y: tips[0].y, text: '' }, titles) : null;
+      };
+      var s = sectionOf({ x: lb.x, y: lb.y, text: lb.mark }, titles) || sectionOf({ x: lb.sx, y: lb.sy, text: '' }, titles) || tipSec() || sectionOfFar(lb);
       if (!s && T.some(function (k) { return /^下がり止め.*工場/.test(k.text) && k.y - lb.y > 0 && k.y - lb.y < 2500 && Math.abs(k.x - lb.x) < 1000; })) { sagLabels.push(lb); return; }
       if (!s) return;
       // 板の表記がある断面の見出しのすぐ下(80以内)に符号が書かれていれば、表記の断面(2026-12-01、26-14 N2B-05 の「PL-12」の下、「E SEC」の右の ABG45・ABG46 を下の A・B断面にしていた)
@@ -2261,7 +2281,8 @@
       // 目隠しルーバー(2026-11-30、26-14 NM2B-09): 寸法の列の右端に副題と同じ「目隠しルーバー」(417・590・840・840・840・850・200 → 6か所、ユーザー確認)
       Object.keys(flagsBySec).forEach(function (L1) {
         var si = secInfo[L1], sub = si && si.title.sub; if (!sub || !/階段|ルーバー/.test(sub)) return;
-        var lab = T.filter(function (t) { return (t.text === sub + 'GPL' || (/ルーバー/.test(sub) && t.text === sub)) && inView(v, t); })[0]; if (!lab) return;
+        // 副題そのものが「屋内階段GPL」の図面も(2026-12-14 ユーザー指摘「抽出漏れがある」、26-14 NM3B-01: 副題「屋内階段GPL」。NM2B-05 は副題「屋内階段」)
+        var lab = T.filter(function (t) { return (t.text === sub + 'GPL' || ((/ルーバー/.test(sub) || /GPL$/.test(sub)) && t.text === sub)) && inView(v, t); })[0]; if (!lab) return;
         var row = hlines.filter(function (h) { return h.y < lab.y && lab.y - h.y < 150 && h.x1 > lab.x - 1000 && h.x0 < lab.x + 1000; }).sort(function (a, b) { return b.y - a.y; })[0];
         if (!row) return;
         // 寸法の線は寸法ごとに分かれて描かれているので、同じ高さでつながる線の両端まで
@@ -2269,6 +2290,20 @@
         while (grown) { grown = false; hlines.forEach(function (h) { if (Math.abs(h.y - row.y) >= 0.5) return; if (h.x0 <= rx1 + 1 && h.x1 > rx1) { rx1 = h.x1; grown = true; } if (h.x1 >= rx0 - 1 && h.x0 < rx0) { rx0 = h.x0; grown = true; } }); }
         var ds = T.filter(function (t) { return /^[0-9]+(\.[0-9]+)?$/.test(t.text) && Math.abs(t.y - row.y) < 60 && t.x > rx0 - 1 && t.x < rx1 && inView(v, t); });
         var n = ds.length - 1, f = flagsBySec[L1], have = f.matched.length + f.unmatched;
+        // 同じ副題の断面が図の中に2つ以上あり(1つの列を分け合う)、ほかの図でその副題の旗が1つの断面だけなら、その断面が残りの場所、ほかの断面は旗の数のまま
+        // (2026-12-14 ユーザー指摘「抽出漏れがある」、26-14 NM3B-08 N1: 目隠しルーバー 7か所に a・b の旗が1つずつ。N2 は b だけ6か所 → a 1・b 6。今までは a・b とも7か所)
+        var grp = Object.keys(flagsBySec).filter(function (L2) { return secInfo[L2] && secInfo[L2].title.sub === sub; });
+        if (grp.length >= 2) {
+          var only = {};
+          views.forEach(function (w) {
+            if (w === v) return;
+            var ls = {}; T.forEach(function (t) { if (inView(w, t) && grp.indexOf(t.text) >= 0 && flagLineX(t) !== null) ls[t.text] = 1; });
+            var k = Object.keys(ls); if (k.length === 1) only[k[0]] = 1;
+          });
+          var main = Object.keys(only); if (main.length !== 1) return;
+          if (L1 !== main[0]) return;
+          n -= grp.filter(function (L2) { return L2 !== L1; }).reduce(function (a, L2) { return a + flagsBySec[L2].matched.length + flagsBySec[L2].unmatched; }, 0);
+        }
         if (n > have) addSecPlatesOnce([L1], n - have);
       });
       var secCount = {};   // 断面ごとの場所の数(入れ子の断面の数に使う)
