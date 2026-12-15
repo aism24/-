@@ -208,10 +208,13 @@ function renderTrained() {
   const total = data.reduce((a, r) => a + num(r[iNum]), 0);
   const lastDate = iDate >= 0 ? data.reduce((a, r) => later(a, r[iDate] || ''), '') : '';
   const lv = { '工事名': 'koji', '部位': 'part', '図番': 'all' };
-  let h = '<table><thead><tr>' + head.map(c => lv[c] ? '<th class="lv' + (lv[c] === trainedLevel ? ' on' : '') + '" data-lv="' + lv[c] + '" title="クリックで切り替え">' + escHtml(c) + '</th>' : '<th>' + escHtml(c) + '</th>').join('') + '</tr></thead><tbody>';
-  groups.forEach(g => { h += '<tr>' + g.map((c, i) => '<td' + (i === iNum ? ' class="num"' : '') + '>' + escHtml(c) + '</td>').join('') + '</tr>'; });
-  h += '<tr class="total"><td colspan="' + iNum + '">合計学習済み図面総数</td><td class="num">' + total + '枚</td>' +
-    head.slice(iNum + 1).map((_, j) => '<td>' + (iNum + 1 + j === iDate ? escHtml(lastDate) : '') + '</td>').join('') + '</tr>';
+  // 学習日の列は表に出さず、最終学習日だけを閉じるボタンの左に文字で出す(2026-12-15 ユーザー指示)
+  const cols = head.map((_, i) => i).filter(i => i !== iDate);
+  let h = '<table><thead><tr>' + cols.map(i => { const c = head[i]; return lv[c] ? '<th class="lv' + (lv[c] === trainedLevel ? ' on' : '') + '" data-lv="' + lv[c] + '" title="クリックで切り替え">' + escHtml(c) + '</th>' : '<th>' + escHtml(c) + '</th>'; }).join('') + '</tr></thead><tbody>';
+  groups.forEach(g => { h += '<tr>' + cols.map(i => '<td' + (i === iNum ? ' class="num"' : '') + '>' + escHtml(g[i]) + '</td>').join('') + '</tr>'; });
+  h += '<tr class="total"><td colspan="' + cols.filter(i => i < iNum).length + '">合計学習済み図面総数</td><td class="num">' + total + '枚</td>' +
+    cols.filter(i => i > iNum).map(() => '<td></td>').join('') + '</tr>';
+  $('trained-last').textContent = lastDate ? '最終学習日: ' + lastDate : '';
   body.innerHTML = h + '</tbody></table>';
   body.scrollTop = 0;
   body.querySelectorAll('th.lv').forEach(th => th.addEventListener('click', () => { if (th.dataset.lv === trainedLevel) return; trainedLevel = th.dataset.lv; renderTrained(); }));
@@ -219,6 +222,7 @@ function renderTrained() {
 async function openTrained() {
   const body = $('trained-body');
   body.textContent = '読み込み中…';
+  $('trained-last').textContent = '';
   $('trained-overlay').classList.add('open');
   $('trained-close').focus();
   trainedLevel = 'koji';
