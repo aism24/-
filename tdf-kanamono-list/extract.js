@@ -927,25 +927,52 @@
       // 符号の無い「2PL-9」(BH の符号の上に書かれていた表記)は、符号の欄を空けて マーク漏れ
       noMark.forEach(function (st) { labels.push({ size: plateSize(st.text), cnt: plateCount(st.text), mark: '', x: st.x, y: st.y, sx: st.x, sy: st.y, mekki: false, note: 'マーク漏れ' }); });
     })();
-    // 形鋼の表記の引出線の先: 表記のすぐ下の横線の端から出る斜めの線の、もう一方の端(無ければ表記の位置)
-    function shapeAnchor(t) {
-      // 表記と引出線の間は40までが多いが、69 離れた図面もある(2026-11-21、WB3-3G-08 の「[-100x50x5x7.5」)
-      var h = hlines.filter(function (h) { return t.y - h.y >= 3 && t.y - h.y <= 80 && h.x0 <= t.x + 50 && h.x1 >= t.x - 50; })
+    // 表記の引出線の先(2026-12-15 まとめ直し。場所ごとに書いていた探し方〈下40・下80、横+25・+5・±50〉を1つにした):
+    // 表記の下(0〜80)の、文字の書き始めにかかる横線(一番近いもの)の両端から出る斜めの線の、もう一方の端。
+    // { h: 横線, tips: [{x, y}] }。横線が無ければ null
+    function leaderTips(t, sameRow) {
+      var h = hlines.filter(function (q) { return t.y - q.y >= 3 && t.y - q.y <= 80 && q.x0 <= t.x + 50 && q.x1 >= t.x - 50; })
         .sort(function (a, b) { return (t.y - a.y) - (t.y - b.y); })[0];
-      // 引出線が文字と同じ高さで、文字の書き始めから右へ伸びる形(2026-11-30、26-14 NM2B-03・04 の「[-150x75x6.5x10 ── L=255」。溝形鋼の「[-」だけ。柱の N1C-12 の山形鋼は変えない)
-      // 線が文字の書き始めから左へ伸びる形も(NM2B-06 B断面「L=154 ──[-150x75x6.5x10」)
-      if (!h && /^\[-/.test(t.text)) h = hlines.filter(function (h) { return Math.abs(t.y - h.y) < 3 && (Math.abs(h.x0 - t.x) < 5 || Math.abs(h.x1 - t.x) < 5) && h.x1 - h.x0 > 300; })[0];
-      // 山形鋼も、線が文字の書き始めから左へ伸びる形だけ(2026-12-01、26-14 N2B-05 a断面「──L-90×90×10」: 右の b断面のものにしていた)
-      if (!h && /^L-/.test(t.text)) h = hlines.filter(function (h) { return Math.abs(t.y - h.y) < 3 && Math.abs(h.x1 - t.x) < 5 && h.x1 - h.x0 > 300; })[0];
-      if (!h) return t;
-      var best = null;
+      // 線が文字と同じ高さで、文字の書き始めから伸びる形(溝形鋼は右・左とも: NM2B-03・04「[-150x75x6.5x10 ── L=255」・NM2B-06「L=154 ──[-150…」。山形鋼は左だけ: N2B-05「──L-90×90×10」)
+      if (!h && sameRow && /^(\[|L)-/.test(t.text)) h = hlines.filter(function (q) { return Math.abs(t.y - q.y) < 3 && (Math.abs(q.x1 - t.x) < 5 || (/^\[/.test(t.text) && Math.abs(q.x0 - t.x) < 5)) && q.x1 - q.x0 > 300; })[0];
+      if (!h) return null;
+      var tips = [];
       [[h.x0, h.y], [h.x1, h.y]].forEach(function (e) {
         L.forEach(function (l) {
           if (Math.abs(l[1] - l[3]) < 0.5) return;
-          var o = Math.hypot(l[0] - e[0], l[1] - e[1]) < 1 ? [l[2], l[3]] : Math.hypot(l[2] - e[0], l[3] - e[1]) < 1 ? [l[0], l[1]] : null;
-          if (o && Math.abs(o[0] - t.x) > 50 && (!best || Math.abs(o[0] - t.x) > Math.abs(best.x - t.x))) best = { x: o[0], y: o[1], text: '' };
+          if (Math.hypot(l[0] - e[0], l[1] - e[1]) < 1) tips.push({ x: l[2], y: l[3], l: l }); else if (Math.hypot(l[2] - e[0], l[3] - e[1]) < 1) tips.push({ x: l[0], y: l[1], l: l });
         });
       });
+      return { h: h, tips: tips };
+    }
+    // 山形鋼を横から見た絵の長さ(2026-12-15 まとめ直し。N1C-13 X-X と N1C-6・12・13 の断面図で別々に書いていた同じ読み方を1つにした):
+    // 表記の位置(30以内)から出る斜めの線(縦100以上)の先のそば(縦は脚+5以内・横40以内)の、同じ長さで端のそろった横線2本(間 = 板厚)の長さ。無ければ 0
+    //  (引出線の先が脚の反対側の線のこともある: N1C-13 f・g断面は板厚の2本から脚の長さ 75 下)
+    function angleSideLen(t, shape) {
+      var mm = /^L-([0-9.]+)x[0-9.]+x([0-9.]+)$/.exec(shape); if (!mm) return 0;
+      var legR = parseFloat(mm[1]) + 5, thk = parseFloat(mm[2]), len = 0;
+      L.forEach(function (l) {
+        if (len || Math.abs(l[1] - l[3]) < 100) return;
+        var a = [l[0], l[1]], b = [l[2], l[3]];
+        if (Math.hypot(b[0] - t.x, b[1] - t.y) < Math.hypot(a[0] - t.x, a[1] - t.y)) { var c = a; a = b; b = c; }
+        if (Math.hypot(a[0] - t.x, a[1] - t.y) > 30) return;
+        L.some(function (m) {
+          if (Math.abs(m[1] - m[3]) >= 0.5 || Math.abs(m[0] - m[2]) < 100 || Math.abs(m[1] - b[1]) > legR || b[0] < Math.min(m[0], m[2]) - 40 || b[0] > Math.max(m[0], m[2]) + 40) return false;
+          var w = Math.abs(m[0] - m[2]);
+          return L.some(function (k) {
+            if (k === m || Math.abs(k[1] - k[3]) >= 0.5 || Math.abs(Math.abs(k[0] - k[2]) - w) > 0.5 || Math.abs(Math.min(k[0], k[2]) - Math.min(m[0], m[2])) > 0.5) return false;
+            if (Math.abs(Math.abs(k[1] - m[1]) - thk) > 0.6) return false;
+            len = Math.round(w * 10) / 10; return true;
+          });
+        });
+      });
+      return len;
+    }
+    // 形鋼の表記の引出線の先: 表記のすぐ下の横線の端から出る斜めの線の、もう一方の端(無ければ表記の位置)
+    function shapeAnchor(t) {
+      var lt = leaderTips(t, true); if (!lt) return t;
+      var best = null;
+      lt.tips.forEach(function (o) { if (Math.abs(o.x - t.x) > 50 && (!best || Math.abs(o.x - t.x) > Math.abs(best.x - t.x))) best = { x: o.x, y: o.y, text: '' }; });
       return best || t;
     }
     var secInfo = {};
@@ -3774,15 +3801,8 @@
           var s = secAt(t); if (!s || !secTot[s.letter] || lenLabelOf(T, t)) return;
           var shp = 'L-' + m[2] + 'x' + m[3] + 'x' + m[4]; if (has(shp) && !doneL[shp]) return;
           // 引出線: 表記の下の横線の端から出る斜めの線の、もう一方の端
-          var h = hlines.filter(function (q) { return t.y - q.y >= -2 && t.y - q.y <= 40 && q.x0 <= t.x + 25 && q.x1 >= t.x + 25; })[0]; if (!h) return;
-          var tip = null;
-          [[h.x0, h.y], [h.x1, h.y]].forEach(function (e) {
-            L.forEach(function (d) {
-              if (Math.abs(d[1] - d[3]) < 10) return;
-              if (Math.hypot(d[0] - e[0], d[1] - e[1]) < 3) tip = [d[2], d[3]]; else if (Math.hypot(d[2] - e[0], d[3] - e[1]) < 3) tip = [d[0], d[1]];
-            });
-          });
-          if (!tip) return;
+          var lt0 = leaderTips(t), tp0 = lt0 && lt0.tips.filter(function (q) { return Math.abs(q.l[1] - q.l[3]) >= 10; }).pop(); if (!tp0) return;
+          var tip = [tp0.x, tp0.y];
           var leg = parseFloat(m[2]), len = 0, rc = null;
           L.forEach(function (a) {   // 先端のそば(20以内)の、長さ = 脚の幅 の線と、その端から直角に出る線
             var la = Math.hypot(a[2] - a[0], a[3] - a[1]); if (Math.abs(la - leg) > 1.5) return;
@@ -4252,14 +4272,8 @@
           var m = /^\[-([0-9.]+)x([0-9.]+)x([0-9.]+)x([0-9.]+)$/.exec(t.text); if (!m) return;
           var sc = sectionOf(t, titles); if (!sc || !tot[sc.letter]) return;
           var H = parseFloat(m[1]), tf = parseFloat(m[4]);
-          var ul = hlines.filter(function (h) { return t.y - h.y >= 0 && t.y - h.y < 40 && h.x0 <= t.x + 5 && h.x1 >= t.x; })[0]; if (!ul) return;   // 線が文字の左へ伸びる書き方も(F断面)
-          var tips = [];
-          [ul.x0, ul.x1].forEach(function (ex) {
-            L.forEach(function (l) {
-              if (Math.abs(l[1] - l[3]) < 0.5 || Math.abs(l[0] - l[2]) < 0.5) return;
-              if (Math.hypot(l[0] - ex, l[1] - ul.y) < 1) tips.push({ x: l[2], y: l[3] }); else if (Math.hypot(l[2] - ex, l[3] - ul.y) < 1) tips.push({ x: l[0], y: l[1] });
-            });
-          });
+          var lt1 = leaderTips(t); if (!lt1) return;   // 線が文字の左へ伸びる書き方も(F断面)
+          var tips = lt1.tips.filter(function (q) { return Math.abs(q.l[0] - q.l[2]) >= 0.5; });
           if (tips.length !== 1) return;
           var tp = tips[0], len = 0;
           [1, -1].forEach(function (dir) {
@@ -5052,22 +5066,7 @@
       // 引出線の先の、山形鋼を横から見た絵(同じ長さの平行な2本の線で、間が板厚)の長さで1本
       T.filter(function (t) { return /^L-[0-9.]+x[0-9.]+x[0-9.]+$/.test(t.text) && !sectionOf(t, titles) && T.some(function (u) { return u.text === 'デッキ受け' && dist(u, t) < 60; }); }).forEach(function (t) {
         if (lenLabelOf(T, t)) return;
-        var thk2 = parseFloat(/x([0-9.]+)$/.exec(t.text)[1]), leg2 = parseFloat(/^L-([0-9.]+)/.exec(t.text)[1]), len2 = 0;
-        L.forEach(function (l) {
-          if (len2 || Math.abs(l[1] - l[3]) < 100) return;
-          var a = [l[0], l[1]], b = [l[2], l[3]];
-          if (Math.hypot(b[0] - t.x, b[1] - t.y) < Math.hypot(a[0] - t.x, a[1] - t.y)) { var c = a; a = b; b = c; }
-          if (Math.hypot(a[0] - t.x, a[1] - t.y) > 30) return;
-          L.some(function (m) {
-            if (Math.abs(m[1] - m[3]) >= 0.5 || Math.abs(m[0] - m[2]) < 100 || Math.abs(m[1] - b[1]) > leg2 + 5 || b[0] < Math.min(m[0], m[2]) - 40 || b[0] > Math.max(m[0], m[2]) + 40) return false;
-            var w = Math.abs(m[0] - m[2]);
-            return L.some(function (k) {
-              if (k === m || Math.abs(k[1] - k[3]) >= 0.5 || Math.abs(Math.abs(k[0] - k[2]) - w) > 0.5 || Math.abs(Math.min(k[0], k[2]) - Math.min(m[0], m[2])) > 0.5) return false;
-              if (Math.abs(Math.abs(k[1] - m[1]) - thk2) > 0.6) return false;
-              len2 = Math.round(w * 10) / 10; return true;
-            });
-          });
-        });
+        var len2 = angleSideLen(t, t.text);
         if (len2) out.push({ size: t.text, name: len2, n: 1, note: 'デッキ受け' });
       });
       // 柱の図面の形鋼の断面(ア・イ の L-75x75x6。2026-11-20 ユーザー指示「アイ断面があるのでそちらのL-75も拾って欲しい」):
@@ -5099,27 +5098,7 @@
               .sort(function (a, b) { return (t.y - a.y + 2 * Math.abs(t.x - a.x)) - (t.y - b.y + 2 * Math.abs(t.x - b.x)); })[0];
             return c ? c.letter : (sectionOf(t, titles) || {}).letter;
           };
-          var sideOf = function (t) {
-            var sideLen = 0;
-            L.forEach(function (l) {
-              if (sideLen || Math.abs(l[1] - l[3]) < 100) return;
-              var a = [l[0], l[1]], b = [l[2], l[3]];
-              if (Math.hypot(b[0] - t.x, b[1] - t.y) < Math.hypot(a[0] - t.x, a[1] - t.y)) { var c = a; a = b; b = c; }
-              if (Math.hypot(a[0] - t.x, a[1] - t.y) > 30) return;
-              // 引出線の先が脚の反対側の線のこともある(N1C-13 f・g断面: 板厚の2本から脚の長さ 75 下) → 脚の長さ+5 以内
-              var legR = (parseFloat((/^L-([0-9.]+)/.exec(shape) || [])[1]) || 35) + 5;
-              var hz = L.filter(function (m) { return Math.abs(m[1] - m[3]) < 0.5 && Math.abs(m[0] - m[2]) >= 100 && Math.abs(m[1] - b[1]) <= legR && b[0] >= Math.min(m[0], m[2]) - 40 && b[0] <= Math.max(m[0], m[2]) + 40; });
-              hz.some(function (m) {
-                var w = Math.abs(m[0] - m[2]);
-                return L.some(function (k) {
-                  if (Math.abs(k[1] - k[3]) >= 0.5 || Math.abs(Math.abs(k[0] - k[2]) - w) > 0.5 || Math.abs(Math.min(k[0], k[2]) - Math.min(m[0], m[2])) > 0.5) return false;
-                  if (Math.abs(Math.abs(k[1] - m[1]) - thk) > 0.6) return false;
-                  sideLen = Math.round(w * 10) / 10; return true;
-                });
-              });
-            });
-            return sideLen;
-          };
+          var sideOf = function (t) { return angleSideLen(t, shape); };
           // 表記1つずつ: 長さ = その表記の絵、本数 = その表記の断面の旗の数(N1C-12: g断面 369.3・h断面 453.2 が secInfo では同じ h断面に入る)
           var labs = thk ? T.filter(function (t) { return t.text === shape && ((sectionOf(t, titles) || {}).letter === L1 || secOfLab(t) === L1); }) : [];
           var sides = labs.map(function (t) { var K = secOfLab(t); return { len: sideOf(t), K: K, nf: K === L1 ? flags.length : flagsFor(K).length }; });
