@@ -4045,6 +4045,7 @@
           T.filter(function (t) { return /^FB-[0-9.]+x[0-9.]+$/.test(t.text) && (sectionOf(t, titles) || {}).letter === k; }).forEach(function (t) {
             var mk = T.filter(function (u) { return RE_MARK.test(u.text) && !RE_NOT_MARK.test(u.text) && t.y - u.y > 0 && t.y - u.y < 250 && Math.abs(u.x - t.x) < 400; })[0];
             if (mk) add(t.text, mk.text, found.length, 'デッキ受け');
+            else if (!Object.keys(items).some(function (q) { return items[q].size === t.text; })) add(t.text, '', found.length, 'デッキ受け・マーク漏れ');   // 下がり止めなどで拾った平鋼は除く   // 符号の無い平鋼(2026-12-15 ユーザー回答「切板名空欄・デッキ受け・マーク漏れ」、26-14 N3B-03 N4 a断面 FB-6x100)
           });
         });
       });
@@ -4077,12 +4078,13 @@
         } else {
           var fb = mF[1].replace(/×/g, 'x'), w = parseFloat(mF[3]);
           // 引出線の先(見出しのそば(1000以内)から出る長さ1000以上の線の、もう一方の端)の近く(800以内)の長方形だけ
-          // 見出しのそばは 1000 → 1500(2026-12-15 ユーザー指摘「取込めていない切板」、26-14 N3B-03 N3: 左の拡大図の引出線は図の端から出て見出しから約1170。349.9・385.2・423.5 が漏れていた)。
+          // 見出しのそばは 1000 → 2000(2026-12-15 ユーザー指摘「取込めていない切板」、26-14 N3B-03 N3: 引出線は拡大図の端から出て見出しから約1170〜1950。349.9・385.2・423.5 が漏れていた)。
+          // 板の長さと同じ数字(545 = PL-16x545)も拾う(同日ユーザー指摘「上断面の PL-12 の3方にデッキ受け FB-6x65。拡大図で寸法が入っている」: 拡大図の上の辺 545)。
           // 同じ長方形を2つの拡大図で二重に数えない
           var ends = [];
           L.forEach(function (l) {
             if (Math.hypot(l[2] - l[0], l[3] - l[1]) < 1000) return;
-            [[0, 2], [2, 0]].forEach(function (ix) { if (Math.hypot(l[ix[0]] - tt.x, l[ix[0] + 1] - tt.y) < 1500) ends.push({ x: l[ix[1]], y: l[ix[1] + 1] }); });
+            [[0, 2], [2, 0]].forEach(function (ix) { if (Math.hypot(l[ix[0]] - tt.x, l[ix[0] + 1] - tt.y) < 2000) ends.push({ x: l[ix[1]], y: l[ix[1] + 1] }); });
           });
           var plateLens = {};
           T.forEach(function (u) { var q = /^G?PL-[0-9.]+x([0-9.]+)/.exec(u.text); if (q) plateLens[parseFloat(q[1])] = 1; });
@@ -4090,7 +4092,7 @@
           var done = [];
           segs.forEach(function (a) {
             var n = Math.round(a.n * 10) / 10;
-            if (!numSet[n] || plateLens[n] || (!ends.some(function (e) { return Math.hypot(e.x - a.mx, e.y - a.my) < 800; }))) return;
+            if (!numSet[n] || (!ends.some(function (e) { return Math.hypot(e.x - a.mx, e.y - a.my) < 800; }))) return;
             var b = segs.find(function (o) { return o !== a && Math.abs(o.n - a.n) < 0.3 && par(a, o) && Math.abs(gap(a, o) - w) < 1 && Math.hypot(a.mx - o.mx, a.my - o.my) < w + 5; });
             if (!b || done.some(function (d) { return Math.hypot(d.x - (a.mx + b.mx) / 2, d.y - (a.my + b.my) / 2) < 5; })) return;
             if (gotFB.some(function (d) { return Math.hypot(d.x - (a.mx + b.mx) / 2, d.y - (a.my + b.my) / 2) < 5; })) return;
@@ -4135,6 +4137,27 @@
         });
         add(mt[1] + 'x' + mt[2], mk ? mk.text : '', Math.round(nr / 2) || 1, mk ? '' : 'マーク漏れ');
       });
+      // 「き タイプ / 3階外装ファスナー先端要領図」の枠の中の符号付きの板(2026-12-15 ユーザー回答、26-14 N3B-03「2PL-9 / ABGR67」: 断面 A〜E に「き」が1つずつ → N3 6・N4 4):
+      // 数 = 断面の図の中の同じ仮名1文字(枠の見出しの仮名を除く)の、断面の場所の数の合計 × 表記の枚数。符号の無い表記(PL-12・PL-16)は断面の符号の板なので拾わない
+      (function () {
+        var gen = P.layers.indexOf('GEN') + 1;
+        var hdrs = T.filter(function (h) { return h.text === 'タイプ' && T.some(function (k) { return /^[ぁ-んァ-ン]$/.test(k.text) && Math.abs(k.y - h.y) < 150 && h.x - k.x > 0 && h.x - k.x < 400; }); });
+        hdrs.forEach(function (h) {
+          var kana = T.filter(function (k) { return /^[ぁ-んァ-ン]$/.test(k.text) && Math.abs(k.y - h.y) < 150 && h.x - k.x > 0 && h.x - k.x < 400; })[0].text;
+          var below = hdrs.filter(function (o) { return o !== h && o.y < h.y && Math.abs(o.x - h.x) < 500; }).map(function (o) { return o.y; });
+          var yLow = Math.max.apply(null, [h.y - 5500].concat(below));
+          var n = 0;
+          T.forEach(function (k) { if (k.text !== kana || Math.abs(k.y - h.y) < 150) return; var sc = sectionOf(k, titles); if (sc && secCount[sc.letter]) n += secCount[sc.letter]; });
+          if (!n) return;
+          T.forEach(function (m) {
+            if (m.lay !== gen || !RE_MARK.test(m.text) || RE_NOT_MARK.test(m.text) || RE_PLATE.test(m.text)) return;
+            if (m.x < h.x - 700 || m.x > h.x + 2500 || m.y >= h.y || m.y <= yLow) return;
+            if (Object.keys(items).some(function (q) { return items[q].name === m.text; })) return;
+            var pt = T.filter(function (u) { return RE_PLATE.test(u.text) && dist(u, m) < 400; }).sort(function (a, b) { return dist(a, m) - dist(b, m); })[0];
+            if (pt) add(plateSize(pt.text), m.text, n * plateCount(pt.text), '');
+          });
+        });
+      })();
       // 山括弧の符号「<AB30>」のすぐ横(高さの差250以内・左右800以内)に別の赤字の符号(AB34)があるもの(2026-12-01 ユーザー回答「<AB30> が重複しているもの。そのまま抽出して備考欄に 切板マーク？？」、
       // 26-14 N2B-15・19・20・21 のブレースのガセット GPL-9)
       (function () {
@@ -4450,6 +4473,25 @@
       // 表記1つ = 2枚、無ければ1枚。サイズ = 「芯」と「捨て」を外した板、切板名なし、備考 捨てPL
       T.forEach(function (t) {
         var ms = /^捨て(G?PL-[0-9.]+x[0-9.]+x[0-9.]+)芯$/.exec(t.text);
+        // 長さの無い「捨てPL-12x120芯」(2026-12-15 ユーザー回答、26-14 N3B-03 N3「若番のみ＝左側。左側に200幅のものが ABR32 で2枚、それ以外幅300の4枚が ABR4」):
+        // 図の中の ×印の箱(一辺 = 120)を長さごとに分け、サイズ = PL-12x120x長さ。表記の左下の符号の下に「若番のみ:ABR32」があれば、一番左の箱の長さの組はその符号
+        var m0 = !ms && /^捨て(G?PL-[0-9.]+x([0-9.]+))芯$/.exec(t.text);
+        if (m0 && inView(v, t)) {
+          var mk0 = T.filter(function (u) { return RE_MARK.test(u.text) && !RE_NOT_MARK.test(u.text) && !RE_PLATE.test(u.text) && t.y - u.y > 100 && t.y - u.y < 300 && t.x - u.x >= 0 && t.x - u.x < 700; })[0];
+          var wk = mk0 && T.filter(function (u) { return /^若番のみ[:：]/.test(u.text) && mk0.y - u.y > 50 && mk0.y - u.y < 300 && Math.abs(u.x - mk0.x) < 300; })[0];
+          var pw0 = parseFloat(m0[2]), grp = {};
+          views.xBoxes.forEach(function (b) {
+            if (!inView(v, b)) return;
+            var ln = Math.abs(b.h - pw0) < 2 ? b.w : Math.abs(b.w - pw0) < 2 ? b.h : 0; if (!ln) return;
+            var k = Math.round(ln * 10) / 10; grp[k] = grp[k] || { n: 0, x: Infinity }; grp[k].n++; grp[k].x = Math.min(grp[k].x, b.x);
+          });
+          var ks = Object.keys(grp).filter(function (k) { return Math.abs(k - pw0) > 2; }).sort(function (a, b) { return grp[a].x - grp[b].x; });
+          ks.forEach(function (k, i) {
+            var nm = i === 0 && wk && ks.length > 1 ? wk.text.replace(/^若番のみ[:：]\s*/, '') : (mk0 ? mk0.text : '');
+            add(m0[1] + 'x' + k, nm, grp[k].n, nm ? '捨てPL' : '捨てPL・マーク漏れ');
+          });
+          return;
+        }
         if (!ms || !inView(v, t)) return;
         // 表記の左下(下100〜300・左700以内)に符号があれば切板名(2026-12-01、26-14 N2B-03 の ABR4。N2B-07・05・06 は符号なし)
         var mk4 = T.filter(function (u) { return RE_MARK.test(u.text) && !RE_NOT_MARK.test(u.text) && !RE_PLATE.test(u.text) && t.y - u.y > 100 && t.y - u.y < 300 && t.x - u.x >= 0 && t.x - u.x < 700; })[0];
