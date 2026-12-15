@@ -1510,16 +1510,29 @@
         return nl.some(function (r) { return r !== p && r !== q && onSeg(r, pa) && onSeg(r, qa) && !(axis && len(r) >= 300); });
       }); });
     }
+    // 竿が横の三角の旗(文字の上か下の横線 = 竿、その端から縦線126)の形(2026-12-15 まとめ直し。横向きの旗〈EB3-3B-10・3G-01〉・文字のずれた旗〈5G-17〉・
+    // 右に竿がある旗〈4G-08〉・下フランジの溝形鋼の旗〈4G-17・5G-17〉で、範囲を変えて4か所に書いていたのを1つにした)。
+    // 竿 = 文字の下(sg -1)か上(sg 1)60〜130 の、文字の左右150以上に伸びる横線。竿の端(文字の左右150〜210)から、竿の高さで終わる縦線126。
+    // [{ sg, side: 'L' | 'R' }](side = 縦線が文字の左か右)
+    function flagShapes(t) {
+      var res = [];
+      [-1, 1].forEach(function (sg) {
+        L.forEach(function (h) {
+          if (Math.abs(h[1] - h[3]) >= 0.5) return;
+          var dy = (h[1] - t.y) * sg; if (dy < 60 || dy > 130 || Math.min(h[0], h[2]) > t.x - 150 || Math.max(h[0], h[2]) < t.x + 150) return;
+          [Math.min(h[0], h[2]), Math.max(h[0], h[2])].forEach(function (ex) {
+            var ox = Math.abs(ex - t.x); if (ox < 150 || ox > 210) return;
+            if (!L.some(function (l) { return Math.abs(l[0] - l[2]) < 1 && Math.abs(l[0] - ex) < 2 && Math.abs(Math.abs(l[1] - l[3]) - 126) < 3 && Math.abs((sg < 0 ? Math.min(l[1], l[3]) : Math.max(l[1], l[3])) - h[1]) < 2; })) return;
+            var side = ex > t.x ? 'R' : 'L';
+            if (!res.some(function (r) { return r.sg === sg && r.side === side; })) res.push({ sg: sg, side: side });
+          });
+        });
+      });
+      return res;
+    }
     // 右に竿がある三角の旗(文字の下の横線360の右端から上へ縦線126と斜めの線。2026-12-11 ユーザー指摘「OGAR77 は2枚では？」、桜島 4G-08:
     // B断面の右のウ・エの旗を、見出しが近い右の C断面〈旗2〉の中の旗と読み、エ断面の OGAR77 を2倍にしていた) = 断面図は旗の左
-    function leftTriFlag(t) {
-      return L.some(function (l) {
-        if (Math.abs(l[0] - l[2]) > 1 || Math.abs(Math.abs(l[1] - l[3]) - 126) > 3) return false;
-        var x = l[0] - t.x, yb = Math.max(l[1], l[3]) - t.y;
-        if (x < 150 || x > 210 || yb < 60 || yb > 130) return false;
-        return L.some(function (h) { return Math.abs(h[1] - h[3]) < 1 && Math.abs(h[1] - t.y - yb) < 2 && Math.abs(Math.max(h[0], h[2]) - l[0]) < 2 && Math.abs(Math.abs(h[0] - h[2]) - 360) < 5; });
-      });
-    }
+    function leftTriFlag(t) { return flagShapes(t).some(function (f) { return f.sg > 0 && f.side === 'R'; }); }
     T.forEach(function (t) {
       if (isLeft(t) || !RE_SECKEY.test(t.text) || !secInfo[t.text] || titles.some(function (x) { return x.letter === t.text && Math.abs(x.y - t.y) < 10; })) return;
       // 鋼材の印「N B」「N C」「T C」(SN490B など)の B・C は断面記号ではない(2026-11-21、EA2-RG-07: C断面の「N B GPL-25」の B を入れ子の B断面と読み、NG21・NG22 を5枚にしていた)
@@ -1924,17 +1937,7 @@
           // 上下反対の形(横線が文字の上95・縦線が下へ126)も(2026-12-10、桜島 3G-01: 立面図の左の外の B = 梁の下から見た B断面)
           // 柱の図面(図面名「…柱詳細図」。N1P-2 の B は断面記号で、今までどおり)では上下反対の形を使わない
           var colDwg = T.some(function (u) { return /柱\s*詳細図/.test(u.text) && !/参照/.test(u.text); });
-          var side = (colDwg ? [-1] : [-1, 1]).some(function (sg) {
-            var yl = t.y + sg * 95;
-            if (L.some(function (l) { return Math.abs(l[0] - l[2]) < 0.5 && Math.abs(Math.abs(l[1] - l[3]) - 126) < 2 && Math.abs(Math.abs(l[0] - t.x) - 180) < 3 && Math.abs((sg < 0 ? Math.min(l[1], l[3]) : Math.max(l[1], l[3])) - yl) < 3; }) &&
-              L.some(function (l) { return Math.abs(l[1] - l[3]) < 0.5 && Math.abs(l[1] - yl) < 3 && Math.min(l[0], l[2]) <= t.x - 170 && Math.max(l[0], l[2]) >= t.x + 170; })) return true;
-            // 文字の位置が少しずれた旗(2026-12-14、桜島 5G-17 の P: 4G-17 と同じ旗で、文字が約3右・約5上にずれて上の条件から外れ、OGR172 が漏れていた):
-            // 文字の下(上)の横線360(文字の左右160以上に伸びる)の端から、縦線126が出る形そのもので見る
-            return L.some(function (h) {
-              if (Math.abs(h[1] - h[3]) >= 0.5 || Math.abs(h[1] - yl) > 10 || Math.abs(Math.abs(h[0] - h[2]) - 360) > 5 || Math.min(h[0], h[2]) > t.x - 160 || Math.max(h[0], h[2]) < t.x + 160) return false;
-              return L.some(function (l) { return Math.abs(l[0] - l[2]) < 0.5 && Math.abs(Math.abs(l[1] - l[3]) - 126) < 2 && (Math.abs(l[0] - h[0]) < 1 || Math.abs(l[0] - h[2]) < 1) && Math.abs((sg < 0 ? Math.min(l[1], l[3]) : Math.max(l[1], l[3])) - h[1]) < 1; });
-            });
-          });
+          var side = flagShapes(t).some(function (f) { return !colDwg || f.sg < 0; });
           if (side) sideFlags.push(t.text);
         }
         if (fx === null) return;
@@ -2276,6 +2279,14 @@
         if (n > have) addSecPlatesOnce([L1], n - have);
       });
       var secCount = {};   // 断面ごとの場所の数(入れ子の断面の数に使う)
+      // 断面ごとの場所の数で、入れ子の断面には親の場所の数を足したもの(入れ子の中の入れ子も。H断面は B断面の中)。
+      // (2026-12-15 まとめ直し。同じ計算を5か所に書いていたのを1つにした)
+      function sectionTotals() {
+        var tot = {};
+        var prop = function (L1, cnt, d) { if (d > 5 || !secInfo[L1]) return; secInfo[L1].nested.forEach(function (N) { tot[N] = (tot[N] || 0) + cnt; prop(N, cnt, d + 1); }); };
+        Object.keys(secCount).forEach(function (L1) { if (secCount[L1]) { tot[L1] = (tot[L1] || 0) + secCount[L1]; prop(L1, secCount[L1], 0); } });
+        return tot;
+      }
       Object.keys(flagsBySec).forEach(function (L1) {
         var f = flagsBySec[L1];
         // 立面図の同じ板の組の数で旗を増やした断面は、旗の無い板がその断面を引き継いだ分をもう数えているので引く
@@ -2567,9 +2578,7 @@
       //  - 本数 = その断面の小梁の名前(Sb49b)と同じ文字が図の中にあれば、そのそば(500以内)で、ウェブ(一番長い 板厚 の2本)に直交する 板厚 の2本の組の数。無ければ旗の数
       (function () {
         var gen = P.layers.indexOf('GEN') + 1; if (!gen) return;
-        var secTot = {};   // 断面ごとの場所の数(入れ子の断面は親の数。H断面は B断面の中)
-        var prop = function (L1, cnt, d) { if (d > 5 || !secInfo[L1]) return; secInfo[L1].nested.forEach(function (N) { secTot[N] = (secTot[N] || 0) + cnt; prop(N, cnt, d + 1); }); };
-        Object.keys(secCount).forEach(function (L1) { if (secCount[L1]) { secTot[L1] = (secTot[L1] || 0) + secCount[L1]; prop(L1, secCount[L1], 0); } });
+        var secTot = sectionTotals();   // 断面ごとの場所の数(入れ子の断面は親の数。H断面は B断面の中)
         var used = {}; Object.keys(items).forEach(function (k) { used[items[k].name] = 1; });
         var hl = function (l) { return Math.abs(l[1] - l[3]) < 0.5; }, vl = function (l) { return Math.abs(l[0] - l[2]) < 0.5; };
         T.forEach(function (m) {
@@ -3515,15 +3524,7 @@
       // 「[-150x75x6.5x10 / (下FLG取付)」): 表記の下線(左へ断面図の下まで伸びる横線)の上(2000以内)・下線の範囲の中に、フランジ幅(75)だけ離れた
       // 長さの同じ縦線の組(長さ300以上)で描かれた溝形鋼1つ = 1本、長さ = 線の長さ。断面 = 下線のすぐ下(600以内)の見出し。その旗が図にあるときだけ(旗の数は掛けない)。
       // 同じ溝形鋼を U断面で読んでいる(doneShape)と、ここまで読んでいなかった
-      var sideFlagAt = function (t) {
-        return [-1, 1].some(function (sg) {
-          var yl = t.y + sg * 95;
-          return L.some(function (h) {
-            if (Math.abs(h[1] - h[3]) >= 0.5 || Math.abs(h[1] - yl) > 10 || Math.abs(Math.abs(h[0] - h[2]) - 360) > 5 || Math.min(h[0], h[2]) > t.x - 160 || Math.max(h[0], h[2]) < t.x + 160) return false;
-            return L.some(function (l) { return Math.abs(l[0] - l[2]) < 0.5 && Math.abs(Math.abs(l[1] - l[3]) - 126) < 2 && (Math.abs(l[0] - h[0]) < 1 || Math.abs(l[0] - h[2]) < 1) && Math.abs((sg < 0 ? Math.min(l[1], l[3]) : Math.max(l[1], l[3])) - h[1]) < 1; });
-          });
-        });
-      };
+      var sideFlagAt = function (t) { return flagShapes(t).length > 0; };
       var doneHang = {};
       T.forEach(function (t) {
         var m = /^\[-([0-9.]+)x([0-9.]+)x[0-9.]+x[0-9.]+$/.exec(t.text);
@@ -3741,9 +3742,7 @@
       });
       // 小梁の溝形鋼と、断面図の山形鋼(2026-12-10 ユーザー回答「小梁は H は不要(切板名があれば必要)、C・[・L・FB は必要」「2L-65x65x6 は必要。断面図より長さを拾って」、桜島 3G-01)
       (function () {
-        var secTot = {};   // 断面ごとの場所の数(入れ子の断面は親の数)
-        var prop = function (L1, cnt, d) { if (d > 5 || !secInfo[L1]) return; secInfo[L1].nested.forEach(function (N) { secTot[N] = (secTot[N] || 0) + cnt; prop(N, cnt, d + 1); }); };
-        Object.keys(secCount).forEach(function (L1) { if (secCount[L1]) { secTot[L1] = (secTot[L1] || 0) + secCount[L1]; prop(L1, secCount[L1], 0); } });
+        var secTot = sectionTotals();   // 断面ごとの場所の数(入れ子の断面は親の数)
         var secAt = function (o) {
           var s0 = sectionOf(o, titles); if (s0) return s0;
           var best = null, bs = Infinity, cx = o.x + (o.text ? 18 * o.text.length : 0);
@@ -4282,9 +4281,7 @@
       // BT の表記を指す線の先に、符号だけが2つ縦に並ぶもの(2026-12-11 ユーザー回答「OGALR49・OGALR50 は BT-150x100x9x9 を作る2枚の板(どちらも PL-9)」、桜島 4G-18 E断面):
       // BT のウエブとフランジの厚さが同じとき、BT の表記の1500以内の、どこにも拾っていない符号2つ(横50以内・縦200以内)= PL-厚さ 1枚ずつ × 断面の場所の数
       (function () {
-        var tot = {};
-        var prop = function (L1, cnt, d) { if (d > 5 || !secInfo[L1]) return; secInfo[L1].nested.forEach(function (N) { tot[N] = (tot[N] || 0) + cnt; prop(N, cnt, d + 1); }); };
-        Object.keys(secCount).forEach(function (L1) { if (secCount[L1]) { tot[L1] = (tot[L1] || 0) + secCount[L1]; prop(L1, secCount[L1], 0); } });
+        var tot = sectionTotals();
         T.forEach(function (bt) {
           var m = /^BT-[0-9.]+x[0-9.]+x([0-9.]+)x([0-9.]+)$/.exec(bt.text); if (!m || m[1] !== m[2]) return;
           var sb = sectionOf(bt, titles); if (!sb || !tot[sb.letter]) return;
@@ -4298,9 +4295,7 @@
       // (2026-12-11 ユーザー回答「S断面(F断面)の [-150x75x6.5x10 156 が1本」、桜島 4G-17: F断面の「[-150x75x6.5x10」の線の先の箱が 156): 長さ = 線の長さ、
       // 本数 = 断面の場所の数、備考 = 表記のレイヤが「…下地」ならその名前(無ければ断面の副題)。同じ形鋼・同じ長さを拾っていないときだけ
       (function () {
-        var tot = {};
-        var prop = function (L1, cnt, d) { if (d > 5 || !secInfo[L1]) return; secInfo[L1].nested.forEach(function (N) { tot[N] = (tot[N] || 0) + cnt; prop(N, cnt, d + 1); }); };
-        Object.keys(secCount).forEach(function (L1) { if (secCount[L1]) { tot[L1] = (tot[L1] || 0) + secCount[L1]; prop(L1, secCount[L1], 0); } });
+        var tot = sectionTotals();
         T.forEach(function (t) {
           var m = /^\[-([0-9.]+)x([0-9.]+)x([0-9.]+)x([0-9.]+)$/.exec(t.text); if (!m) return;
           var sc = sectionOf(t, titles); if (!sc || !tot[sc.letter]) return;
@@ -4328,9 +4323,7 @@
       // どの読み方でも拾っていない符号と、どの符号とも組になっていない「PL-n」の表記が同じ断面に1つずつ以上あるとき、近い順に900以内で組にする。
       // 数 = 断面の場所の数(旗の数)、備考 = 断面の副題
       (function () {
-        var tot = {};
-        var prop = function (L1, cnt, d) { if (d > 5 || !secInfo[L1]) return; secInfo[L1].nested.forEach(function (N) { tot[N] = (tot[N] || 0) + cnt; prop(N, cnt, d + 1); }); };
-        Object.keys(secCount).forEach(function (L1) { if (secCount[L1]) { tot[L1] = (tot[L1] || 0) + secCount[L1]; prop(L1, secCount[L1], 0); } });
+        var tot = sectionTotals();
         var usedName = function (m) { return Object.keys(items).some(function (k) { return items[k].name === m; }); };
         var usedSize = function (u) { return labels.some(function (lb) { return Math.abs(lb.sx - u.x) < 1 && Math.abs(lb.sy - u.y) < 1; }); };
         Object.keys(secInfo).forEach(function (L1) {
