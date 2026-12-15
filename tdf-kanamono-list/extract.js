@@ -4118,7 +4118,11 @@
       (function () {
         var gen = P.layers.indexOf('GEN') + 1;
         T.forEach(function (t) {
-          var ma = /^<([A-Z][A-Z0-9]*)>$/.exec(t.text); if (!ma || !inView(v, t)) return;
+          var ma = /^<([A-Z][A-Z0-9]*)>$/.exec(t.text); if (!ma) return;
+          // 立面図の外の断面図に書かれたもの(2026-12-15 ユーザー指摘「A断面マーク重複が読み取れていない ABR13 が未抽出」、26-14 N3B-02:
+          // A断面の「PL-9 <ABR1>」の下に赤字 ABR13)は、その断面の場所の数(この製品の旗の数)だけ横の赤字の符号を数える。旗の無い製品では数えない
+          var secT = inView(v, t) ? null : sectionOf(t, titles), nSec = secT ? (secCount[secT.letter] || 0) : 1;
+          if (!nSec || (!secT && !inView(v, t))) return;
           var other = T.some(function (u) { return u.lay === gen && u.text !== ma[1] && RE_MARK.test(u.text) && !RE_PLATE.test(u.text) && Math.abs(u.y - t.y) < 250 && Math.abs(t.x - u.x) > 0 && Math.abs(t.x - u.x) < 800; });
           if (!other) return;
           var szA = '';
@@ -4126,7 +4130,7 @@
           // 横の赤字の符号(AB34)も同じサイズで1枚(2026-12-01 ユーザー指摘「AB34 漏れ」、N2B-15・19〜24)
           var o2 = T.filter(function (u) { return u.lay === gen && u.text !== ma[1] && RE_MARK.test(u.text) && !RE_PLATE.test(u.text) && Math.abs(u.y - t.y) < 250 && Math.abs(t.x - u.x) > 0 && Math.abs(t.x - u.x) < 800; })
             .sort(function (a, b) { return dist(a, t) - dist(b, t); })[0];
-          if (szA && !Object.keys(items).some(function (k) { return items[k].name === o2.text; })) add(szA, o2.text, 1, '');
+          if (szA && !Object.keys(items).some(function (k) { return items[k].name === o2.text; })) add(szA, o2.text, nSec, '');
         });
       })();
       // 敷居受材(2026-12-01 ユーザー回答「EBS150 敷居受材 [-150 は拾ってください。溶接取付部材です」、26-14 N2B-16):
