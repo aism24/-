@@ -1753,6 +1753,9 @@
       // 先に: サヤ管のレイヤの「サヤ管」で、上(100〜2600)に管の表記があるもの = 詳細図の名前(2026-12-10、桜島 3G-08: 詳細図の「サヤ管」の左に
       // 「DK1 SEC」があり断面の文字と判定され、立面図の凡例「サヤ管 <TS140>」を名前にして管の表記が見つからず、サヤ管を拾えていなかった)
       var title = T.filter(function (t) { return t.text === 'サヤ管' && !isLeft(t) && t.lay > 0 && /サヤ管/.test(P.layers[t.lay - 1] || '') && T.some(function (u) { return /^P-([0-9.]+)φ?x([0-9.]+)$/.test(u.text) && u.y - t.y > 100 && u.y - t.y < 2600 && Math.abs(u.x - t.x) < 1900; }); })[0];
+      // 次に: サヤ管のレイヤが無い図面で、上(100〜2600)に管の表記がある「サヤ管」(2026-12-15 ユーザー指摘「-4 図全てさや管漏れてない？」、26-14 N3B-04:
+      // 立面図の書き込み「サヤ管」は図の中(isLeft)、詳細図の名前は右下の「サヤ管」で、すぐ下の a断面の中と判定されて除外になっていた)
+      if (!title) title = T.filter(function (t) { return t.text === 'サヤ管' && !isLeft(t) && T.some(function (u) { return /^P-([0-9.]+)φ?x([0-9.]+)$/.test(u.text) && u.y - t.y > 100 && u.y - t.y < 2600 && Math.abs(u.x - t.x) < 1900; }); })[0];
       if (!title) title = T.filter(function (t) { return t.text === 'サヤ管' && !isLeft(t) && !sectionOf(t, titles); })[0];
       var below = false;
       if (!title) { title = T.filter(function (t) { return /^(さや管|サヤ管|サヤ菅)$/.test(t.text) && !isLeft(t) && !sectionOf(t, titles); })[0]; below = true; }
