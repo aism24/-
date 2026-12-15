@@ -968,6 +968,55 @@
       });
       return len;
     }
+    // 引出線の先の長方形(材を横か上から見た絵)の長いほうの辺(2026-12-15 まとめ直し。EA2-RG-05 の FB・断面図の「2L-」で別々に書いていた見つけ方を1つにした)。
+    // 長方形 = 短い辺が w(FB の幅・山形鋼の脚)のもの。見つけ方は次の2つのどちらか(長いほう)。無ければ 0
+    //  ① 先端のそば(20以内)の、長さ w の線と、その端から直角に出る線(50〜2000)
+    //  ② 先端が乗る線(2以内)と、w だけ離れた、端のそろった平行な線
+    function rectLenAt(tip, w) {
+      var best = 0, tx = tip.x, ty = tip.y;
+      L.forEach(function (a) {
+        var la = Math.hypot(a[2] - a[0], a[3] - a[1]); if (Math.abs(la - w) > 1.5) return;
+        var near = Math.min(Math.hypot(a[0] - tx, a[1] - ty), Math.hypot(a[2] - tx, a[3] - ty));
+        L.forEach(function (b) {
+          var lb = Math.hypot(b[2] - b[0], b[3] - b[1]); if (lb < 50 || lb > 2000) return;
+          var sh = [[a[0], a[1]], [a[2], a[3]]].some(function (e) { return [[b[0], b[1]], [b[2], b[3]]].some(function (f) { return Math.hypot(e[0] - f[0], e[1] - f[1]) < 1; }); });
+          var perp = Math.abs((a[2] - a[0]) * (b[2] - b[0]) + (a[3] - a[1]) * (b[3] - b[1])) < 0.05 * la * lb;
+          var dTip = Math.min(near, Math.hypot(b[0] - tx, b[1] - ty), Math.hypot(b[2] - tx, b[3] - ty));
+          if (sh && perp && dTip < 20 && lb > best) best = lb;
+        });
+      });
+      hlines.forEach(function (h) {
+        if (Math.abs(h.y - ty) >= 2 || h.x0 - 2 > tx || h.x1 + 2 < tx) return;
+        if (hlines.some(function (g) { return g !== h && Math.abs(Math.abs(g.y - h.y) - w) < 0.8 && Math.abs(g.x0 - h.x0) < 1 && Math.abs(g.x1 - h.x1) < 1; }) && h.x1 - h.x0 > best) best = h.x1 - h.x0;
+      });
+      return Math.round(best * 10) / 10;
+    }
+    // 引出線の先の✕の入った箱(板・材の絵。対角線2本と同じ範囲)の幅・高さ(2026-12-15。N1C-2 の板の読み方を関数にし、表記の下の線から出る引出線の先も見るようにした。
+    // N3G-20 の FB〈✕の2本の範囲が10ずれ、先が箱の10上〉はこの見方では読めず、N1C-5 を崩さずに広げられないので、そちらは元の読み方のまま)。
+    // 引出線 = 表記の位置(60以内)から出る斜めの線、または表記の下の線の端から出る斜めの線。先が箱の角(10以内)か辺の上(2以内)。{ w, h } か null
+    function xBoxAtLeader(t) {
+      var dg = L.filter(function (l) { return Math.abs(l[0] - l[2]) > 10 && Math.abs(l[1] - l[3]) > 10; });
+      var ends = dg.map(function (l) {
+        if (Math.hypot(l[0] - t.x, l[1] - t.y) < 60) return [l[2], l[3]];
+        if (Math.hypot(l[2] - t.x, l[3] - t.y) < 60) return [l[0], l[1]];
+        return null;
+      }).filter(Boolean);
+      var lt = leaderTips(t); if (lt) lt.tips.forEach(function (q) { ends.push([q.x, q.y]); });
+      var res = null;
+      ends.some(function (e) {
+        return dg.some(function (a, i) {
+          var b0 = [Math.min(a[0], a[2]), Math.min(a[1], a[3]), Math.max(a[0], a[2]), Math.max(a[1], a[3])];
+          var corner = [[b0[0], b0[1]], [b0[0], b0[3]], [b0[2], b0[1]], [b0[2], b0[3]]].some(function (c) { return Math.hypot(c[0] - e[0], c[1] - e[1]) < 10; });   // N1C-5 の <ACAR14K> は角の 9 上
+          if (!corner) corner = e[0] >= b0[0] - 2 && e[0] <= b0[2] + 2 && e[1] >= b0[1] - 2 && e[1] <= b0[3] + 2 &&   // 辺の上(N1C-8 の <ACAR14K>: 角から16)
+            (Math.abs(e[0] - b0[0]) < 2 || Math.abs(e[0] - b0[2]) < 2 || Math.abs(e[1] - b0[1]) < 2 || Math.abs(e[1] - b0[3]) < 2);
+          if (!corner) return false;
+          if (!dg.some(function (c, j) { return j !== i && Math.abs(Math.min(c[0], c[2]) - b0[0]) < 1 && Math.abs(Math.min(c[1], c[3]) - b0[1]) < 1 && Math.abs(Math.max(c[0], c[2]) - b0[2]) < 1 && Math.abs(Math.max(c[1], c[3]) - b0[3]) < 1; })) return false;
+          res = { w: Math.round((b0[2] - b0[0]) * 10) / 10, h: Math.round((b0[3] - b0[1]) * 10) / 10 };
+          return true;
+        });
+      });
+      return res;
+    }
     // 形鋼の表記の引出線の先: 表記のすぐ下の横線の端から出る斜めの線の、もう一方の端(無ければ表記の位置)
     function shapeAnchor(t) {
       var lt = leaderTips(t, true); if (!lt) return t;
@@ -2917,13 +2966,8 @@
         if (!m || !inView(v, t)) return;
         var w = parseFloat(m[2]), a0 = shapeAnchor(t);
         if (a0 === t) return;
-        var hs = hlines.filter(function (h) { return Math.abs(h.y - a0.y) < 2 && h.x0 - 2 <= a0.x && h.x1 + 2 >= a0.x; });
-        var len = null;
-        hs.some(function (h) {
-          var mate = hlines.find(function (g) { return g !== h && Math.abs(Math.abs(g.y - h.y) - w) < 0.8 && Math.abs(g.x0 - h.x0) < 1 && Math.abs(g.x1 - h.x1) < 1; });
-          if (mate) { len = Math.round((h.x1 - h.x0) * 10) / 10; return true; }
-          return false;
-        });
+        if (t.lay > 0 && /デッキ受/.test(P.layers[t.lay - 1] || '')) return;   // デッキ受けのレイヤの FB は下の「デッキ受けの FB」の読み方で数える
+        var len = rectLenAt(a0, w);
         if (!len) return;
         var nt = T.filter(function (u) { return /^[(（].+[)）]$/.test(u.text) && t.y - u.y > 0 && t.y - u.y < 200 && t.x - u.x > 0 && t.x - u.x < 800; })[0];
         add('FB-' + m[1] + 'x' + m[2], len, 1, nt ? stripParen(nt.text) : '');
@@ -3803,18 +3847,7 @@
           // 引出線: 表記の下の横線の端から出る斜めの線の、もう一方の端
           var lt0 = leaderTips(t), tp0 = lt0 && lt0.tips.filter(function (q) { return Math.abs(q.l[1] - q.l[3]) >= 10; }).pop(); if (!tp0) return;
           var tip = [tp0.x, tp0.y];
-          var leg = parseFloat(m[2]), len = 0, rc = null;
-          L.forEach(function (a) {   // 先端のそば(20以内)の、長さ = 脚の幅 の線と、その端から直角に出る線
-            var la = Math.hypot(a[2] - a[0], a[3] - a[1]); if (Math.abs(la - leg) > 1.5) return;
-            var near = Math.min(Math.hypot(a[0] - tip[0], a[1] - tip[1]), Math.hypot(a[2] - tip[0], a[3] - tip[1]));
-            L.forEach(function (b) {
-              var lb = Math.hypot(b[2] - b[0], b[3] - b[1]); if (lb < 50 || lb > 2000) return;
-              var sh = [[a[0], a[1]], [a[2], a[3]]].some(function (e) { return [[b[0], b[1]], [b[2], b[3]]].some(function (f) { return Math.hypot(e[0] - f[0], e[1] - f[1]) < 1; }); });
-              var perp = Math.abs((a[2] - a[0]) * (b[2] - b[0]) + (a[3] - a[1]) * (b[3] - b[1])) < 0.05 * la * lb;
-              var dTip = Math.min(near, Math.hypot(b[0] - tip[0], b[1] - tip[1]), Math.hypot(b[2] - tip[0], b[3] - tip[1]));
-              if (sh && perp && dTip < 20 && lb > len) { len = lb; rc = { x: a[0], y: a[1] }; }
-            });
-          });
+          var leg = parseFloat(m[2]), len = rectLenAt({ x: tip[0], y: tip[1] }, leg), rc = { x: tip[0], y: tip[1] };
           if (!len) return;
           add(shp, Math.round(len * 10) / 10, parseInt(m[1], 10) * secTot[s.letter], s.sub || ''); doneL[shp] = 1;
           hitsL.push({ shp: shp, k: parseInt(m[1], 10), leg: leg, len: len, letter: s.letter, rc: rc, nums: numsNear(rc, s.letter) });
@@ -4787,31 +4820,7 @@
           (byM[name] = byM[name] || []).push({ size: szText, mult: (mm[1] ? parseInt(mm[1], 10) : br) * secTimes(sz), note: noteText, t: sz });
         });
         // 表記の斜めの引出線の先の✕の箱(板の絵。N1C-2 D断面 100x130・B断面 100x120)の 幅x長さ。無ければ空
-        function boxDims(t) {
-          var ends = L.filter(function (l) { return Math.abs(l[0] - l[2]) > 10 && Math.abs(l[1] - l[3]) > 10; }).map(function (l) {
-            if (Math.hypot(l[0] - t.x, l[1] - t.y) < 60) return [l[2], l[3]];
-            if (Math.hypot(l[2] - t.x, l[3] - t.y) < 60) return [l[0], l[1]];
-            return null;
-          }).filter(Boolean);
-          var dg = L.filter(function (l) { return Math.abs(l[0] - l[2]) > 10 && Math.abs(l[1] - l[3]) > 10; });
-          var res = '';
-          ends.some(function (e) {
-            return dg.some(function (a, i) {
-              var b0 = [Math.min(a[0], a[2]), Math.min(a[1], a[3]), Math.max(a[0], a[2]), Math.max(a[1], a[3])];
-              var corner = [[b0[0], b0[1]], [b0[0], b0[3]], [b0[2], b0[1]], [b0[2], b0[3]]].some(function (c) { return Math.hypot(c[0] - e[0], c[1] - e[1]) < 10; });   // 5 → 10(N1C-5 の <ACAR14K> は引出線の端が箱の角の 9 上)
-              // 引出線の端が箱の辺の上(2以内)でもよい(2026-11-27、N1C-8 の <ACAR14K>: 下の辺の上、角から16)
-              if (!corner) corner = e[0] >= b0[0] - 2 && e[0] <= b0[2] + 2 && e[1] >= b0[1] - 2 && e[1] <= b0[3] + 2 &&
-                (Math.abs(e[0] - b0[0]) < 2 || Math.abs(e[0] - b0[2]) < 2 || Math.abs(e[1] - b0[1]) < 2 || Math.abs(e[1] - b0[3]) < 2);
-              if (!corner) return false;
-              var pair = dg.some(function (c, j) { return j !== i && Math.abs(Math.min(c[0], c[2]) - b0[0]) < 1 && Math.abs(Math.min(c[1], c[3]) - b0[1]) < 1 && Math.abs(Math.max(c[0], c[2]) - b0[2]) < 1 && Math.abs(Math.max(c[1], c[3]) - b0[3]) < 1; });
-              if (!pair) return false;
-              var w = Math.round((b0[2] - b0[0]) * 10) / 10, h = Math.round((b0[3] - b0[1]) * 10) / 10;
-              res = 'x' + Math.min(w, h) + 'x' + Math.max(w, h);
-              return true;
-            });
-          });
-          return res;
-        }
+        function boxDims(t) { var b = xBoxAtLeader(t); return b ? 'x' + Math.min(b.w, b.h) + 'x' + Math.max(b.w, b.h) : ''; }
         Object.keys(byM).forEach(function (name) {
           var occ = byM[name];
           var size = occ.map(function (o) { return o.size; }).sort(function (a, b) { return b.length - a.length; })[0];
