@@ -1890,8 +1890,9 @@
       }
       // フランジの線が途中で切れている梁(2026-12-09、桜島 3G-17: 斜めの小梁の取り合いで下フランジの線が切れ、右の旗 H・J・K・R・DK2 を梁の外としていた):
       // 上下どちらかのフランジの線が、同じ高さで間隔1500以内に続いていれば、そこまでを梁とする。
-      // 製品の長さが分かり、見つけた梁がそれより1000以上短いときだけ。広げるのは製品の長さの分まで(WB3-3G-12 の EV の拡大図の旗は数えないまま)
-      if (elev && length && elev.x1 - elev.x0 < length - 1000) {
+      // 製品の長さが分かるとき。広げるのは製品の長さの分まで(WB3-3G-12 の EV の拡大図の旗は数えないまま)
+      // (2026-12-15 「1000以上短いときだけ」を外した。外すと8図面で働き、174図面の結果は変わらない)
+      if (elev && length) {
         [elev.top, elev.bot].forEach(function (fy) {
           var segs = hlines.filter(function (h) { return Math.abs(h.y - fy) < 1 && inView(v, { x: (h.x0 + h.x1) / 2, y: h.y }); }).sort(function (p, q) { return p.x0 - q.x0; });
           var c = segs.find(function (h) { return h.x0 <= elev.x0 + 1 && h.x1 >= elev.x0 + 1; });
@@ -2220,7 +2221,8 @@
         // 旗の当たった板がほかの断面の板と重なる場所(端部の補剛材)で、平面図に同じ形が並ばないときは、旗の縦線から200以内の縦線でも探す
         // (2026-12-14 ユーザー指摘「A断面の AGAR12 は6枚」、26-14 N3G-22: 旗 b が左端の補剛材〈A断面〉に当たり、ALC下地の金物8か所が A断面を引き継いで AGAR12 18)
         // 数が同じなら、立面図の板の位置(差1以内)と同じ縦線を基準にする(平面図の金物は板の位置から少しずれた線もある)
-        if (hit && n < 3 && hit.secs && hit.secs.length > 1) pxs.filter(function (x) { return Math.abs(x - lf.fx) <= 200; }).forEach(function (x) {
+        // (2026-12-15 「旗の当たった板が2つ以上の断面のとき」の条件を外した。外すと4図面で働き、174図面の結果は変わらない)
+        if (hit && n < 3) pxs.filter(function (x) { return Math.abs(x - lf.fx) <= 200; }).forEach(function (x) {
           if (!sigs[x]) return;
           var c = countOf(x), onP = positions.some(function (p) { return Math.abs(p.x - x) < 1; });
           if (c > n || (c === n && c >= 3 && onP && !positions.some(function (p) { return Math.abs(p.x - best) < 1; }))) { n = c; best = x; }
@@ -2303,10 +2305,10 @@
         // B断面(小梁の継手。間仕切用捨てPL の C-100 だけ)の中の b の旗が塞ぎPL の b断面を指していて食い違う。本当は d の旗と思われる)は、備考に「図面の断面？？」
         // 入れ子の旗が3つ以上ある大きな詳細図の断面(2026-12-09、桜島 3G-17A の H断面: 柱と梁の取り合いの中に ウ・エ・エ・オ)は除く
         var parentNoPl = !Object.keys(secInfo[L1].plates).some(function (m) { return m; }) && secInfo[L1].nested.length < 3;
-        // 親と入れ子の断面の副題が同じ(空でない)なら正しい旗(2026-12-11 ユーザー回答「コは正しい旗」、桜島 4G-01: ア断面(ACW下地)の中のコ断面(ACW下地)。
-        // N2G-05 は親の副題が空・入れ子が「塞ぎPL」)
+        // 親の断面に副題があれば継手の断面ではないので正しい旗(2026-12-11 ユーザー回答「コは正しい旗」、桜島 4G-01: ア断面(ACW下地)の中のコ断面(ACW下地)。
+        // N2G-05 は親の副題が空。2026-12-15 「親と入れ子の副題が同じ」から「親に副題がある」にまとめた)
         var subP = secInfo[L1].title.sub || '';
-        secInfo[L1].nested.forEach(function (N) { addSecPlatesOnce([N], cnt, parentNoPl && !(subP && subP === (secInfo[N].title.sub || '')) && Object.keys(secInfo[N].plates).some(function (m) { return m; })); addNested(N, cnt, depth + 1); });
+        secInfo[L1].nested.forEach(function (N) { addSecPlatesOnce([N], cnt, parentNoPl && !subP && Object.keys(secInfo[N].plates).some(function (m) { return m; })); addNested(N, cnt, depth + 1); });
       }
       // (2026-12-10 の「深い入れ子の断面の板が浅い入れ子の断面と同じなら数えない」は取りやめ。同日ユーザー指摘「CSb396 に溶接付けされる Sb396 にも
       //  OGAR14 が2枚入る。合計12枚」、桜島 3G-06: G断面の中の N断面(CSb396 の PL-9 OGAR14 2枚)と、R断面の中の S断面(Sb396 の PL-9 OGAR14 2枚)は別の梁の板)
