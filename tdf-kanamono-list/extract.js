@@ -78,6 +78,19 @@
     return layers;
   }
   // テキスト(座標つき)と線(座標つき)を読む
+  // サヤ管の書き方の揺れを1つの形にそろえる(2026-12-15 ユーザー指摘「難しくない図面でもさや管が排除されてる」。書き方が少し違うだけで
+  // 管の表記・名前・長さが読めず、サヤ管が除外になっていた。テストの84図面で、Φ(大文字)66・「サヤ管詳細」61・「L = 220」42・「さや管」42 図面が除外になる)
+  //  - 管の表記: P-60.5φx3.2 / P-60.5Φ×3.2 / P-φ60.5x3.2 / φ60.5x3.2 → P-60.5φx3.2
+  //  - 名前: さや管・サヤ菅 → サヤ管、「サヤ管詳細」「サヤ管 詳細図」→ サヤ管
+  //  - 長さ: 「L = 220」→「L=220」、「サヤ管(L=140)」→「サヤ管 L=140」
+  function canonSaya(s) {
+    var p = /^(?:P-?\s*[φΦ]?|[φΦ])\s*([0-9.]+)\s*[φΦ]?\s*[x×]\s*([0-9.]+)$/.exec(s);
+    if (p && /[φΦ]/.test(s)) return 'P-' + p[1] + 'φx' + p[2];
+    s = s.replace(/^L\s*=\s*([0-9.]+)$/, 'L=$1');
+    if (!/^(?:サヤ|さや)[管菅]/.test(s)) return s;
+    s = s.replace(/^(?:サヤ|さや)[管菅]/, 'サヤ管').replace(/^サヤ管\s*詳細図?$/, 'サヤ管');
+    return s.replace(/^サヤ管\s*[(]\s*L\s*=\s*([0-9.]+)\s*[)]$/, 'サヤ管 L=$1').replace(/L\s*=\s*([0-9.]+)$/, 'L=$1');
+  }
   function parse(buf) {
     buf = extractContents(buf);
     var u8 = new Uint8Array(buf), dv = new DataView(buf), n = u8.length;
@@ -105,7 +118,7 @@
     cands.forEach(function (r) { if (r.id in bodyById) { r.text = bodyById[r.id]; texts.push(r); } });
     texts = texts.filter(function (t) { return t.text && t.text.trim() !== ''; });
     // 文字は全角・半角を区別しない(ＰＬ－９ も PL-9)。読んだ文字はすべて半角にそろえてから判別・出力する(NFKC。2026-11-19 ユーザー指示)
-    texts.forEach(function (t) { t.text = t.text.normalize('NFKC').trim(); });
+    texts.forEach(function (t) { t.text = canonSaya(t.text.normalize('NFKC').trim()); });
     // 同じ文字・同じ位置の重複を除く
     var seen = {};
     texts = texts.filter(function (t) { var k = t.text + '@' + Math.round(t.x) + ',' + Math.round(t.y); if (seen[k]) return false; seen[k] = 1; return true; });
@@ -1726,18 +1739,20 @@
     //  - 本数: 図の中のサヤ管のレイヤで、外径だけ離れた長さの同じ平行な2本の線(1本の管)の数(数えるのは下の views の中で)
     var saya = null;
     (function () {
-      // 名前は「サヤ管」。無ければ「さや管」(EA1-3B-03。管の表記は名前のすぐ下)も(2026-11-20 ユーザー指示「さや管は拾えない？」)
-      // 先に: サヤ管のレイヤの「サヤ管」で、上(100〜2600)に管の表記があるもの = 詳細図の名前(2026-12-10、桜島 3G-08: 詳細図の「サヤ管」の左に
-      // 「DK1 SEC」があり断面の文字と判定され、立面図の凡例「サヤ管 <TS140>」を名前にして管の表記が見つからず、サヤ管を拾えていなかった)
-      var title = T.filter(function (t) { return t.text === 'サヤ管' && !isLeft(t) && t.lay > 0 && /サヤ管/.test(P.layers[t.lay - 1] || '') && T.some(function (u) { return /^P-([0-9.]+)φ?x([0-9.]+)$/.test(u.text) && u.y - t.y > 100 && u.y - t.y < 2600 && Math.abs(u.x - t.x) < 1900; }); })[0];
-      // 次に: サヤ管のレイヤが無い図面で、上(100〜2600)に管の表記がある「サヤ管」(2026-12-15 ユーザー指摘「-4 図全てさや管漏れてない？」、26-14 N3B-04:
-      // 立面図の書き込み「サヤ管」は図の中(isLeft)、詳細図の名前は右下の「サヤ管」で、すぐ下の a断面の中と判定されて除外になっていた)
-      if (!title) title = T.filter(function (t) { return t.text === 'サヤ管' && !isLeft(t) && T.some(function (u) { return /^P-([0-9.]+)φ?x([0-9.]+)$/.test(u.text) && u.y - t.y > 100 && u.y - t.y < 2600 && Math.abs(u.x - t.x) < 1900; }); })[0];
-      if (!title) title = T.filter(function (t) { return t.text === 'サヤ管' && !isLeft(t) && !sectionOf(t, titles); })[0];
-      var below = false;
-      if (!title) { title = T.filter(function (t) { return /^(さや管|サヤ管|サヤ菅)$/.test(t.text) && !isLeft(t) && !sectionOf(t, titles); })[0]; below = true; }
-      // 図の右に断面図が無く、図の範囲が右端まで広がって詳細図も図の中になる図面(2026-11-21、EA1-RG-05): 名前のすぐ下(400以内)に管の表記がある「サヤ管」
-      if (!title) title = T.filter(function (t) { return /^(さや管|サヤ管|サヤ菅)$/.test(t.text) && !sectionOf(t, titles) && T.some(function (u) { return /^P-([0-9.]+)φ?x([0-9.]+)$/.test(u.text) && t.y - u.y > 0 && t.y - u.y < 400 && Math.abs(u.x - t.x) < 1900; }); })[0];
+      // 詳細図の名前(2026-12-15 まとめ直し。図面ごとに足した6つの探し方(3G-08・N3B-04・EA1-3B-03・EA1-3G-05・EA1-RG-05 など)を1つにした。書き方の揺れは canonSaya でそろえてある):
+      // 「サヤ管」の上(100〜2600)か、すぐ下(400以内)に管の表記(P-外径φx肉厚。横1900以内)があるもの。
+      // いくつかあれば、図の外(詳細図は図の右)のもの → サヤ管のレイヤのもの → 断面の外のもの → 管の表記が近いもの の順
+      var RE_PIPE = /^P-([0-9.]+)φ?x([0-9.]+)$/;
+      var pipeOf = function (t) {
+        var near = function (dn) { return T.filter(function (u) { if (!RE_PIPE.test(u.text) || Math.abs(u.x - t.x) >= 1900) return false; var dy = u.y - t.y; return dn ? dy < 0 && dy > -400 : dy > 100 && dy < 2600; }).sort(function (a, b) { return dist(a, t) - dist(b, t); })[0]; };
+        var up = near(false); if (up) return { p: up, below: false };
+        var dn = near(true); return dn ? { p: dn, below: true } : null;
+      };
+      var cands = T.filter(function (t) { return t.text === 'サヤ管'; }).map(function (t) {
+        var pp = pipeOf(t); if (!pp) return null;
+        return { t: t, pp: pp, k: [isLeft(t) ? 1 : 0, t.lay > 0 && /サヤ管/.test(P.layers[t.lay - 1] || '') ? 0 : 1, sectionOf(t, titles) ? 1 : 0, dist(pp.p, t)] };
+      }).filter(Boolean).sort(function (a, b) { for (var i = 0; i < 4; i++) if (a.k[i] !== b.k[i]) return a.k[i] - b.k[i]; return 0; });
+      var title = cands.length ? cands[0].t : null, below = cands.length ? cands[0].pp.below : false;
       // 管の表記が無く、立面図の「サヤ管 L=140」の書き込みだけの図面(2026-11-27 ユーザー指摘「N2G-17 さや管の漏れ」、26-14):
       // 長さ L の縦線の組で、外の2本の間(外径)と内側の線までの幅(肉厚)から P-外径φx肉厚 を読む(N2G-17: 60.5・3.2)
       if (!title) {
@@ -1758,11 +1773,7 @@
         saya = { size: 'P-' + found.od + 'φx' + found.t, od: found.od, len: ln, layers: [] };
         return;
       }
-      var pipe = T.filter(function (u) { return /^P-([0-9.]+)φ?x([0-9.]+)$/.test(u.text) && (below ? title.y - u.y > 0 && title.y - u.y < 400 : u.y - title.y > 100 && u.y - title.y < 2600) && Math.abs(u.x - title.x) < 1900; })
-        .sort(function (a, b) { return dist(a, title) - dist(b, title); })[0];
-      // 「サヤ管」(カタカナ)でも管の表記が名前のすぐ下の図面がある(2026-11-20 ユーザー指摘「さや管漏れ」、EA1-3G-05)
-      if (!pipe && !below) { below = true; pipe = T.filter(function (u) { return /^P-([0-9.]+)φ?x([0-9.]+)$/.test(u.text) && title.y - u.y > 0 && title.y - u.y < 400 && Math.abs(u.x - title.x) < 1900; }).sort(function (a, b) { return dist(a, title) - dist(b, title); })[0]; }
-      if (!pipe) return;
+      var pipe = cands[0].pp.p;
       var m = /^P-([0-9.]+)φ?x([0-9.]+)$/.exec(pipe.text);
       var len = null;
       var lt = T.filter(function (w) { return /^L=[0-9.]+$/.test(w.text) && dist(w, pipe) < 300; })[0];
@@ -2509,12 +2520,18 @@
           var seen2 = {};
           sl2 = sl2.filter(function (a) { var k = a.lo.concat(a.hi).map(function (x) { return x.toFixed(1); }).join(','); if (seen2[k]) return false; seen2[k] = 1; return true; });
           var gaps2 = [saya.od]; if (saya.t) gaps2.push(Math.round((saya.od - 2 * saya.t) * 10) / 10);
-          var byLen = {};
+          var byLen = {}, prs = [];
           sl2.forEach(function (a) {
-            if (!sl2.some(function (b2) { var dx = b2.lo[0] - a.lo[0]; return Math.abs(b2.n - a.n) < 0.6 && Math.abs(b2.lo[1] - a.lo[1]) < 3 && Math.abs((b2.hi[0] - a.hi[0]) - dx) < 0.6 && gaps2.some(function (g) { return Math.abs(dx - g) < 0.6; }); })) return;
+            var pb = sl2.filter(function (b2) { var dx = b2.lo[0] - a.lo[0]; return Math.abs(b2.n - a.n) < 0.6 && Math.abs(b2.lo[1] - a.lo[1]) < 3 && Math.abs((b2.hi[0] - a.hi[0]) - dx) < 0.6 && gaps2.some(function (g) { return Math.abs(dx - g) < 0.6; }); })[0];
+            if (!pb) return;
             var ln = Math.round(a.n * 10) / 10;
             if (T.some(function (u) { return u.text === 'L=' + ln && T.some(function (w) { return (RE_SHAPE.test(w.text) || RE_CHAN.test(w.text)) && dist(w, u) < 600; }); })) return;   // 形鋼の「L=354」(上と同じ。26-14 N2B-16 N2)
-            byLen[ln] = (byLen[ln] || 0) + 1;
+            prs.push({ x0: a.lo[0], x1: pb.lo[0], y: a.lo[1], n: a.n, ln: ln });
+          });
+          // 外径の2本の内側に内径の2本も描かれた管(4本の線)は1本(2026-12-15、凡例の「TS140」がかっこ無しだと長さを絵で測り、6本を12本と数えていた)
+          prs.forEach(function (q) {
+            if (prs.some(function (o) { return o !== q && o.x1 - o.x0 > q.x1 - q.x0 + 1 && o.x0 < q.x0 && o.x1 > q.x1 && Math.abs(o.y - q.y) < 3 && Math.abs(o.n - q.n) < 0.6; })) return;
+            byLen[q.ln] = (byLen[q.ln] || 0) + 1;
           });
           var lens2 = Object.keys(byLen), note2 = lens2.length > 1 ? 'サヤ管・要確認(長さ)' : 'サヤ管';
           lens2.forEach(function (ln) { add(saya.size, parseFloat(ln), byLen[ln], note2); sayaCounted = true; });
