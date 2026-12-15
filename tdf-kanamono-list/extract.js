@@ -573,11 +573,11 @@
         if (bx) o.xbox = bx;
       }
     });
-    // 板の表記と符号の間(表記の下・符号の上、横は2つの間±200)に「捨てPL」とだけ書かれていれば備考 捨てPL
+    // 板の表記と同じ引出線の文字のまとまり(sameTextGroup)に「捨てPL」とだけ書かれていれば備考 捨てPL
     // (2026-11-30 ユーザー指示、26-14 N2B-07 の A〜E断面「PL-12x140x200 / 捨てPL / ABR3」)
     out.forEach(function (o) {
       if (o.note) return;
-      if (texts.some(function (u) { return u.text === '捨てPL' && u.y < o.sy && u.y > o.y && u.x > Math.min(o.x, o.sx) - 200 && u.x < Math.max(o.x, o.sx) + 200; })) o.note = '捨てPL';
+      if (allLines && texts.some(function (u) { return u.text === '捨てPL' && sameTextGroup(allLines, { x: o.sx, y: o.sy }, u); })) o.note = '捨てPL';
     });
     // 符号の無い「サイドPL-25」(端部の板。図面の符号の書き忘れ): 同じ図面のもう一方の端部の同じサイズのサイドPL の符号がただ1つなら、その符号で4枚
     // (2026-12-14 ユーザー指摘「再度PL-25の右端部がマークが漏れている」、26-14 N3G-16: 左端は「サイドPL-25 <AGSA4>」、右端は「サイドPL-25」だけ)
@@ -648,6 +648,17 @@
     return null;
   }
   function lenVal(u) { return parseFloat(RE_LEN.exec(u.text)[1]); }
+  // 同じ引出線の文字のまとまり(2026-12-15 まとめ直し。表記のそばの言葉〈下がり止め・捨てPL・袖壁取合・ALC下地・…下地・デッキ受け〉を備考にする決まりに使う):
+  // ① 縦に重ねて書いた(横50以内・上下150以内) ② 同じ下線の上に書いた ③ 片方の下線のすぐ下(215以内。正しい組は最大188、別の表記の言葉は242)にもう片方が書いてある
+  // (測った位置: 下がり止め 表記の真上108・同じ点、捨てPL 表記の下線の下122、袖壁取合・ALC下地 同じ下線、間仕切り下地 言葉の下線の下に形鋼の表記)
+  function sameTextGroup(LN, a, b) {
+    if (Math.abs(a.x - b.x) <= 50 && Math.abs(a.y - b.y) <= 150) return true;
+    var ul = function (t) { return LN.filter(function (l) { return Math.abs(l[1] - l[3]) < 0.5 && Math.abs(l[0] - l[2]) >= 100 && t.y - l[1] >= -2 && t.y - l[1] <= 40 && Math.min(l[0], l[2]) <= t.x + 50 && Math.max(l[0], l[2]) >= t.x - 50; }); };
+    var ua = ul(a), ub = ul(b);
+    if (ua.some(function (l) { return ub.some(function (m) { return Math.abs(l[1] - m[1]) < 0.5 && Math.min(l[0], l[2]) <= Math.max(m[0], m[2]) + 1 && Math.min(m[0], m[2]) <= Math.max(l[0], l[2]) + 1; }); })) return true;
+    var hang = function (us, q) { return us.some(function (l) { var d = l[1] - q.y; return d > 0 && d < 215 && q.x >= Math.min(l[0], l[2]) - 100 && q.x <= Math.max(l[0], l[2]) + 100; }); };
+    return hang(ua, b) || hang(ub, a);
+  }
 
   function extract(buf, fileName, attach) {
     var P = parse(buf);
@@ -2818,10 +2829,10 @@
             .sort(function (a, b) { return Math.abs(a.x - lb.sx) - Math.abs(b.x - lb.sx); })[0];
           if (fl) nt = secInfo[fl.text].title.sub;
         }
-        // 板の表記のすぐ上(150以内)に「下がり止め」があれば備考に(2026-12-11 ユーザー回答「O-K15 の備考は下がり止め」、桜島 4G-17: 「下がり止め / PL-16」の表記)
-        if (!nt && T.some(function (u) { return u.text === '下がり止め' && Math.abs(u.x - lb.sx) < 300 && u.y - lb.sy > 0 && u.y - lb.sy < 150; })) nt = '下がり止め';
-        // 「PL-12x300x293 袖壁取合」の表記の右(1000以内・同じ高さ)の「袖壁取合」は備考に(2026-12-14 ユーザー回答「N2G-22 にそろえる」、26-14 N3G-24 の <AGASD3>)
-        if (!nt && m3 && T.some(function (u) { return u.text === '袖壁取合' && Math.abs(u.y - lb.sy) < 30 && u.x > lb.sx && u.x - lb.sx < 1000; })) nt = '袖壁取合';
+        // 板の表記と同じ引出線の文字のまとまり(sameTextGroup)に「下がり止め」があれば備考に(2026-12-11 ユーザー回答「O-K15 の備考は下がり止め」、桜島 4G-17: 「下がり止め / PL-16」の表記)
+        if (!nt && T.some(function (u) { return u.text === '下がり止め' && sameTextGroup(L, { x: lb.sx, y: lb.sy }, u); })) nt = '下がり止め';
+        // 「PL-12x300x293 袖壁取合」の表記と同じ引出線の文字のまとまり(sameTextGroup)の「袖壁取合」は備考に(2026-12-14 ユーザー回答「N2G-22 にそろえる」、26-14 N3G-24 の <AGASD3>)
+        if (!nt && m3 && T.some(function (u) { return u.text === '袖壁取合' && sameTextGroup(L, { x: lb.sx, y: lb.sy }, u); })) nt = '袖壁取合';
         add(lb.size, lb.mark, c, nt);
       });   // lb.note = 継手・マーク漏れ(2026-11-27)
 
@@ -4794,8 +4805,7 @@
           if (!sz) return;
           var note = T.find(function (u) {
             if (!RE_NOTE.test(u.text)) return false;
-            if (dist(u, sz) <= 250) return true;
-            return line && Math.abs(u.y - line[1]) < 80 && u.x >= Math.min(line[0], line[2]) - 150 && u.x <= Math.max(line[0], line[2]) + 150;
+            return sameTextGroup(L, sz, u);
           });
           // 「止水PL-6」と書かれた表記のそば(800以内。N1C-15 は約720)のマークは 止水PL(2026-11-27、N1C-15 の <ACAR29M>。英字 ACAR でも ALC下地 にしない)
           if (!note) note = T.find(function (u) { return /^止水PL/.test(u.text) && dist(u, sz) <= 800; });
@@ -5029,13 +5039,13 @@
         out.push({ size: size, name: mk, n: n, note: notes.join('・') });
       });
       // 形鋼の表記のそばに長さ「L=250」があるもの(2026-11-27、N1C-11 F断面「L=250 L-75x75x6」「L=210 L-150x90x9」、N1C-12・13「C-100x50x20x3.2 L=500 間仕切り下地」):
-      // 表記1つ = 1本、長さ = L= の数字。L= は表記の左(同じ高さ・800以内)か真下(200以内)。備考 = 表記のそばの「…下地」「デッキ受け」、
+      // 表記1つ = 1本、長さ = L= の数字。L= は表記の左(同じ高さ・800以内)か真下(200以内)。備考 = 表記と同じ引出線の文字のまとまり(sameTextGroup)の「…下地」「デッキ受け」、
       // 無ければ表記の断面の副題、それも無ければ同じ形鋼の表記のそば(700以内。N1C-11 の X-X は 627)の「デッキ受け」・副題「デッキ受け」の断面に同じ形鋼があれば デッキ受け
       var lEqDone = {};
       T.filter(function (t) { return RE_SHAPE.test(t.text) || /^\[-[0-9]/.test(t.text); }).forEach(function (t) {
         var lq = lenLabelOf(T, t);
         if (!lq) return;
-        var nt = T.find(function (u) { return /(下地|^デッキ受け)$/.test(u.text) && Math.abs(u.y - t.y) < 60 && Math.abs(u.x - t.x) < 400; });
+        var nt = T.find(function (u) { return /(下地|^デッキ受け)$/.test(u.text) && sameTextGroup(L, t, u); });
         var note = nt ? nt.text : '';
         if (!note) { var sl = (sectionOf(t, titles) || {}).letter; note = (sl && secInfo[sl] && secInfo[sl].title.sub) || ''; }
         if (!note && (T.some(function (o) { return o.text === t.text && T.some(function (u) { return /^デッキ受け/.test(u.text) && dist(u, o) <= 700; }); }) ||
