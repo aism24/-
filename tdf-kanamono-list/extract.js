@@ -3223,6 +3223,19 @@
         var hs = hlines.filter(function (l) { return Math.abs(l.y - h0.y) < 1 && inView(v, { x: (l.x0 + l.x1) / 2, y: l.y }); });
         var h = { y: h0.y, x0: Math.min.apply(null, hs.map(function (l) { return l.x0; })), x1: Math.max.apply(null, hs.map(function (l) { return l.x1; })) };
         if (h.x1 - h.x0 < 1000) return 0;
+        // 書き込みの下の線(引出線)だけが寸法の線と別のレイヤで、寸法の線の端につながっているときは、引出線の部分を外す
+        // (2026-12-15 ユーザー指摘「a断面は2か所」、26-14 N3B-26: Joint のレイヤの寸法の線 315.5・600・140 の右端〈梁の端〉から、レイヤ無しの引出線が「ALC下地」まで伸び、
+        //  梁の端の縦線も場所と数えて 3 にしていた)
+        var segs = L.filter(function (l) { return Math.abs(l[1] - l[3]) < 0.5 && Math.abs(l[1] - h.y) < 1 && Math.max(l[0], l[2]) > h.x0 - 1 && Math.min(l[0], l[2]) < h.x1 + 1; });
+        var ls = segs.filter(function (l) { return Math.min(l[0], l[2]) <= lt.x + 1 && Math.max(l[0], l[2]) >= lt.x - 1; });
+        if (ls.length === 1) {
+          var rest = segs.filter(function (l) { return l !== ls[0]; });
+          if (rest.length && rest.every(function (l) { return l[4] === rest[0][4]; }) && rest[0][4] !== ls[0][4]) {
+            var lx0 = Math.min(ls[0][0], ls[0][2]), lx1 = Math.max(ls[0][0], ls[0][2]);
+            if (Math.abs(lx0 - Math.max.apply(null, rest.map(function (l) { return Math.max(l[0], l[2]); }))) < 1) h.x1 = lx0;
+            else if (Math.abs(lx1 - Math.min.apply(null, rest.map(function (l) { return Math.min(l[0], l[2]); }))) < 1) h.x0 = lx1;
+          }
+        }
         var xs = {};
         L.forEach(function (l) {
           if (Math.abs(l[0] - l[2]) > 0.5 || Math.abs(l[1] - l[3]) < 100) return;
