@@ -1375,13 +1375,16 @@
     });
     // 断面図の中の、板の表記と組にならなかった符号は、同じ符号がほかで組になっていればそのサイズで1枚(2026-11-21 ユーザー確認、WB3-3G-12:
     // G断面は「BH-250x250x12x12 / MGR166」、H断面は「PL-12 / MGR166」→ G にも PL-12 MGR166 1枚)
+    // 部材のサイズ(BH-250 など)の下に並ぶ符号(下450以内・横400以内。2026-12-15 まとめ直し。断面図 250・400 と立面図 450・300 を1つに。
+    // WB3-3G-12 の実測: MGR166 は 右235・下189、MGR165 は 右4・下228、MGR163K は 右47・下373。外にある別の符号 MG93 は 左488・下427)
+    var markUnder = function (u, t) { return u.y - t.y > 0 && u.y - t.y < 450 && Math.abs(t.x - u.x) < 400; };
     var knownSize = {};
     labels.forEach(function (lb) { if (!(lb.mark in knownSize)) knownSize[lb.mark] = lb.size; });
     T.forEach(function (t) {
       if (!RE_MARK.test(t.text) || RE_NOT_MARK.test(t.text) || !(t.text in knownSize) || isLeft(t)) return;
       if (labels.some(function (lb) { return lb.mark === t.text && Math.abs(lb.x - t.x) < 1 && Math.abs(lb.y - t.y) < 1; })) return;
       // 符号のすぐ上に板ではない部材のサイズ(BH-250x250x12x12 など)が書いてあるものだけ(2G-01 の入れ子の断面の符号は除く)
-      if (!T.some(function (u) { return /^(BH|SH|H)-[0-9]/.test(u.text) && u.y - t.y > 0 && u.y - t.y < 250 && Math.abs(u.x - t.x) < 400; })) return;
+      if (!T.some(function (u) { return /^(BH|SH|H)-[0-9]/.test(u.text) && markUnder(u, t); })) return;
       var s2 = sectionOf(t, titles); if (!s2) return;
       var si2 = secInfo[s2.letter];
       if (si2.plates[t.text]) return;
@@ -1393,7 +1396,7 @@
     // 無ければ一緒に並ぶ符号のサイズ(MGR163K = PL-12 → MGR165 も PL-12)。1枚ずつ
     T.filter(function (u) { return /^(BH|SH|H)-[0-9]+$/.test(u.text) && isLeft(u); }).forEach(function (u) {
       var ms = T.filter(function (t) {
-        return RE_MARK.test(t.text) && !RE_NOT_MARK.test(t.text) && u.y - t.y > 0 && u.y - t.y < 450 && Math.abs(t.x - u.x) < 300 &&
+        return RE_MARK.test(t.text) && !RE_NOT_MARK.test(t.text) && markUnder(u, t) &&
           !labels.some(function (lb) { return lb.mark === t.text && Math.abs(lb.x - t.x) < 1 && Math.abs(lb.y - t.y) < 1; });
       });
       var sz0 = ms.map(function (t) { return knownSize[t.text]; }).filter(Boolean)[0];
@@ -1405,6 +1408,13 @@
     var usedAt = function (t) { return labels.some(function (lb) { return (Math.abs(lb.x - t.x) < 1 && Math.abs(lb.y - t.y) < 1) || (Math.abs(lb.sx - t.x) < 1 && Math.abs(lb.sy - t.y) < 1); }) ||
       elevLabels.some(function (lb) { return Math.abs(lb.x - t.x) < 1 && Math.abs(lb.y - t.y) < 1; }); };
     var pre = function (m) { return (/^[A-Z]+/.exec(m) || [''])[0]; };
+    // 組にならずに残った板の表記と符号が同じ数なら、左から順に組にする(2026-12-15 まとめ直し。下の2つの決まりで使う)
+    var pairInXOrder = function (a, b, sizeOf) {
+      if (!a.length || a.length !== b.length) return;
+      var bx = function (p, q) { return p.x - q.x; };
+      a = a.slice().sort(bx); b = b.slice().sort(bx);
+      a.forEach(function (s, i) { elevLabels.push({ size: sizeOf(s), mark: b[i].text, cnt: plateCount(s.text), x: b[i].x, y: b[i].y, sx: s.x, sy: s.y }); });
+    };
     var preKind = {};
     labels.forEach(function (lb) { var k = kindOf(lb.size); (preKind[pre(lb.mark)] = preKind[pre(lb.mark)] || {})[k] = 1; });
     ['GPL', 'PL'].forEach(function (kind) {
@@ -1413,17 +1423,16 @@
         if (!RE_MARK.test(t.text) || RE_NOT_MARK.test(t.text) || usedAt(t) || t.text in knownSize) return false;
         var pk = preKind[pre(t.text)]; return pk && pk[kind] && Object.keys(pk).length === 1;
       });
-      if (sz1.length !== 1 || mk1.length !== 1 || !isLeft(mk1[0])) return;
-      elevLabels.push({ size: plateSize(sz1[0].text), mark: mk1[0].text, cnt: plateCount(sz1[0].text), x: mk1[0].x, y: mk1[0].y, sx: sz1[0].x, sy: sz1[0].y });
+      if (sz1.length !== 1 || mk1.length !== 1 || !isLeft(mk1[0])) return;   // 符号のサイズが分からないので1つずつ残ったときだけ(2つ以上にすると 2G-01・3G-15・3G-17・4G-15・5G-15 で別の決まりの符号を取ってしまう)
+      pairInXOrder(sz1, mk1, function (s) { return plateSize(s.text); });
     });
     // 図の中で組にならずに残った板の表記と、ほかで同じサイズの組になった符号(2026-11-23 ユーザー指摘「NNGN2が1枚不足」、EA2-3G-14:
     // 4枚目の「PL-9x200」の符号 NNGN2 だけ梁の右端(表記から約1100)に書かれていた)。残った表記と残った符号が同じ数のときだけ、x の順に組にする
     Object.keys(knownSize).forEach(function (mk) {
       var sz = knownSize[mk];
       var a = T.filter(function (t) { return RE_PLATE.test(t.text) && plateSize(t.text) === sz && !usedAt(t) && isLeft(t); }).sort(function (p, q) { return p.x - q.x; });
-      var b = T.filter(function (t) { return t.text === mk && !usedAt(t) && isLeft(t); }).sort(function (p, q) { return p.x - q.x; });
-      if (!a.length || a.length !== b.length) return;
-      a.forEach(function (s, i) { elevLabels.push({ size: sz, mark: mk, cnt: plateCount(s.text), x: b[i].x, y: b[i].y, sx: s.x, sy: s.y }); });
+      var b = T.filter(function (t) { return t.text === mk && !usedAt(t) && isLeft(t); });
+      pairInXOrder(a, b, function () { return sz; });
     });
     // 2026-12-09 ユーザー指摘(桜島 3G-17。立面図・平面図の中の板で漏れていたもの):
     // ① デッキ受け: 右端の「デッキ受け / PL-9」の寸法の段の、寸法の数字のすぐ上下(300以内)の符号(OGDK35・OGDK36・OGDK51)。1つ1枚・備考 デッキ受け。
