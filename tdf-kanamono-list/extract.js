@@ -483,6 +483,23 @@
       });
       if (fix.length) { var keep = pairs.filter(function (p) { return bySz.get(p.s) === p; }); pairs.length = 0; keep.forEach(function (p) { pairs.push(p); }); }
     })();
+    // 2つの組の相手を入れ替えると近さの合計が短くなるなら入れ替える(2026-12-15 ユーザー指摘「A断面の ABE4 は GPL-16」、26-14 N3B-31:
+    // 近い順だと ABE4 が上の「PL-16」の線の端(181)に取られ、PL-16 の上の ABR34 が GPL-16(403)へ回っていた。入れ替えると 584 → 496)
+    (function () {
+      var hd = function (t) { return (/^[A-Z]{1,2}/.exec(t) || [''])[0]; };
+      var cho = [], cs = new Set(), cm = new Set();
+      pairs.forEach(function (p) { if (cs.has(p.s) || cm.has(p.m)) return; cs.add(p.s); cm.add(p.m); cho.push(p); });
+      var find = function (s, m) { return pairs.filter(function (q) { return q.s === s && q.m === m; })[0]; };
+      var sw = 0;
+      for (var i = 0; i < cho.length; i++) for (var j = i + 1; j < cho.length; j++) {
+        var a = cho[i], b = cho[j];
+        if (hd(a.m.text) !== hd(b.m.text)) continue;
+        var a2 = find(a.s, b.m), b2 = find(b.s, a.m);
+        if (!a2 || !b2 || a2.d + b2.d >= a.d + b.d) continue;
+        cho[i] = a2; cho[j] = b2; sw++;
+      }
+      if (sw) { pairs.length = 0; cho.forEach(function (p) { pairs.push(p); }); }
+    })();
     pairs.forEach(function (p) {
       if (us.has(p.s) || um.has(p.m)) return;
       us.add(p.s); um.add(p.m);
