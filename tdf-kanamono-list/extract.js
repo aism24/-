@@ -1245,7 +1245,11 @@
         var cxOf = function (q) { return (q.x + q.sx) / 2; };
         var scoreOf = function (q) { return (lb.y - q.y) + 2 * Math.abs(lb.x + 18 * lb.mark.length - cxOf(q)); };   // sectionOf と同じ近さ
         var nearer = st && st !== s && Math.abs(tips[0].x - cxOf(st)) + 300 < Math.abs(tips[0].x - cxOf(s)) && (sectionOf({ x: lb.x, y: lb.y, text: lb.mark }, titles) === st || scoreOf(st) - scoreOf(s) < 100);   // 符号の文字も引出線の先の断面に近いとき(ほぼ同じ近さ〈差100未満。N2G-16 の AGAR39M は差127で変えない〉も。2026-12-11 ユーザー回答「OGAR83 は3枚」、桜島 4G-13: D断面の「(テマエ側) / OGAR83」は E断面の見出しに 60 だけ近い)
-        if (!far && !(st && tips[0].y < s.y) && !nearer) return;
+        // 引出線の先が符号の断面の見出しから横にとても遠く(2500より。1500 だと確認済みの7図面が変わった)、別の断面の見出しにずっと近いときも、符号の文字の近さによらず引出線の先の断面
+        // (2026-12-15 ユーザー指摘「A断面のAB29がB断面で拾われてしまう」、26-14 N3B-12: 「GPL-9 / AB29」の符号は B断面の見出しに近いが、引出線は約1350左の A断面の図の板を指す。
+        //  先は B断面の見出しから横に約2800)
+        var tipFar = st && st !== s && Math.abs(tips[0].x - cxOf(st)) + 300 < Math.abs(tips[0].x - cxOf(s)) && Math.abs(tips[0].x - cxOf(s)) > 2500;
+        if (!far && !(st && tips[0].y < s.y) && !nearer && !tipFar) return;
         if (st && st !== s && /^[A-Za-z]$/.test(st.letter) && /^[A-Za-z]$/.test(s.letter)) s = st;
       })();
       var si = secInfo[s.letter];
