@@ -3413,6 +3413,9 @@
             if (lgsLay && !vlines.some(function (l) { return l.lay === lgsLay && inView(v, { x: l.x, y: (l.y0 + l.y1) / 2 }); })) lgsLay = 0;
             var lens0 = si.dims.slice();
             if (lgsLay) (si.dimT2 || []).forEach(function (d) { var x = parseFloat(d.text); if (x < 100 && lens0.indexOf(x) < 0) lens0.push(x); });
+            // C の長さが100未満(梁幅 99)のときも長さの候補に入れる。C そのものの大きさの数字(100・50・20)は除く
+            // (2026-12-15 ユーザー指摘「抽出漏れ」、26-14 N3B-33: a断面〈間仕切り下地〉の C-100x50x20x3.2 の長さ 99。平面図の長さ99の線の組5つ)
+            else if (shape.charAt(0) === 'C') (si.dimT2 || []).forEach(function (d) { var x = parseFloat(d.text); if (x < 100 && Number.isInteger(x) && secSz.indexOf(x) < 0 && lens0.indexOf(x) < 0) lens0.push(x); });
             if (!noFlagHere) lens0.forEach(function (len) {
               if (shape.charAt(0) === '[' && secSz.indexOf(len) >= 0) return;
               // 同じ形鋼・同じ長さをほかの断面ですでに平面図で数えていれば、この断面も数え済み(WB1-3G-06 の さ・す の [-100x50x5x7.5 295)
