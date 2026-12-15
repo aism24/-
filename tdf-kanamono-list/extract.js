@@ -4111,12 +4111,57 @@
       Object.keys(secInfo).forEach(function (k) {
         var si = secInfo[k], fl = flagsBySec[k]; if (!fl || !(fl.matched.length + fl.unmatched)) return;
         T.forEach(function (t) {
-          if (!/^PL-[0-9.]+x[0-9.]+x[0-9.]+$/.test(t.text) || (sectionOf(t, titles) || {}).letter !== k) return;
-          if (!T.some(function (u) { return u.text === '捨てPL' && u.y - t.y > 100 && u.y - t.y < 300 && Math.abs(u.x - t.x) < 400; })) return;
+          if (!/^PL-[0-9.]+x[0-9.]+x[0-9.]+$/.test(t.text)) return;
+          var sp0 = T.find(function (u) { return u.text === '捨てPL' && u.y - t.y > 100 && u.y - t.y < 300 && Math.abs(u.x - t.x) < 400; });
+          // 「捨てPL」が引出線の上の左に離れて書かれ、表記はその引出線の右の端(2026-12-15、26-14 N3B-16 a・f断面: 左上 約680)。断面は「捨てPL」の位置で決める
+          // (f断面の表記は右の g断面の見出しにも近い)
+          var sp1 = !sp0 && T.find(function (u) {
+            if (u.text !== '捨てPL' || u.y - t.y <= 100 || u.y - t.y >= 300 || t.x - u.x <= 0 || t.x - u.x >= 900) return false;
+            return L.some(function (l) { return Math.abs(l[1] - l[3]) < 0.5 && l[1] < u.y && l[1] >= t.y - 20 && Math.min(l[0], l[2]) <= u.x + 50 && Math.max(l[0], l[2]) >= t.x - 50; });
+          });
+          if (!sp0 && !sp1) return;
+          // 表記の下に符号があるもの(N2B-16・N2B-21 の「PL-12×50×100 (下フランジ上端取付) / ABR21」)は、符号の付いた板として別に拾っている
+          if (sp1 && T.some(function (u) { return RE_MARK.test(u.text) && !RE_NOT_MARK.test(u.text) && !RE_PLATE.test(u.text) && t.y - u.y > 100 && t.y - u.y < 350 && u.x - t.x > -600 && u.x - t.x < 200; })) return;
+          if ((sectionOf(sp1 || t, titles) || {}).letter !== k) return;
           if (T.some(function (u) { return RE_MARK.test(u.text) && !RE_NOT_MARK.test(u.text) && !RE_PLATE.test(u.text) && dist(u, t) < 420; })) return;
           if (items[t.text + '|']) return;
           var n = 0;
           si.shapes.forEach(function (sh) { Object.keys(items).forEach(function (q) { if (items[q].size === sh) n += items[q].n; }); });
+          // 間仕切用捨てPL の断面(2026-12-15 ユーザー指摘「a,f断面の捨てPLが漏れてる それぞれ4枚」、26-14 N3B-16): 形鋼が無いとき、数は立面図の
+          //  ① 板の印(幅 = 表記の幅 ±5 の縦2本と、その中の斜めの線2本以上の箱。N1: 間仕切り下地の線の 1625・2325・3065・3765 の4か所。4165・4565 は C-100 の印で箱なし)の数
+          //  ② 無ければ、断面の副題(間仕切用捨てPL)の書き込みから伸びる寸法の線に立つ縦線の数(N2: 1625・2325・3065・3765 の4本)
+          //  ③ どちらも無ければ旗の数(今まで)
+          if (!n && /捨てPL/.test(si.title.sub || '')) {
+            var pw5 = parseFloat(/^PL-[0-9.]+x([0-9.]+)x/.exec(t.text)[1]);
+            var bv = L.filter(function (l) { var h0 = Math.abs(l[1] - l[3]); return Math.abs(l[0] - l[2]) < 0.5 && h0 > 80 && h0 < 200 && inView(v, { x: l[0], y: (l[1] + l[3]) / 2 }) && !sectionOf({ x: l[0], y: (l[1] + l[3]) / 2, text: '' }, titles); });
+            var nBox = 0;
+            bv.forEach(function (a) {
+              var y0 = Math.min(a[1], a[3]), y1 = Math.max(a[1], a[3]);
+              var b2 = bv.find(function (q) { return q !== a && Math.abs(q[0] - a[0] - pw5) < 5 && Math.abs(Math.min(q[1], q[3]) - y0) < 1 && Math.abs(Math.max(q[1], q[3]) - y1) < 1; });
+              if (!b2) return;
+              var nd = L.filter(function (l) { return Math.abs(l[0] - l[2]) > 10 && Math.abs(l[1] - l[3]) > 10 && Math.min(l[0], l[2]) >= a[0] - 1 && Math.max(l[0], l[2]) <= b2[0] + 1 && Math.min(l[1], l[3]) >= y0 - 1 && Math.max(l[1], l[3]) <= y1 + 1; }).length;
+              if (nd >= 3) nBox++;
+            });
+            if (nBox) n = nBox;
+            else {
+              var lab5 = T.find(function (u) { return u.text === si.title.sub && inView(v, u) && !sectionOf(u, titles); });
+              var hl5 = lab5 && L.filter(function (l) { return Math.abs(l[1] - l[3]) < 0.5 && lab5.y - l[1] >= -5 && lab5.y - l[1] <= 120 && Math.max(l[0], l[2]) > lab5.x; })
+                .sort(function (p, q) { return (lab5.y - p[1]) - (lab5.y - q[1]); })[0];
+              if (hl5) {
+                var hy5 = hl5[1], hx0 = Math.min(hl5[0], hl5[2]), hx1 = Math.max(hl5[0], hl5[2]), grown5 = true;
+                while (grown5) { grown5 = false; L.forEach(function (l) { if (Math.abs(l[1] - hy5) > 0.5 || Math.abs(l[3] - hy5) > 0.5) return; var p0 = Math.min(l[0], l[2]), p1 = Math.max(l[0], l[2]); if (p1 < hx0 - 1 || p0 > hx1 + 1 || (p0 >= hx0 && p1 <= hx1)) return; hx0 = Math.min(hx0, p0); hx1 = Math.max(hx1, p1); grown5 = true; }); }
+                var xs5 = {};
+                L.forEach(function (l) {
+                  if (Math.abs(l[0] - l[2]) > 0.5 || l[0] <= hx0 + 1 || l[0] >= hx1 - 1 || Math.max(l[1], l[3]) < hy5 - 1 || Math.min(l[1], l[3]) > hy5 + 1 || Math.abs(l[1] - l[3]) < 100) return;
+                  // 縦線のもう一方の端に累加寸法の数字(1625 など)があるものだけ(梁の端・柱の線は除く)
+                  var ey = Math.abs(l[1] - hy5) < 1 ? l[3] : l[1];
+                  if (!T.some(function (u) { return /^[0-9.]+$/.test(u.text) && Math.abs(u.x - l[0]) < 5 && Math.abs(u.y - ey) < 60; })) return;
+                  xs5[Math.round(l[0])] = 1;
+                });
+                if (Object.keys(xs5).length) n = Object.keys(xs5).length;
+              }
+            }
+          }
           if (!n) n = fl.matched.length + fl.unmatched;
           var fbt = T.some(function (u) { return u.text === 'FB対応' && u.x > t.x && u.x - t.x < 800 && Math.abs(u.y - t.y) < 300; });
           add(t.text, '', n, fbt ? '捨てPL・FB対応' : '捨てPL');
@@ -4442,12 +4487,29 @@
       })();
       // 敷居受材(EBS150)の取付の断面(断面図に「EBS150面」。c・d断面の GPL-6 <ABE10A>)の板は、立面図の EBS150 の継手(EP100 の書き込み)の場所の数
       // (2026-12-01 ユーザー回答「d断面も立面図から解析して2か所の2枚」、26-14 N2B-16: N2 は旗 d が1つでも継手は 1995・3595 の2か所)
+      // 継手ごとに別の断面があるとき(2026-12-15 ユーザー指摘「b,d断面は1か所しかないのにそれぞれ3枚」、26-14 N3B-16 N1: 左の継手が b断面・右の継手が d断面〈どちらも EBS150面〉):
+      // それぞれの継手を一番近い旗の断面に分け、その断面の継手の数にする。継手は300以内を1か所に(N3B-16 は同じ継手の上下に EP100 が書かれる)
+      var ebsSecs = Object.keys(secInfo).filter(function (k) {
+        var fl = flagsBySec[k]; if (!fl || !(fl.matched.length + fl.unmatched)) return false;
+        return T.some(function (u) { return /^[A-Z]+[0-9]+面$/.test(u.text) && (sectionOf(u, titles) || {}).letter === k; });
+      });
+      var ebsJ = [];
+      T.forEach(function (u) { if (/^E?S?P[0-9]+$/.test(u.text) && inView(v, u) && !sectionOf(u, titles) && !ebsJ.some(function (x) { return Math.abs(x - u.x) < 300; })) ebsJ.push(u.x); });
+      var ebsFx = function (k) { return T.filter(function (f) { return f.text === k && inView(v, f) && !sectionOf(f, titles); }).map(function (f) { var fx = flagLineX(f); return fx === null ? f.x : fx; }); };
       Object.keys(secInfo).forEach(function (k) {
         var si = secInfo[k], fl = flagsBySec[k]; if (!fl || !(fl.matched.length + fl.unmatched)) return;
-        if (!T.some(function (u) { return /^[A-Z]+[0-9]+面$/.test(u.text) && (sectionOf(u, titles) || {}).letter === k; })) return;
+        if (ebsSecs.indexOf(k) < 0) return;
         var xs = {};
         T.forEach(function (u) { if (/^E?S?P[0-9]+$/.test(u.text) && inView(v, u) && !sectionOf(u, titles)) xs[Math.round(u.x / 300)] = 1; });
-        var nj = Object.keys(xs).length; if (nj < 2) return;
+        var nj = Object.keys(xs).length;
+        if (ebsSecs.length >= 2) {
+          nj = ebsJ.filter(function (jx) {
+            var best = null, bd = Infinity;
+            ebsSecs.forEach(function (q) { ebsFx(q).forEach(function (fx) { var d0 = Math.abs(fx - jx); if (d0 < bd) { bd = d0; best = q; } }); });
+            return best === k;
+          }).length;
+        }
+        if (nj < 2) return;
         Object.keys(si.plates).forEach(function (m) {
           if (!/^[A-Z]/.test(m)) return;
           var pl = si.plates[m], it = items[pl.size + '|' + m];
