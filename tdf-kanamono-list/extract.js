@@ -3982,8 +3982,22 @@
       T.forEach(function (t) {
         if (!/^[0-9]+$/.test(t.text) || !T.some(function (u) { return u.text === 'DET' && Math.abs(u.y - t.y) < 20 && u.x > t.x && u.x - t.x < 400; })) return;
         var r = T.filter(function (u) { return /^※[A-Z]参照$/.test(u.text) && Math.abs(u.y - t.y) < 100 && u.x < t.x && t.x - u.x < 800; })[0];
+        // 「※A参照」が「1」の右上(高さの差250以内・横500以内)に書いてあるものも(2026-12-15 ユーザー指摘「ABGR7K(A詳細)の枚数漏れ」、26-14 N3B-04)
+        if (!r) r = T.filter(function (u) { return /^※[A-Z]参照$/.test(u.text) && u.y - t.y > 0 && u.y - t.y < 250 && Math.abs(u.x - t.x) < 500; })[0];
         if (r && !detTtl.some(function (d) { return d.text === r.text.slice(0, 2); })) { detTtl.push({ x: t.x, y: t.y, text: r.text.slice(0, 2) }); detAlias.push(r); }
       });
+      // 同じ見出し「※B DET」が2つあり、立面図に「※C参照」があるのに ※C DET が無いときは、下の方の見出しを ※C とみなす(2026-12-15、26-14 N3B-04:
+      // ※B参照・※C参照 の詳細図が両方「※B DET」と書いてある。上から順に、見出しの無い参照の文字を若い順に当てる)
+      (function () {
+        var refL = [], seen = {};
+        T.forEach(function (u) { var m = /^※([A-Z])参照$/.exec(u.text); if (m && refL.indexOf(m[1]) < 0) refL.push(m[1]); });
+        var free = refL.filter(function (c) { return !detTtl.some(function (d) { return d.text === '※' + c; }); }).sort();
+        detTtl.slice().sort(function (a, b) { return b.y - a.y || a.x - b.x; }).forEach(function (d) {
+          if (!/^※[A-Z]$/.test(d.text)) return;
+          if (seen[d.text] && free.length) { var i = detTtl.indexOf(d); detTtl[i] = { x: d.x, y: d.y, text: '※' + free.shift(), dup: d.text.slice(1) }; }
+          else seen[d.text] = true;
+        });
+      })();
       // 見出しが「1 DET」(番号だけ)で、立面図にも同じ番号「1」だけを書いた詳細図(2026-12-01 ユーザー回答「どちらも 1 DET で枚数を拾う」、26-14 N2B-06 N11・N12):
       // 数 = その製品の図の「1」(見出しと同じレイヤ。すぐ下(250以内)に ※A参照 があるものは除く)の数 × 詳細図の中の符号の数。符号の無い 1 DET(N2B-03・07)は何もしない
       T.forEach(function (t) {
@@ -3993,7 +4007,7 @@
       });
       var detRefs = T.filter(function (t) { return inView(v, t) && /^※[A-Z]参照$/.test(t.text) && detAlias.indexOf(t) < 0; });
       if (detTtl.length) {
-        var detWin = function (dt, u) { return RE_MARK.test(u.text) && !RE_NOT_MARK.test(u.text) && !RE_PLATE.test(u.text) && u.y > dt.y && u.y - dt.y < 2500 && u.x > dt.x - 1600 && u.x < dt.x + 1800; };
+        var detWin = function (dt, u) { return RE_MARK.test(u.text) && !RE_NOT_MARK.test(u.text) && !RE_PLATE.test(u.text) && u.y > dt.y && u.y - dt.y < 2600 && u.x > dt.x - 1600 && u.x < dt.x + 1800; };
         // 2つの詳細図の範囲に入る符号は、近い方の見出しの詳細図のもの(2026-12-01、26-14 N2B-05: ABGR37K が ※A と ※B の両方の範囲に入っていた)
         var detIn = function (dt) { return T.filter(function (u) { return detWin(dt, u) && !detTtl.some(function (d2) { return d2 !== dt && detWin(d2, u) && dist(d2, u) < dist(dt, u); }); }); };
         var detNames = new Set();
@@ -4020,6 +4034,8 @@
                 !detIn(dt).some(function (o) { return o !== u && Math.abs(o.x - w.x) < 800 && o.y - w.y > -350 && o.y - w.y < 80; });
             }).sort(function (a, b) { return dist(a, u) - dist(b, u); })[0];
             if (sz) add(plateSize(sz.text), u.text, nRef * plateCount(sz.text), 'ファスナーリブ');
+            // 見出しを ※C とみなした詳細図の板は 備考「図面NG(B　DET重複)」(2026-12-15 ユーザー指示、26-14 N3B-04)
+            if (sz && dt.dup) add(plateSize(sz.text), u.text, 0, '図面NG(' + dt.dup + '　DET重複)');
           });
         });
       }
@@ -4152,9 +4168,11 @@
           T.forEach(function (m) {
             if (m.lay !== gen || !RE_MARK.test(m.text) || RE_NOT_MARK.test(m.text) || RE_PLATE.test(m.text)) return;
             if (m.x < h.x - 700 || m.x > h.x + 2500 || m.y >= h.y || m.y <= yLow) return;
-            if (Object.keys(items).some(function (q) { return items[q].name === m.text; })) return;
             var pt = T.filter(function (u) { return RE_PLATE.test(u.text) && dist(u, m) < 400; }).sort(function (a, b) { return dist(a, m) - dist(b, m); })[0];
-            if (pt) add(plateSize(pt.text), m.text, n * plateCount(pt.text), '');
+            if (!pt) return;
+            // ほかの読み方で同じ符号を拾っていたら、この枠の数に置き換える(2026-12-15 ユーザー指摘「ABGR67=4」、26-14 N3B-04 N7: 枠が N7 の図の範囲に入り 2 で拾われていた)
+            Object.keys(items).forEach(function (q) { if (items[q].name === m.text) delete items[q]; });
+            add(plateSize(pt.text), m.text, n * plateCount(pt.text), '');
           });
         });
       })();
