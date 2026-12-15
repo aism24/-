@@ -250,6 +250,9 @@ table.kl input.note-in { width: 160px; font-size: 13px; padding: 2px 4px; }
 .trained-body td.num { text-align: right; }
 .trained-body tr.total td { font-weight: bold; background: #fff7d6; }
 .trained-body th.lv { cursor: pointer; color: #1a5fb4; text-decoration: underline; }   /* 見出しのクリックで段階を切り替え */
+/* まとめた行の部位・図番の「、」つなぎ: 「、」の後ろだけで折り返す(2026-12-15) */
+.trained-body td.joined { white-space: normal; max-width: 420px; }
+.trained-body td.joined span { white-space: nowrap; }
 /* 最終学習日: 閉じるボタンの左に文字で(2026-12-15 ユーザー指示) */
 .trained-last { align-self: center; margin-right: 6px; font-size: 13px; color: #333; }
 .trained-body th.lv.on { background: #ffd1e8; color: #222; text-decoration: none; }

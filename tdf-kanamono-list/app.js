@@ -203,15 +203,21 @@ function renderTrained() {
     if (!at.has(k)) { const g = head.map((_, c) => c < keyLen ? r[c] : c === iNum ? 0 : ''); at.set(k, g); groups.push(g); }
     const g = at.get(k);
     g[iNum] += num(r[iNum]);
+    // まとめた行の次の欄に、中の値を「、」でつないで出す(2026-12-15 ユーザー指示): 工事名ごと → 部位「柱、大梁、小梁」、部位ごと → 図番「1C、2C」
+    if (keyLen < iNum && r[keyLen]) { const xs = g[keyLen] ? g[keyLen].split('、') : []; if (!xs.includes(r[keyLen])) g[keyLen] = xs.concat(r[keyLen]).join('、'); }
     if (iDate >= 0) g[iDate] = later(g[iDate], r[iDate] || '');
   });
   const total = data.reduce((a, r) => a + num(r[iNum]), 0);
   const lastDate = iDate >= 0 ? data.reduce((a, r) => later(a, r[iDate] || ''), '') : '';
   const lv = { '工事名': 'koji', '部位': 'part', '図番': 'all' };
-  // 学習日の列は表に出さず、最終学習日だけを閉じるボタンの左に文字で出す(2026-12-15 ユーザー指示)
-  const cols = head.map((_, i) => i).filter(i => i !== iDate);
+  // 学習日の列は表に出さず、最終学習日だけを閉じるボタンの左に文字で出す。工事番号の列も出さない(まとめ方は今のまま。2026-12-15 ユーザー指示)
+  const iKoji = head.indexOf('工事番号');
+  const cols = head.map((_, i) => i).filter(i => i !== iDate && i !== iKoji);
   let h = '<table><thead><tr>' + cols.map(i => { const c = head[i]; return lv[c] ? '<th class="lv' + (lv[c] === trainedLevel ? ' on' : '') + '" data-lv="' + lv[c] + '" title="クリックで切り替え">' + escHtml(c) + '</th>' : '<th>' + escHtml(c) + '</th>'; }).join('') + '</tr></thead><tbody>';
-  groups.forEach(g => { h += '<tr>' + cols.map(i => '<td' + (i === iNum ? ' class="num"' : '') + '>' + escHtml(g[i]) + '</td>').join('') + '</tr>'; });
+  // つないだ欄は「、」の後ろだけで折り返す(図番の途中で切らない)
+  const cell = (g, i) => i === keyLen && i < iNum ? '<td class="joined">' + String(g[i]).split('、').map(x => '<span>' + escHtml(x) + '</span>').join('、') + '</td>'
+    : '<td' + (i === iNum ? ' class="num"' : '') + '>' + escHtml(g[i]) + '</td>';
+  groups.forEach(g => { h += '<tr>' + cols.map(i => cell(g, i)).join('') + '</tr>'; });
   h += '<tr class="total"><td colspan="' + cols.filter(i => i < iNum).length + '">合計学習済み図面総数</td><td class="num">' + total + '枚</td>' +
     cols.filter(i => i > iNum).map(() => '<td></td>').join('') + '</tr>';
   $('trained-last').textContent = lastDate ? '最終学習日: ' + lastDate : '';
