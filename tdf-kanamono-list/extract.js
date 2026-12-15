@@ -1777,7 +1777,10 @@
       if (!len) return;
       var lays = [];
       P.layers.forEach(function (n, i) { if (/サヤ管/.test(n) && !/非表示/.test(n)) lays.push(i + 1); });
-      saya = { size: pipe.text, od: parseFloat(m[1]), t: parseFloat(m[2]), len: len, layers: lays, measure: measure };
+      // 詳細図の管の絵(「サヤ管」の名前と管の表記の間)は数えない(2026-12-15 ユーザー指摘「3SB588-N14のさや管の本数確認して」、26-14 N3B-07:
+      // 長さを絵で測る図面で、図の右の詳細図の管を N14 の管と数えて 2→3 本になっていた)
+      saya = { size: pipe.text, od: parseFloat(m[1]), t: parseFloat(m[2]), len: len, layers: lays, measure: measure,
+        det: { x0: Math.min(title.x, pipe.x) - 300, x1: Math.max(title.x, pipe.x) + 600, y0: Math.min(title.y, pipe.y), y1: Math.max(title.y, pipe.y) } };
     })();
     var sayaCounted = false;
 
@@ -2511,6 +2514,8 @@
           sl2.forEach(function (a) {
             var pb = sl2.filter(function (b2) { var dx = b2.lo[0] - a.lo[0]; return Math.abs(b2.n - a.n) < 0.6 && Math.abs(b2.lo[1] - a.lo[1]) < 3 && Math.abs((b2.hi[0] - a.hi[0]) - dx) < 0.6 && gaps2.some(function (g) { return Math.abs(dx - g) < 0.6; }); })[0];
             if (!pb) return;
+            var dt = saya.det, my = (a.lo[1] + a.hi[1]) / 2;
+            if (dt && a.lo[0] >= dt.x0 && a.lo[0] <= dt.x1 && my >= dt.y0 && my <= dt.y1) return;   // 詳細図の管の絵
             var ln = Math.round(a.n * 10) / 10;
             if (T.some(function (u) { return u.text === 'L=' + ln && T.some(function (w) { return (RE_SHAPE.test(w.text) || RE_CHAN.test(w.text)) && dist(w, u) < 600; }); })) return;   // 形鋼の「L=354」(上と同じ。26-14 N2B-16 N2)
             prs.push({ x0: a.lo[0], x1: pb.lo[0], y: a.lo[1], n: a.n, ln: ln });
