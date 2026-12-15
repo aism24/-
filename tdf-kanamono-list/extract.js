@@ -498,17 +498,6 @@
       var m = cs[0]; us.add(sz); um.add(m);
       out.push({ size: withLen(sz.t), cnt: cntOf(sz.t), mark: m.text, x: m.x, y: m.y, sx: sz.t.x, sy: sz.t.y, mekki: false });
     });
-    // まだ組にならない表記: 引出線が文字の書き始めから文字と同じ高さで右へ伸び、その線の下(150以内)・線の範囲に符号が1つだけあれば組にする
-    // (2026-11-27、26-14 N2G-09 の A・B断面「PL-9x200x140.5 ──」の下の <AGAR34>)
-    sizes.forEach(function (sz) {
-      if (us.has(sz) || sz.h) return;
-      var h = hlines.filter(function (l) { return Math.abs(l.y - sz.t.y) < 2 && Math.abs(l.x0 - sz.t.x) < 2 && l.x1 - l.x0 > 300; })[0];
-      if (!h) return;
-      var cs = marks.filter(function (k) { return !um.has(k) && h.y - k.y > 0 && h.y - k.y < 150 && k.x >= h.x0 && k.x <= h.x1; });
-      if (cs.length !== 1) return;
-      var m = cs[0]; us.add(sz); um.add(m);
-      out.push({ size: withLen(sz.t), cnt: cntOf(sz.t), mark: m.text, x: m.x, y: m.y, sx: sz.t.x, sy: sz.t.y, mekki: false });
-    });
     // まだ組にならない表記: 同じ形の引出線で、符号が線の上(350以内)・線の範囲に1つだけ書かれているもの
     // (2026-11-30、26-14 NM2B-04 b断面「PL-6x110x163 ──」の上の ABDK5、NM2B-05 a・b断面「GPL-12x95x140 ──」の上の ABF1)
     sizes.forEach(function (sz) {
@@ -623,16 +612,6 @@
       if (sizes.some(function (o) { return o !== sz.orig && !us.has(o) && o.h && dEnd(m, o.h) < dEnd(m, sz.h); })) return;
       us.add(sz.orig); um.add(m);
       out.push({ size: withLen(sz.t), cnt: cntOf(sz.t), mark: m.text, x: m.x, y: m.y, sx: sz.t.x, sy: sz.t.y, mekki: false });
-    });
-    // 「HTB 3-M16 ── GPL-12」(ボルトの書き込みと板の表記が同じ線の上)の、ボルトの書き込みのすぐ下(下50〜250・横300以内)の符号はその板
-    // (2026-12-14 ユーザー指摘「e・f断面が拾えていない」、26-14 N3G-18 e・f断面〈目隠し下地〉の <AGAM1>。N2G-16 は符号が GPL-12 のすぐ下で組になっていた)
-    sizes.forEach(function (sz) {
-      if (us.has(sz)) return;
-      var bt = texts.filter(function (u) { return /^HTB [0-9]+-M[0-9]+$/.test(u.text) && Math.abs(u.y - sz.t.y) < 5 && sz.t.x - u.x > 0 && sz.t.x - u.x < 1200; })[0]; if (!bt) return;
-      var cs = marks.filter(function (k) { return !um.has(k) && Math.abs(k.x - bt.x) < 300 && bt.y - k.y > 50 && bt.y - k.y < 250; });
-      if (cs.length !== 1) return;
-      us.add(sz); um.add(cs[0]);
-      out.push({ size: withLen(sz.t), cnt: cntOf(sz.t), mark: cs[0].text, x: cs[0].x, y: cs[0].y, sx: sz.t.x, sy: sz.t.y, mekki: false });
     });
     // 文字の書き始めで終わる左向きの線(文字と同じ高さ。書き始めから板へ斜めの線)の左端の左上の符号(文字の端から線の左端まで700以内・線の上30〜250)
     // (2026-12-14 ユーザー指摘「b断面の AGABT5FK と AGAR10 を再確認」、26-14 N3G-17 b断面: 「PL-9x100」の線の左端の左上に <AGABT5FK>、「PL-9」の線の左端の左上に <AGAR10>)
@@ -788,8 +767,6 @@
     // 板の表記の「PL」のあとの長音記号・ダッシュ「ー」「―」「−」「‐」も「-」にそろえる(2026-12-14 ユーザー指摘「抽出漏れがある」、26-14 NM3B-02 a断面〈止水PL〉:
     // 「返しPLー6」「PLー6」を板として読めず、ABZ15M・ABZ16M・ABZ17M が全部漏れていた)
     T.forEach(function (t) { if (/PL[ー―−‐‑–][0-9]/.test(t.text)) t.text = t.text.replace(/(PL)[ー―−‐‑–](?=[0-9])/g, '$1-'); });
-    // 括弧付きの長さ「(L=100)」も「L=100」と同じ(2026-12-09、桜島 3G-17A の A・B断面の外装ALC下地 L-75x75x6)
-    T.forEach(function (t) { var m = /^[(（](L=[0-9.]+)[)）]$/.exec(t.text); if (m) t.text = m[1]; });
     var titles = sectionTitles(T);
     var pr = productRows(T, L);
     var sectionOnly = !(attach || []).length && pr.rows.length === 0 && titles.length >= 2;
@@ -2141,9 +2118,6 @@
         var cntOf = function (L1) { var f = flagsBySec[L1]; return f.matched.length + f.unmatched; };
         order.forEach(function (L1) {
           var h = hits[L1], f = flagsBySec[L1];
-          // 立面図の板に当たった旗の断面(スチフナなど)は、同じ板の組を旗だけの断面(ALC下地の さ など)が持っていれば数え直さない
-          // (2026-11-21 ユーザー指摘「MG125・MGR92 の枚数が違う」、WB3-3G-04: A断面の旗2つ(立面図のスチフナ2枚)が、そばの ALC下地の板14か所で14になっていた)
-          if (f.matched.length && order.some(function (L2) { return L2 !== L1 && hits[L2].key === h.key && !flagsBySec[L2].matched.length; })) return;
           // 競うのは旗に「x2」などが書いてある断面どうしだけ(同じ場所に付くスチフナ(A・E など)は別の板なので引かない)
           if (f.explicit) {
             var others = order.filter(function (L2) { return L2 !== L1 && flagsBySec[L2].explicit && hits[L2].key === h.key; });
@@ -2523,8 +2497,6 @@
             if (!vl.some(function (b2) { return Math.abs(b2.p - a.p - saya.od) < 0.6 && Math.abs(b2.a - a.a) < 0.6 && Math.abs(b2.b - a.b) < 0.6; })) return;
             var k = a.p.toFixed(1) + ',' + a.a.toFixed(1); if (seenO[k]) return; seenO[k] = 1;
             var ln = Math.round((a.b - a.a) * 10) / 10;
-            // 形鋼の表記のそば(600以内)に同じ長さの「L=354」があれば、その形鋼の線でサヤ管ではない(2026-12-01、26-14 N2B-16 N2: L-75x75x6 L=354 を 354 のサヤ管にしていた)
-            if (T.some(function (u) { return u.text === 'L=' + ln && T.some(function (w) { return (RE_SHAPE.test(w.text) || RE_CHAN.test(w.text)) && dist(w, u) < 600; }); })) return;
             others[ln] = (others[ln] || 0) + 1;
           });
         }
