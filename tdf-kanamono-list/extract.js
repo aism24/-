@@ -889,6 +889,18 @@
       if (nb < 2) return;
       labels.push({ size: lb.size, cnt: 1, mark: u2.text, x: u2.x, y: u2.y, sx: lb.sx, sy: lb.sy, mekki: false });
     });
+    // 符号の右(文字の端から300以内)から同じ高さの横線が伸び、線の右端に板の表記が書いてあるもの(2026-12-15 ユーザー指摘「取込めていない切板」、
+    // 26-14 N3B-03 の「ABG76 ──── PL-16x200」「ABG81K ──── PL-16x545」: 表記は線の右端から書き始め、線は表記の下に無い)
+    T.forEach(function (m) {
+      if (!RE_MARK.test(m.text) || RE_NOT_MARK.test(m.text) || RE_PLATE.test(m.text)) return;
+      if (labels.some(function (lb) { return lb.mark === m.text && Math.abs(lb.x - m.x) < 1 && Math.abs(lb.y - m.y) < 1; })) return;
+      var ex = m.x + 36 * m.text.length;
+      var h = hlines.filter(function (q) { return m.y - q.y >= -1 && m.y - q.y <= 40 && q.x0 - ex > -40 && q.x0 - ex < 300 && q.x1 - q.x0 > 300; })[0]; if (!h) return;
+      var pt = T.filter(function (u) { return RE_PLATE.test(u.text) && Math.abs(u.x - h.x1) < 30 && u.y - h.y >= -1 && u.y - h.y <= 40 &&
+        !labels.some(function (lb) { return Math.abs(lb.sx - u.x) < 1 && Math.abs(lb.sy - u.y) < 1; }); })[0];
+      if (!pt) return;
+      labels.push({ size: plateSize(pt.text), cnt: plateCount(pt.text), mark: m.text, x: m.x, y: m.y, sx: pt.x, sy: pt.y, mekki: false });
+    });
     // BT・BH の組立の板(2026-11-27 ユーザー指示、26-14 の梁 N2G-14 b・c断面の「BT-150x100x9x9」と <AGABT1W>・<AGABT1FK>):
     //  - 符号の末尾 W = ウェブの板、FK = フランジの板。板厚は BT・BH のサイズの3つ目(ウェブ)・4つ目(フランジ)
     //  - 枚数は BT の W・FK と BH の W が1枚、BH の FK が2枚
@@ -1245,7 +1257,8 @@
       // (表記と表記の断面の見出しが符号の同じ側、符号の断面の見出しが反対側にあるときだけ)
       else if (sL && sL !== s && /^[A-Za-z]$/.test(sL.letter) && /^[A-Za-z]$/.test(s.letter) && Math.abs(lb.sy - lb.y) < 300) {
         var sg = function (x) { return x > lb.x ? 1 : -1; };
-        if (sg(lb.sx) === sg((sL.x + sL.sx) / 2) && sg((s.x + s.sx) / 2) !== sg(lb.sx) && Math.abs(lb.x - lb.sx) < 600 && Math.abs(lb.x - (s.x + s.sx) / 2) > 1200) s = sL;
+        if (sg(lb.sx) === sg((sL.x + sL.sx) / 2) && sg((s.x + s.sx) / 2) !== sg(lb.sx) && ((Math.abs(lb.x - lb.sx) < 600 && Math.abs(lb.x - (s.x + s.sx) / 2) > 1200) || (Math.abs(lb.y - lb.sy) < 30 && Math.abs(lb.x - lb.sx) < 1000 && Math.abs(lb.x - (s.x + s.sx) / 2) > 1000))) s = sL;
+        // 同じ高さの表記は 1000 まで・符号の見出しから 1000 より遠ければ(2026-12-15 ユーザー指摘「枚数が不足」、26-14 N3B-03 B・C断面の「PL-12x150 L=545 ── ABGR46」: 表記から約890、右の断面の見出しから約1190)
       }
       // 符号が隣の断面の見出しに近くても、その断面の図に板の表記が1つも無く(形鋼だけの 間仕切用捨てPL など)、表記が別の英字の断面の中にあれば表記の断面
       // (2026-12-14 ユーザー指摘「d断面のリブPLの枚数が不足」、26-14 N3G-10: d断面〈塞ぎPL〉の左の <AGAR21>・<AGAR16> が左の c断面〈間仕切用捨てPL。C-100 だけ〉に
@@ -4000,6 +4013,12 @@
               return RE_PLATE.test(w.text) && w.y - u.y > 80 && w.y - u.y < 350 && Math.abs(w.x - u.x) < 500 &&
                 !detIn(dt).some(function (o) { return o !== u && Math.abs(o.y - w.y) < 80 && Math.abs(o.x - w.x) < 800; });
             }).sort(function (a, b) { return dist(a, u) - dist(b, u); })[0];
+            // 上にも無ければ、すぐ下(350以内・横500以内)の、横にも上にも符号の無い板の表記(2026-12-15 ユーザー指摘「取込めていない切板」、26-14 N3B-03 の
+            // ABGR4K・5K・7K・9K・13K: 「PL-16 手前側」の上に符号、「PL-16 奥側」の下に符号。N2B は片側だけに書いていた)
+            if (!sz) sz = T.filter(function (w) {
+              return RE_PLATE.test(w.text) && u.y - w.y > 80 && u.y - w.y < 350 && Math.abs(w.x - u.x) < 500 &&
+                !detIn(dt).some(function (o) { return o !== u && Math.abs(o.x - w.x) < 800 && o.y - w.y > -350 && o.y - w.y < 80; });
+            }).sort(function (a, b) { return dist(a, u) - dist(b, u); })[0];
             if (sz) add(plateSize(sz.text), u.text, nRef * plateCount(sz.text), 'ファスナーリブ');
           });
         });
@@ -4032,7 +4051,7 @@
       // 「L-125×75×7 拡大図」「デッキ受けFB-6×65 拡大図」(2026-12-01 ユーザー回答「L-125 は拾う。備考 デッキ受け」「左側拡大図 = L-125(324・384.5)、右側拡大図 = FB-6x65(430.7・425.5)」、26-14 N2B-05 N8・N9):
       // 拡大図の部材は平面図に実寸で描かれている。山形鋼 = 同じ長さの平行な3本の線(間 = 辺の長さ と 辺 − 板厚)、平鋼 = 幅の長方形(長辺 = 長さ)。
       // 長さは、山形鋼は拡大図(見出しの左3500・右3500・上2600)に書いた数字、平鋼は図面のどこかに書いた数字と同じもの。1か所1本、備考 デッキ受け
-      var gotZ = {};
+      var gotZ = {}, gotFB = [];
       T.forEach(function (tt) {
         var mL = /^(L-([0-9.]+)[x×]([0-9.]+)[x×]([0-9.]+))\s*拡大図$/.exec(tt.text), mF = /^デッキ受け(FB-([0-9.]+)[x×]([0-9.]+))\s*拡大図$/.exec(tt.text);
         if (!mL && !mF) return;
@@ -4058,10 +4077,12 @@
         } else {
           var fb = mF[1].replace(/×/g, 'x'), w = parseFloat(mF[3]);
           // 引出線の先(見出しのそば(1000以内)から出る長さ1000以上の線の、もう一方の端)の近く(800以内)の長方形だけ
+          // 見出しのそばは 1000 → 1500(2026-12-15 ユーザー指摘「取込めていない切板」、26-14 N3B-03 N3: 左の拡大図の引出線は図の端から出て見出しから約1170。349.9・385.2・423.5 が漏れていた)。
+          // 同じ長方形を2つの拡大図で二重に数えない
           var ends = [];
           L.forEach(function (l) {
             if (Math.hypot(l[2] - l[0], l[3] - l[1]) < 1000) return;
-            [[0, 2], [2, 0]].forEach(function (ix) { if (Math.hypot(l[ix[0]] - tt.x, l[ix[0] + 1] - tt.y) < 1000) ends.push({ x: l[ix[1]], y: l[ix[1] + 1] }); });
+            [[0, 2], [2, 0]].forEach(function (ix) { if (Math.hypot(l[ix[0]] - tt.x, l[ix[0] + 1] - tt.y) < 1500) ends.push({ x: l[ix[1]], y: l[ix[1] + 1] }); });
           });
           var plateLens = {};
           T.forEach(function (u) { var q = /^G?PL-[0-9.]+x([0-9.]+)/.exec(u.text); if (q) plateLens[parseFloat(q[1])] = 1; });
@@ -4069,10 +4090,11 @@
           var done = [];
           segs.forEach(function (a) {
             var n = Math.round(a.n * 10) / 10;
-            if (!numSet[n] || plateLens[n] || !ends.some(function (e) { return Math.hypot(e.x - a.mx, e.y - a.my) < 800; })) return;
+            if (!numSet[n] || plateLens[n] || (!ends.some(function (e) { return Math.hypot(e.x - a.mx, e.y - a.my) < 800; }))) return;
             var b = segs.find(function (o) { return o !== a && Math.abs(o.n - a.n) < 0.3 && par(a, o) && Math.abs(gap(a, o) - w) < 1 && Math.hypot(a.mx - o.mx, a.my - o.my) < w + 5; });
             if (!b || done.some(function (d) { return Math.hypot(d.x - (a.mx + b.mx) / 2, d.y - (a.my + b.my) / 2) < 5; })) return;
-            done.push({ x: (a.mx + b.mx) / 2, y: (a.my + b.my) / 2 });
+            if (gotFB.some(function (d) { return Math.hypot(d.x - (a.mx + b.mx) / 2, d.y - (a.my + b.my) / 2) < 5; })) return;
+            done.push({ x: (a.mx + b.mx) / 2, y: (a.my + b.my) / 2 }); gotFB.push(done[done.length - 1]);
             add(fb, n, 1, 'デッキ受け');
           });
         }
