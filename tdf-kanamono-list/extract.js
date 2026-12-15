@@ -1181,6 +1181,50 @@
       });
       return best;
     }
+    // 板の表記の横に符号が縦に3つ以上(間隔100〜200・横5以内・英字が同じで番号が1つずつ増える)並ぶもの = 場所ごとに違う符号(テーパーの BT の高さで板が変わる)
+    // (2026-12-15 ユーザー確認、桜島 3B-01 DK1断面〈デッキ受け〉: 上の PL-9 の左右に「OBBY92〜95」が縦に並ぶ。DK1 の場所4か所に左から OBBY92・93・94・95 を1つずつ、左右で各2枚。
+    //  符号を1つずつ別の板の表記と組にして OBBY95 8・OBBY94 4、下の PL-9 の OBBY91 を 4 にしていた → OBBY91 8)
+    (function () {
+      var mk = T.filter(function (u) { return RE_MARK.test(u.text) && !RE_NOT_MARK.test(u.text) && !RE_PLATE.test(u.text); });
+      var numOf = function (u) { var m = /^([A-Z]+)([0-9]+)$/.exec(u.text); return m ? { p: m[1], n: parseInt(m[2], 10) } : null; };
+      var stacks = [], inStack = new Set();
+      mk.forEach(function (u) {
+        if (inStack.has(u) || !numOf(u)) return;
+        var col = [u], cur = u;
+        for (;;) {   // 下へ、番号が1つ増える符号をたどる
+          var a = numOf(cur);
+          var nx = mk.find(function (w) { var b = numOf(w); return b && b.p === a.p && b.n === a.n + 1 && Math.abs(w.x - cur.x) < 5 && cur.y - w.y >= 100 && cur.y - w.y <= 200; });
+          if (!nx) break; col.push(nx); cur = nx;
+        }
+        if (col.length < 3 || mk.some(function (w) { var b = numOf(w), a = numOf(u); return b && b.p === a.p && b.n === a.n - 1 && Math.abs(w.x - u.x) < 5 && w.y - u.y >= 100 && w.y - u.y <= 200; })) return;
+        col.forEach(function (w) { inStack.add(w); });
+        stacks.push(col);
+      });
+      if (!stacks.length) return;
+      var isSt = function (lb) { return stacks.some(function (col) { return col.some(function (w) { return w.text === lb.mark && Math.abs(w.x - lb.x) < 1 && Math.abs(w.y - lb.y) < 1; }); }); };
+      stacks.forEach(function (col) {
+        var top = col[0], bot = col[col.length - 1];
+        // 符号の並びの持ち主 = 高さが並びの範囲(上下100)に入る板の表記のうち横に一番近いもの(1000以内)
+        var own = T.filter(function (u) { return RE_PLATE.test(u.text) && u.y >= bot.y - 100 && u.y <= top.y + 100 && Math.abs(u.x - bot.x) < 1000; })
+          .sort(function (a, b) { return Math.abs(a.x - bot.x) - Math.abs(b.x - bot.x); })[0];
+        if (!own) return;
+        var freed = [];
+        labels = labels.filter(function (lb) {
+          var st = isSt(lb), mine = Math.abs(lb.sx - own.x) < 1 && Math.abs(lb.sy - own.y) < 1;
+          if (st && !mine) freed.push({ x: lb.sx, y: lb.sy });
+          return !st && !mine;
+        });
+        labels.push({ size: plateSize(own.text), cnt: plateCount(own.text), mark: top.text, variants: col.map(function (w) { return w.text; }), x: bot.x, y: bot.y, sx: own.x, sy: own.y, mekki: false });
+        // 並びの符号と組にされていたほかの板の表記は、組になっていない一番近い符号(800以内)と組み直す(右の下の PL-9 と OBBY91)
+        freed.forEach(function (f) {
+          var pt = T.find(function (u) { return RE_PLATE.test(u.text) && Math.abs(u.x - f.x) < 1 && Math.abs(u.y - f.y) < 1; }); if (!pt) return;
+          if (labels.some(function (lb) { return Math.abs(lb.sx - pt.x) < 1 && Math.abs(lb.sy - pt.y) < 1; })) return;
+          var m = mk.filter(function (w) { return !inStack.has(w) && !labels.some(function (lb) { return lb.mark === w.text && Math.abs(lb.x - w.x) < 1 && Math.abs(lb.y - w.y) < 1; }) && dist(w, pt) < 800; })
+            .sort(function (a, b) { return dist(a, pt) - dist(b, pt); })[0];
+          if (m) labels.push({ size: plateSize(pt.text), cnt: plateCount(pt.text), mark: m.text, x: m.x, y: m.y, sx: pt.x, sy: pt.y, mekki: false });
+        });
+      });
+    })();
     labels.forEach(function (lb) {
       // 図の範囲は、ひらがな・カタカナの断面図(か SEC など)の手前まで(x1s)で見る(2026-11-21 ユーザー指摘「2もコン止め」、EA2-3G-08: か断面の NNGNR2 を立面図の書き込みにしていた)
       //  ただし、見出しのすぐ上(1500以内・横1000以内)の表記だけ(2G-01 の外装ALC下地(名前だけの断面図)の板は今までどおり)
@@ -1273,6 +1317,7 @@
       si.plates[lb.mark] = si.plates[lb.mark] || { size: lb.size, n: 0, mekki: false };
       si.plates[lb.mark].n += lb.cnt;
       si.cntMin = Math.min(si.cntMin || Infinity, lb.cnt);
+      if (lb.variants) si.plates[lb.mark].variants = lb.variants;   // 場所ごとに違う符号の並び(3B-01 の OBBY92〜95)
       si.plateT.add(thickOf(lb.size));
       if (lb.mekki) si.plates[lb.mark].mekki = true;
       if (lb.note) si.plates[lb.mark].note = lb.note;   // マーク漏れ(BT・BH の上の符号の無い 2PL-9)
@@ -2215,6 +2260,14 @@
           Object.keys(si.plates).forEach(function (m) {
             var p = si.plates[m];
             if (only && !only(p)) return;
+            // 場所ごとに違う符号の並び: 場所1つ(左から)に並びの符号を1つずつ順に(3B-01 の DK1: OBBY92・93・94・95 各2)
+            if (p.variants) {
+              for (var k = 0; k < mult; k++) {
+                var vm = p.variants[(si.varIdx || 0) % p.variants.length]; si.varIdx = (si.varIdx || 0) + 1;
+                add(p.size, vm, p.n); items[p.size + '|' + vm].notes.push((p.note || si.title.sub || '') + (p.mekki ? '|めっき' : ''));
+              }
+              return;
+            }
             if (!(m in marks)) marks[m] = { size: p.size, n: p.n, notes: [] };
             else if (p.n < marks[m].n) marks[m].n = p.n;
             var nt0 = p.note || si.title.sub || '';
@@ -2495,6 +2548,30 @@
           angleOthers(L1, learned[L1].len).forEach(function (len2) { add(angleSecs[L1].size, len2, n, secInfo[L1].title.sub || ''); });
         });
       }
+
+      // 長さが「伏図による」の跳ね出しの山形鋼(断面図に長さの寸法が無い): 平面図・立面図に描かれた山形鋼(脚だけ離れた同じ長さの2本と、厚さだけ離れて端が同じ長い1本)を
+      // 数え、長さは一番長い線(梁のウェブ面までの実長)。脚の幅で断面の山形鋼を決める
+      // (2026-12-15 ユーザー回答「長さは実長で」、桜島 3B-01 DK2・DK3〈跳ね出しデッキ受け〉: 平面図の L-90x90x7 972・952、L-65x65x6 942・932・912×6。
+      //  見える線 829.9 などは上フランジの縁まで。寸法の 980 などは梁の芯まで)
+      Object.keys(secInfo).forEach(function (L1) {
+        var si = secInfo[L1];
+        if (si.joint || si.dims.some(function (d) { return d >= 100; }) || doneShapeAngles[L1]) return;
+        if (!T.some(function (t) { return /^伏図による$/.test(t.text) && (sectionOf(t, titles) || {}).letter === L1; })) return;
+        var sh = si.shapes.map(function (x) { return /^L-([0-9.]+)x([0-9.]+)x([0-9.]+)$/.exec(x); }).filter(Boolean)[0];
+        if (!sh) return;
+        var leg = parseFloat(sh[1]), th = parseFloat(sh[3]), byLen = {};
+        var vs = vlines.filter(function (l) { return inView(v, { x: l.x, y: (l.y0 + l.y1) / 2 }) && l.y1 - l.y0 > 200; });
+        vs.forEach(function (a) {
+          var b = vs.find(function (q) { return Math.abs(q.x - a.x - leg) < 0.6 && Math.abs(q.y0 - a.y0) < 1 && Math.abs(q.y1 - a.y1) < 1; });
+          if (!b) return;
+          var c = vs.find(function (q) { return (Math.abs(q.x - a.x - th) < 0.6 || Math.abs(q.x - a.x - leg + th) < 0.6) && q.y1 - q.y0 > a.y1 - a.y0 + 1 && (Math.abs(q.y0 - a.y0) < 1 || Math.abs(q.y1 - a.y1) < 1); });
+          if (!c) return;
+          var len = Math.round((c.y1 - c.y0) * 10) / 10;
+          byLen[len] = (byLen[len] || 0) + 1;
+        });
+        Object.keys(byLen).forEach(function (len) { add(sh[0], parseFloat(len), byLen[len], si.title.sub || ''); });
+        if (Object.keys(byLen).length) doneShapeAngles[L1] = 1;
+      });
 
       layerDetails.forEach(function (dt) {
         var ls = L.filter(function (l) { return l[4] === dt.layer && inView(v, { x: (l[0] + l[2]) / 2, y: (l[1] + l[3]) / 2 }); });
@@ -3576,6 +3653,23 @@
                     if (mx2 >= 100) othersF += flagsBySec[L2].matched.length + flagsBySec[L2].unmatched;
                   });
                   if (nC - othersF > nPos) nPos = nC - othersF;
+                  // 梁の中(上下のフランジの間)に描かれた溝形鋼の端面を、断面の見出しと同じレイヤ(シャッター下地 など)で数える。断面図の表記の数ずつ並ぶ
+                  // (2026-12-15 ユーザー確認、桜島 3B-01 C断面〈シャッター下地〉: [-100x50x5x7.5 580 が上下に2本 × 立面図の端面の場所8か所 = 16。
+                  //  旗1つと梁の下の 設備ピース の端面で 2か所 × 2 = 4 にしていた)
+                  if (shape.charAt(0) === '[' && cB) {
+                    var secT = T.find(function (u) { return u.text === 'SEC' && Math.abs(u.x - si.title.sx) < 1 && Math.abs(u.y - si.title.y) < 1; });
+                    var layT = secT && secT.lay, layN = layT ? P.layers[layT - 1] || '' : '';
+                    if (layT && layN && !/SECTION|MEASURE|COMMON|BEAM/.test(layN)) {
+                      var xsF = {}, nF = 0;
+                      vlines.forEach(function (a) {
+                        if (a.lay !== layT || Math.abs(a.y1 - a.y0 - cH) > 0.6 || a.x < elev.x0 - 1 || a.x > elev.x1 + 1 || a.y0 < elev.bot - 1 || a.y1 > elev.top + 1) return;
+                        var fl3 = function (y) { return hlines.some(function (h) { return Math.abs(h.y - y) < 0.3 && Math.abs(h.x1 - h.x0 - cB) < 0.6 && (Math.abs(h.x0 - a.x) < 0.3 || Math.abs(h.x1 - a.x) < 0.3); }); };
+                        if (!fl3(a.y0) || !fl3(a.y1)) return;
+                        nF++; xsF[Math.round(a.x)] = 1;
+                      });
+                      if (nF && nF % nLab === 0 && Object.keys(xsF).length === nF / nLab && nF / nLab > nPos) nPos = nF / nLab;
+                    }
+                  }
                 }
                 // 表記の右下に「(L=100)」があれば長さはそれ、本数は立面図の 長さ x 溝形鋼の高さ の箱(LGS下地のレイヤ)の数
                 // (2026-12-11 ユーザー指摘「[-75 の長さ 100 で 2本が正しい」、桜島 4G-05 P断面「[-75x40x5x7 / (L=100)」: 断面図の寸法 290 と旗1つで 290×1 にしていた。
