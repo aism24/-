@@ -491,189 +491,51 @@
       else mek = mekkis.some(function (k) { return dist(k, p.m) < 150; });
       out.push({ size: withLen(p.s.t), cnt: cntOf(p.s.t), mark: p.m.text, x: p.m.x, y: p.m.y, sx: p.s.t.x, sy: p.s.t.y, mekki: mek });
     });
-    // 組にならなかった表記: 符号が板の表記の右横(同じ高さ)に書かれている形(2G-01 の「PL-9  OGAR63」。2026-11-19)
-    sizes.forEach(function (sz) {
-      if (us.has(sz)) return;
-      var right = sz.t.x + 18 * sz.t.text.length * 2;
-      // 引出線が文字より右へ長く伸びているときは、引出線の右端から測る(2026-11-21、WB3-3G-12 の「PL-12 ── MGR168A」「PL-12 ── MGR170A」)
-      if (sz.h && sz.h.x1 > right) right = sz.h.x1;
-      var m = marks.filter(function (k) { return !um.has(k) && Math.abs(k.y - sz.t.y) < 80 && k.x > right && k.x - right < 400; }).sort(function (p, q) { return p.x - q.x; })[0];
-      if (!m) return;
-      us.add(sz); um.add(m);
-      out.push({ size: withLen(sz.t), cnt: cntOf(sz.t), mark: m.text, x: m.x, y: m.y, sx: sz.t.x, sy: sz.t.y, mekki: false });
-    });
-    // まだ組にならない表記と符号: 符号が表記の引出線の右端から右へ500以内・高さの差200以内に1つだけあれば組にする
-    // (2026-11-24 ユーザー指摘「NHG152MK も漏れてる」、EB3-RG-14: めっき範囲の「GPL-25 / zC800」の符号 NHG152MK が右上に離れて書かれていた)
-    sizes.forEach(function (sz) {
-      if (us.has(sz) || !sz.h) return;
-      var cs = marks.filter(function (k) { return !um.has(k) && k.x >= sz.h.x1 - 50 && k.x - sz.h.x1 < 500 && Math.abs(k.y - sz.t.y) < 200; });
-      if (cs.length !== 1) return;
-      var m = cs[0]; us.add(sz); um.add(m);
-      out.push({ size: withLen(sz.t), cnt: cntOf(sz.t), mark: m.text, x: m.x, y: m.y, sx: sz.t.x, sy: sz.t.y, mekki: false });
-    });
-    // まだ組にならない表記: 同じ形の引出線で、符号が線の上(350以内)・線の範囲に1つだけ書かれているもの
-    // (2026-11-30、26-14 NM2B-04 b断面「PL-6x110x163 ──」の上の ABDK5、NM2B-05 a・b断面「GPL-12x95x140 ──」の上の ABF1)
-    sizes.forEach(function (sz) {
-      if (us.has(sz) || sz.h) return;
-      var h = hlines.filter(function (l) { return Math.abs(l.y - sz.t.y) < 30 && Math.abs(l.x0 - sz.t.x) < 30 && l.x1 - l.x0 > 300; })[0];
-      // 文字と同じ高さで、文字の書き始めで終わる左向きの引出線(書き始めから板へ斜めの線)も同じに見る
-      // (2026-12-14 ユーザー指摘「抽出漏れがある」、26-14 NM3B-01 a断面「──── GPL-12×95×140」の線の上の ABF1、NM3B-06 B断面「──── GPL-9」の線の下の AB78)
-      if (!h && allLines) h = hlines.filter(function (l) { return Math.abs(l.y - sz.t.y) < 2 && Math.abs(l.x1 - sz.t.x) < 2 && l.x1 - l.x0 > 300 &&
-        allLines.some(function (q) { return Math.abs(q[1] - q[3]) > 10 && (Math.hypot(q[0] - l.x1, q[1] - l.y) < 1 || Math.hypot(q[2] - l.x1, q[3] - l.y) < 1); }); })[0];
-      if (!h) return;
-      var cs = marks.filter(function (k) { return !um.has(k) && Math.abs(k.y - h.y) < 350 && Math.abs(k.y - h.y) > 20 && k.x >= h.x0 && k.x <= h.x1; });
-      if (cs.length !== 1) return;
-      var m = cs[0]; us.add(sz); um.add(m);
-      out.push({ size: withLen(sz.t), cnt: cntOf(sz.t), mark: m.text, x: m.x, y: m.y, sx: sz.t.x, sy: sz.t.y, mekki: false });
-    });
-    // まだ組にならない表記: 文字と同じ高さの引出線(文字の書き始めから右へ)の右端の先(右へ500以内・高さの差60以内)に符号が1つだけあれば組にする
-    // (2026-11-30、26-14 N2B-07 の平面図「PL-16x545 ──── ABG64K」)
-    sizes.forEach(function (sz) {
-      if (us.has(sz) || sz.h) return;
-      var h = hlines.filter(function (l) { return Math.abs(l.y - sz.t.y) < 2 && Math.abs(l.x0 - sz.t.x) < 2 && l.x1 - l.x0 > 300; })[0];
-      if (!h) return;
-      var cs = marks.filter(function (k) { return !um.has(k) && Math.abs(k.y - h.y) < 100 && k.x >= h.x1 - 50 && k.x - h.x1 < 500; });   // 60 → 100(2026-12-01、26-14 N2B-34「PL-9×110×100 ──── ABAR1K」は65上)
-      if (cs.length !== 1) return;
-      var m = cs[0]; us.add(sz); um.add(m);
-      out.push({ size: withLen(sz.t), cnt: cntOf(sz.t), mark: m.text, x: m.x, y: m.y, sx: sz.t.x, sy: sz.t.y, mekki: false });
-    });
-    // まだ組にならない表記と符号: 距離が420をわずかに超える(440未満)もので、互いに一番近い相手なら組にする
-    // (2026-11-30、26-14 N2B-07 の B・C断面「PL-12x140x200 / 捨てPL / ABR3」は 425・422)
-    sizes.forEach(function (sz) {
-      if (us.has(sz) || !/^G?PL-[0-9.]+x[0-9.]+x[0-9.]+$/.test(sz.t.text)) return;   // 幅・長さまで書いた板だけ(N2G-19 の PL-9 を変えない)
-      var cs = marks.filter(function (k) { return !um.has(k); }).map(function (k) { return { k: k, d: dSeg(center(k), sz.h, sz.t) }; })
-        .filter(function (o) { return o.d < 440; }).sort(function (a, b) { return a.d - b.d; });
-      if (!cs.length) return;
-      var m = cs[0].k;
-      if (sizes.some(function (o) { return o !== sz && !us.has(o) && dSeg(center(m), o.h, o.t) < cs[0].d; })) return;
-      us.add(sz); um.add(m);
-      out.push({ size: withLen(sz.t), cnt: cntOf(sz.t), mark: m.text, x: m.x, y: m.y, sx: sz.t.x, sy: sz.t.y, mekki: false });
-    });
-    // まだ組にならない引出線のある表記: 符号が引出線の上(100〜350)・線の範囲に1つだけあれば組にする(2026-12-01、26-14 N2B-27 a断面「PL-25×100×124 ────」の上の ABZ7M)
-    sizes.forEach(function (sz) {
-      if (us.has(sz)) return;
-      var h = sz.h || hlines.filter(function (l) { return Math.abs(l.y - sz.t.y) < 30 && Math.abs(l.x0 - sz.t.x) < 30 && l.x1 - l.x0 > 300; })[0];
-      if (!h) return;
-      var cs = marks.filter(function (k) { return !um.has(k) && k.y - h.y > 100 && k.y - h.y < 350 && k.x >= h.x0 && k.x <= h.x1; });
-      if (cs.length !== 1) return;
-      var m = cs[0]; us.add(sz); um.add(m);
-      out.push({ size: withLen(sz.t), cnt: cntOf(sz.t), mark: m.text, x: m.x, y: m.y, sx: sz.t.x, sy: sz.t.y, mekki: false });
-    });
-    // まだ組にならない引出線の無い表記と符号: 同じ高さ(差100以内)で、表記の左(符号の右端から表記の書き始めまで)か右(表記の右端から符号まで)の
-    // 600以内に空いている符号が1つだけあれば組にする(2026-12-01、26-14 N2B-05 の A・B・C断面「ABGR26K ── PL-16」「PL-12 ── ABG37」: 間が 410〜480)
-    sizes.forEach(function (sz) {
-      if (us.has(sz) || sz.h) return;
-      var sx1 = sz.t.x + 36 * sz.t.text.length / 2 * 2;
-      // 文字の書き始めで終わる左向きの引出線(書き始めから板へ斜めの線)のある表記は、右の符号と組にしない(2026-12-14 ユーザー指摘「BT10FK・AGAR58 を確認」、
-      // 26-14 N3G-21 d断面: 「PL-9x100」の線の左端の左上が <AGABT10FK>。右の <AGAR58> は右下の「PL-9」の線の右端の上)
-      var leftLead = allLines && hlines.some(function (l) { return Math.abs(l.y - sz.t.y) < 2 && Math.abs(l.x1 - sz.t.x) < 2 && l.x1 - l.x0 > 200 &&
-        allLines.some(function (q) { return Math.abs(q[1] - q[3]) > 0.5 && Math.abs(q[0] - q[2]) > 0.5 && (Math.hypot(q[0] - l.x1, q[1] - l.y) < 1 || Math.hypot(q[2] - l.x1, q[3] - l.y) < 1); }); });
-      var cs = marks.filter(function (k) {
-        if (um.has(k) || Math.abs(k.y - sz.t.y) >= 100) return false;
-        var kx1 = k.x + 36 * k.text.length / 2 * 2;
-        var gl = sz.t.x - kx1, gr = k.x - sx1;
-        return (gl >= 0 && gl < 600) || (gr >= 0 && gr < 600 && !leftLead);
+    // まだ組にならない表記と符号(2026-12-15 まとめ直し。決まりを図面ごとに足していた12の決まりを、引出線をたどる1つの読み方にした):
+    // 表記の範囲 = 文字(書き始め〜文字の端) + 文字に触れる横の線(引出線・文字の下線・書き始めで終わる線)。
+    // 空いている符号の文字の箱から範囲までの近さで、互いに一番近い相手どうしを近い順に組にする。組にする範囲:
+    //  横 700 未満。縦は、符号が線の真上・真下(横に重なる)なら 350 未満、横にずれていれば上 300 未満・下 200 未満
+    //  (今までの12の決まりで組になった324組の実測: 横は最大543、真上・真下は最大314、横にずれたものは上260・下180まで。
+    //   組にしないもの: 継手の DJ18(右下 225)・梁の TB489(左上 318。WB1-3G-05)・HBJ194(右下 233))
+    // 元の決まりの図面: 2G-01・WB3-3G-12・EB3-RG-14・NM2B-04/05・NM3B-01/06・N2B-07・N2B-34・N2B-16・N2B-27・N2B-05・N3G-07・N3G-24・N3G-11・N3G-13・NM3B-02・N3G-17・N3G-21・N3G-25
+    var RX = 700, RY = 350, RUP = 300, RDN = 200;
+    function zoneOf(sz) {
+      var t = sz.t, x0 = t.x, x1 = t.x + 36 * t.text.length, segs = [{ x0: x0, x1: x1, y: t.y }];
+      hlines.forEach(function (l) {
+        var dy = t.y - l.y;
+        if (dy < -2 || dy > 40 || l.x1 - l.x0 < 100 || l.x1 < x0 - 5 || l.x0 > x1) return;
+        segs.push({ x0: l.x0, x1: l.x1, y: l.y });
       });
-      if (cs.length !== 1) return;
-      var m = cs[0];
-      // その符号に、ほかにも空いている表記が同じ条件で当たるときは決めない
-      if (sizes.some(function (o) { if (o === sz || us.has(o) || o.h || Math.abs(m.y - o.t.y) >= 100) return false; var ox1 = o.t.x + 36 * o.t.text.length, mx1 = m.x + 36 * m.text.length; return (o.t.x - mx1 >= 0 && o.t.x - mx1 < 600) || (m.x - ox1 >= 0 && m.x - ox1 < 600); })) return;
-      us.add(sz); um.add(m);
-      out.push({ size: withLen(sz.t), cnt: cntOf(sz.t), mark: m.text, x: m.x, y: m.y, sx: sz.t.x, sy: sz.t.y, mekki: false });
-    });
-    // まだ組にならない引出線のある表記(引出線が文字の書き始めから右へ伸びるもの。文字と同じ高さの線も)と符号: 符号が表記の左(符号の右端から表記の書き始めまで600以内)・
-    // 高さの差150以内に空いている符号が1つだけあれば組にする(2026-12-14 ユーザー指摘「b断面 AGAR17 が1枚不足」、26-14 N3G-07: b断面の左の「PL-6」の
-    // <AGAR17> は表記の左上(距離485)に書かれていて組にならず、1枚になっていた)
-    sizes.forEach(function (sz) {
-      if (us.has(sz)) return;
-      // 線は文字の書き始めから伸びるものを探す(2026-12-14、26-14 N3G-24 a断面: 同じ高さの別の線を先に拾い、<AGAR81> の「PL-9」が組にならなかった)
-      var h = sz.h || hlines.filter(function (l) { return Math.abs(l.y - sz.t.y) < 2 && Math.abs(l.x0 - sz.t.x) <= 2 && l.x1 - l.x0 > 200; })[0];
-      if (!h || Math.abs(h.x0 - sz.t.x) > 2) return;
-      var leftOf = function (k, o) { var g = o.t.x - (k.x + 36 * k.text.length); return g >= 0 && g < 600 && Math.abs(k.y - o.t.y) < 150; };
-      var cs = marks.filter(function (k) { return !um.has(k) && leftOf(k, sz); });
-      if (cs.length !== 1) return;
-      var m = cs[0];
-      if (sizes.some(function (o) { return o !== sz && !us.has(o) && leftOf(m, o); })) return;
-      us.add(sz); um.add(m);
-      out.push({ size: withLen(sz.t), cnt: cntOf(sz.t), mark: m.text, x: m.x, y: m.y, sx: sz.t.x, sy: sz.t.y, mekki: false });
-    });
-    // まだ組にならない引出線のある表記と符号: 符号が引出線の端の先にあるとき、符号の文字の端から線までの近さが420未満で、空いている符号が1つだけなら組にする
-    // (2026-12-14、26-14 N3G-11: A・B・D・E断面の「PL-9」の引出線の左端の左上の <AGAR28>・<AGAR29>。文字の中央からは約450、文字の端からは350〜358・高さの差約100)
-    // 文字と同じ高さで書き始めから右へ伸びる線(左端から斜めの線が板へ)の右端の先の符号も同じに見る
-    // (2026-12-14 ユーザー指摘「AGAR35K の枚数が違う」、26-14 N3G-13: d断面の「2PL-9」の線の右端の右上に <AGAR35K>。今まではマーク漏れになっていた)
-    var sameLine = function (t) {
-      return hlines.filter(function (l) {
-        return Math.abs(l.y - t.y) < 2 && Math.abs(l.x0 - t.x) < 2 && l.x1 - l.x0 > 36 * t.text.length &&
-          allLines.some(function (q) { return Math.abs(q[1] - q[3]) > 0.5 && Math.abs(q[0] - q[2]) > 0.5 && (Math.hypot(q[0] - l.x0, q[1] - l.y) < 1 || Math.hypot(q[2] - l.x0, q[3] - l.y) < 1); });
-      })[0];
-    };
-    sizes.forEach(function (sz) {
-      if (us.has(sz)) return;
-      var ownH = sz.h, rightOnly = false;
-      if (!ownH) { ownH = sameLine(sz.t); rightOnly = true; }
-      if (!ownH) return;
-      sz = { t: sz.t, h: ownH, orig: sz, rightOnly: rightOnly };
-      var dEnd = function (k, h) {
-        var lx = k.x, rx = k.x + 36 * k.text.length, dx = rx < h.x0 ? h.x0 - rx : (lx > h.x1 ? lx - h.x1 : 0);
-        return Math.hypot(dx, k.y - h.y);
-      };
-      // 線との高さの差は150未満(WB1-3G-05 の GPL-12 の線の左の TB489〈高さの差317〉は組にしない)
-      // 書き始めから右へ伸びる線の右端の先(右上)の符号は高さの差300未満まで(2026-12-14 ユーザー指摘「抽出漏れがある」、26-14 NM3B-02 a断面: 右の「PLー6」の線の右端の右上 260 に ABZ17M)
-      var cs = marks.filter(function (k) { return !um.has(k) && dEnd(k, sz.h) < 420 && (Math.abs(k.y - sz.h.y) < 150 || (sz.rightOnly && k.y - sz.h.y > 0 && k.y - sz.h.y < 300)) && (!sz.rightOnly || k.x > sz.h.x1); });
-      if (cs.length !== 1) return;
-      var m = cs[0];
-      if (sizes.some(function (o) { return o !== sz.orig && !us.has(o) && o.h && dEnd(m, o.h) < dEnd(m, sz.h); })) return;
-      us.add(sz.orig); um.add(m);
-      out.push({ size: withLen(sz.t), cnt: cntOf(sz.t), mark: m.text, x: m.x, y: m.y, sx: sz.t.x, sy: sz.t.y, mekki: false });
-    });
-    // 文字の書き始めで終わる左向きの線(文字と同じ高さ。書き始めから板へ斜めの線)の左端の左上の符号(文字の端から線の左端まで700以内・線の上30〜250)
-    // (2026-12-14 ユーザー指摘「b断面の AGABT5FK と AGAR10 を再確認」、26-14 N3G-17 b断面: 「PL-9x100」の線の左端の左上に <AGABT5FK>、「PL-9」の線の左端の左上に <AGAR10>)
-    sizes.forEach(function (sz) {
-      if (us.has(sz)) return;
-      var h = hlines.filter(function (l) { return Math.abs(l.y - sz.t.y) < 2 && Math.abs(l.x1 - sz.t.x) < 2 && l.x1 - l.x0 > 200; })[0]; if (!h) return;
-      if (!allLines.some(function (q) { return Math.abs(q[1] - q[3]) > 0.5 && Math.abs(q[0] - q[2]) > 0.5 && (Math.hypot(q[0] - h.x1, q[1] - h.y) < 1 || Math.hypot(q[2] - h.x1, q[3] - h.y) < 1); })) return;
-      var ok = function (k, hh) { var g = hh.x0 - (k.x + 18 * (k.text.length + 2)); return g >= -300 && g < 700 && k.y - hh.y > 30 && k.y - hh.y < 250; };
-      var cs = marks.filter(function (k) { return !um.has(k) && ok(k, h); });
-      // 左上に無ければ左下(線の下30〜250)も(2026-12-14 ユーザー指摘「AGAR70 を確認」、26-14 N3G-21 e断面: 「スリットあり ── PL-9」の線の左端の左下に <AGAR70>)
-      if (!cs.length) cs = marks.filter(function (k) { var g = h.x0 - (k.x + 18 * (k.text.length + 2)); return !um.has(k) && g >= -300 && g < 700 && h.y - k.y > 30 && h.y - k.y < 250; });
-      if (cs.length !== 1) return;
-      var m = cs[0];
-      us.add(sz); um.add(m);
-      out.push({ size: withLen(sz.t), cnt: cntOf(sz.t), mark: m.text, x: m.x, y: m.y, sx: sz.t.x, sy: sz.t.y, mekki: false });
-    });
-    // 表記が引出線の上(線の上0〜40・線の範囲の中)に書かれ、線の右端から板へ斜めの線が出ているときは、線の左端の左上(文字の端から線の左端まで700以内・線の上30〜250)の符号
-    // (2026-12-14 ユーザー指摘「<AGAR62> は2枚」、26-14 N3G-24 3CG4-NAN1: 左の柱の「梁芯取付 PL-12」は線の左端の左上に <AGAR62>。右の柱は表記の右に符号で組になっていた)
-    if (allLines) sizes.forEach(function (sz) {
-      if (us.has(sz)) return;
-      var diagAt = function (x, y) { return allLines.some(function (q) { return Math.abs(q[1] - q[3]) > 0.5 && Math.abs(q[0] - q[2]) > 0.5 && (Math.hypot(q[0] - x, q[1] - y) < 1 || Math.hypot(q[2] - x, q[3] - y) < 1); }); };
-      var h = hlines.filter(function (l) { return sz.t.y - l.y >= 0 && sz.t.y - l.y < 40 && sz.t.x > l.x0 + 200 && sz.t.x < l.x1 && l.x1 - l.x0 > 300 && diagAt(l.x1, l.y) && !diagAt(l.x0, l.y); })[0];
-      if (!h) return;
-      var cs = marks.filter(function (k) { var g = h.x0 - (k.x + 18 * (k.text.length + 2)); return !um.has(k) && g >= -300 && g < 700 && k.y - h.y > 30 && k.y - h.y < 250; });
-      if (cs.length !== 1) return;
-      var m = cs[0];
-      us.add(sz); um.add(m);
-      out.push({ size: withLen(sz.t), cnt: cntOf(sz.t), mark: m.text, x: m.x, y: m.y, sx: sz.t.x, sy: sz.t.y, mekki: false });
-    });
-    // 文字の書き始めで終わる線(文字と同じ高さ)の表記が組にならず、線の左端の左上・左下(文字の端から700以内・線の上下30〜250)の符号がほかの表記に取られていて、
-    // その表記も文字の書き始めで終わる線を持ち、線の左端の左上・左下に空いている符号が1つあれば、付け替えて両方を組にする
-    // (2026-12-14 ユーザー指摘「AGAR50AM は b断面で各2枚」、26-14 N3G-25 b断面: 「スリットあり ── PL-12」が2つ並び、右の線の左端の左下の <AGAR50AM> を
-    //  左の PL-12 が近さで取り、左の線の左端の左下の <AGAR50AM> が余っていた)
-    if (allLines) sizes.forEach(function (sz) {
-      if (us.has(sz)) return;
-      var lineTo = function (x, y) { return hlines.filter(function (l) { return Math.abs(l.y - y) < 2 && Math.abs(l.x1 - x) < 2 && l.x1 - l.x0 > 200; })[0]; };
-      var near = function (k, hh) { var g = hh.x0 - (k.x + 18 * (k.text.length + 2)); return g >= -300 && g < 700 && Math.abs(k.y - hh.y) > 30 && Math.abs(k.y - hh.y) < 250; };
-      var h = lineTo(sz.t.x, sz.t.y); if (!h) return;
-      if (marks.some(function (k) { return !um.has(k) && near(k, h); })) return;
-      marks.filter(function (k) { return um.has(k) && near(k, h); }).some(function (k) {
-        var os = out.filter(function (q) { return q.x === k.x && q.y === k.y && q.mark === k.text; }); if (os.length !== 1) return false;
-        var o = os[0], h2 = lineTo(o.sx, o.sy); if (!h2 || h2 === h) return false;
-        var f2 = marks.filter(function (k2) { return !um.has(k2) && near(k2, h2); }); if (f2.length !== 1) return false;
-        o.mark = f2[0].text; o.x = f2[0].x; o.y = f2[0].y; um.add(f2[0]);
-        us.add(sz);
-        out.push({ size: withLen(sz.t), cnt: cntOf(sz.t), mark: k.text, x: k.x, y: k.y, sx: sz.t.x, sy: sz.t.y, mekki: false });
-        return true;
+      return segs;
+    }
+    function gapTo(k, segs) {
+      var kx0 = k.x, kx1 = k.x + 36 * k.text.length, best = null;
+      segs.forEach(function (s) {
+        var dx = Math.max(0, s.x0 - kx1, kx0 - s.x1), dy = Math.abs(k.y - s.y);
+        if (dx >= RX || (dx > 0 ? (k.y - s.y >= RUP || s.y - k.y >= RDN) : dy >= RY)) return;
+        var d = Math.hypot(dx, dy); if (best === null || d < best) best = d;
       });
-    });
+      return best;
+    }
+    (function () {
+      var free = sizes.filter(function (s) { return !us.has(s); }).map(function (s) { return { s: s, z: zoneOf(s) }; });
+      var cand = [];
+      free.forEach(function (f) { marks.forEach(function (k) { if (um.has(k)) return; var d = gapTo(k, f.z); if (d !== null) cand.push({ f: f, k: k, d: d }); }); });
+      cand.sort(function (a, b) { return a.d - b.d; });
+      var changed = true;
+      while (changed) {
+        changed = false;
+        var live = cand.filter(function (c) { return !us.has(c.f.s) && !um.has(c.k); });
+        for (var i = 0; i < live.length; i++) {
+          var c = live[i];
+          var bestK = live.filter(function (o) { return o.f === c.f; })[0], bestF = live.filter(function (o) { return o.k === c.k; })[0];
+          if (bestK !== c || bestF !== c) continue;
+          us.add(c.f.s); um.add(c.k); changed = true;
+          out.push({ size: withLen(c.f.s.t), cnt: cntOf(c.f.s.t), mark: c.k.text, x: c.k.x, y: c.k.y, sx: c.f.s.t.x, sy: c.f.s.t.y, mekki: false });
+          break;
+        }
+      }
+    })();
     // 文字と同じ高さの引出線(文字の書き始めから右へ)の右端から斜めの線が2本以上出ていれば、その本数を枚数にする
     // (2026-11-27 ユーザー指摘「AGAR34 は8枚。2か所から引っ張ってる」、26-14 N2G-09 の A・B・D・E断面「PL-9x200x140.5」)。表記に枚数(2PL-9)があるものは数えない
     if (allLines) out.forEach(function (o) {
