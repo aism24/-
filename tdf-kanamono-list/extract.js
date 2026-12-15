@@ -2510,12 +2510,24 @@
           var seen2 = {};
           sl2 = sl2.filter(function (a) { var k = a.lo.concat(a.hi).map(function (x) { return x.toFixed(1); }).join(','); if (seen2[k]) return false; seen2[k] = 1; return true; });
           var gaps2 = [saya.od]; if (saya.t) gaps2.push(Math.round((saya.od - 2 * saya.t) * 10) / 10);
-          var byLen = {}, prs = [];
+          var byLen = {}, prs = [], detLen = null;
+          // 詳細図の管の絵(縦2本。外径か内径の間)のそば(横300以内)に、絵と同じ長さの寸法の数字があれば、それをさや管の長さにする
+          // (2026-12-15 ユーザー指摘「さや管長さが違う」、26-14 N3B-11: 立面図の管は 140 の長さで描かれ、詳細図に寸法 195 と「※サヤ管長さ注意」)
+          if (saya.det) {
+            var dv = L.filter(function (l) { var n0 = Math.abs(l[3] - l[1]), my0 = (l[1] + l[3]) / 2; return Math.abs(l[0] - l[2]) < 0.5 && n0 >= 100 && n0 <= 400 && l[0] >= saya.det.x0 && l[0] <= saya.det.x1 && my0 >= saya.det.y0 && my0 <= saya.det.y1; });
+            dv.some(function (a) {
+              var n0 = Math.abs(a[3] - a[1]), lo = Math.min(a[1], a[3]);
+              if (!dv.some(function (b2) { return gaps2.some(function (g) { return Math.abs(b2[0] - a[0] - g) < 0.6; }) && Math.abs(Math.min(b2[1], b2[3]) - lo) < 3 && Math.abs(Math.abs(b2[3] - b2[1]) - n0) < 0.6; })) return false;
+              var dl = Math.round(n0 * 10) / 10;
+              if (!T.some(function (u) { return /^[0-9.]+$/.test(u.text) && Math.abs(parseFloat(u.text) - dl) < 0.6 && Math.abs(u.x - a[0]) < 300 && u.y >= lo - 100 && u.y <= lo + n0 + 100; })) return false;
+              detLen = dl; return true;
+            });
+          }
           sl2.forEach(function (a) {
             var pb = sl2.filter(function (b2) { var dx = b2.lo[0] - a.lo[0]; return Math.abs(b2.n - a.n) < 0.6 && Math.abs(b2.lo[1] - a.lo[1]) < 3 && Math.abs((b2.hi[0] - a.hi[0]) - dx) < 0.6 && gaps2.some(function (g) { return Math.abs(dx - g) < 0.6; }); })[0];
             if (!pb) return;
             var dt = saya.det, my = (a.lo[1] + a.hi[1]) / 2;
-            if (dt && a.lo[0] >= dt.x0 && a.lo[0] <= dt.x1 && my >= dt.y0 && my <= dt.y1) return;   // 詳細図の管の絵
+            if (dt && a.lo[0] >= dt.x0 && a.lo[0] <= dt.x1 && my >= dt.y0 && my <= dt.y1) return;   // 詳細図の管の絵は数えない
             var ln = Math.round(a.n * 10) / 10;
             if (T.some(function (u) { return u.text === 'L=' + ln && T.some(function (w) { return (RE_SHAPE.test(w.text) || RE_CHAN.test(w.text)) && dist(w, u) < 600; }); })) return;   // 形鋼の「L=354」(上と同じ。26-14 N2B-16 N2)
             prs.push({ x0: a.lo[0], x1: pb.lo[0], y: a.lo[1], n: a.n, ln: ln });
@@ -2525,6 +2537,7 @@
             if (prs.some(function (o) { return o !== q && o.x1 - o.x0 > q.x1 - q.x0 + 1 && o.x0 < q.x0 && o.x1 > q.x1 && Math.abs(o.y - q.y) < 3 && Math.abs(o.n - q.n) < 0.6; })) return;
             byLen[q.ln] = (byLen[q.ln] || 0) + 1;
           });
+          if (detLen) { var nAll = 0; Object.keys(byLen).forEach(function (k) { nAll += byLen[k]; }); byLen = {}; if (nAll) byLen[detLen] = nAll; }
           var lens2 = Object.keys(byLen), note2 = lens2.length > 1 ? 'サヤ管・要確認(長さ)' : 'サヤ管';
           lens2.forEach(function (ln) { add(saya.size, parseFloat(ln), byLen[ln], note2); sayaCounted = true; });
           nSaya = 0; others = {};
@@ -3591,6 +3604,19 @@
         if (o.onSite) { excluded.add('現場取付の形鋼'); return; }
         if (doneShape[o.shape]) return;   // 断面図の表記から拾った形鋼とは重ねない
         add(o.shape, Math.round(o.len * 10) / 10, 1, o.note);
+      });
+      // 図(平面図・立面図。断面図の外)の山形鋼の表記で、同じ引出線の上に長さ「L=4111」が並ぶもの(2026-12-15 ユーザー指摘「L-100x75x7の長さ4111，510.5が漏れている」、
+      // 26-14 N3B-11 の平面図「L=4111 L-100x75x7」「L-100x75x7 L=510.5」。引出線が表記の左下から出ていないので上の読み方で拾えなかった):
+      // 表記1つ = 1本、長さ = L=。同じ山形鋼・同じ長さをもう拾っていれば足さない。そばの「デッキ受け」(同じ山形鋼の表記から700以内)があれば備考 デッキ受け
+      T.forEach(function (t) {
+        if (!/^L-[0-9.]+x[0-9.]+x[0-9.]+$/.test(t.text) || !inView(v, t) || sectionOf(t, titles)) return;
+        var lq = lenLabelOf(T, t); if (!lq || Math.abs(lq.y - t.y) > 60) return;
+        // すぐ上(400以内)に「(現場取付)」があるものは拾わない(N2G-16・N3G-18 の L-150x90x9 L=960、N3G-20 の L-100x75x7 L=135)
+        if (T.some(function (u) { return /現場取付/.test(u.text) && u.y - t.y > 0 && u.y - t.y < 400 && Math.abs(u.x - t.x) < 600; })) return;
+        var ln = lenVal(lq);
+        if (Object.keys(items).some(function (k) { return items[k].size === t.text && items[k].name === ln; })) return;
+        var dk = T.some(function (o) { return o.text === t.text && T.some(function (u) { return /^デッキ受け/.test(u.text) && dist(u, o) <= 700; }); });
+        add(t.text, ln, 1, dk ? 'デッキ受け' : undefined);
       });
 
       // 平鋼の表記のすぐ右(同じ高さ・300以内)に長さ「L=480」があるもの(2026-11-27、26-14 N2G-01 の平面図の「FB-6x65 L=480」4か所):
