@@ -2883,6 +2883,20 @@
         if (lb.xbox) { var dn = detailCount(lb); if (dn >= 2) c = dn * bhBoth(); }
         var m3 = RE_PL3.exec(lb.size);
         if (m3 && c === 1 && !lb.xbox) { var sg3 = flangeSegs(lb.sx, lb.sy, parseFloat(m3[2])); if (sg3 && sg3.n >= 2) c = sg3.n; }
+        // 引出線(先が1本)の先が✕の箱なら、同じ高さ(1以内)・同じ大きさ(1以内)の✕の箱で横1500以内のものの数(2026-12-15 ユーザー指摘「ABAR1K は2枚」、
+        // 26-14 N3B-34: 小梁 3SB248 の下の「PL-9×110×100」の✕の箱が2つ並び、引出線は右の箱だけ)
+        if (m3 && c === 1 && !lb.xbox && views.xBoxes) {
+          // 引出線 = 文字の書き始め(下線が文字と同じ高さ)から出る斜めの線、無ければ表記の下の線の端から出る線(leaderTips)
+          var ds3 = L.filter(function (l) { return Math.abs(l[0] - l[2]) > 20 && Math.abs(l[1] - l[3]) > 20 && (Math.hypot(l[0] - lb.sx, l[1] - lb.sy) < 1 || Math.hypot(l[2] - lb.sx, l[3] - lb.sy) < 1); })
+            .map(function (l) { return Math.hypot(l[0] - lb.sx, l[1] - lb.sy) < 1 ? { x: l[2], y: l[3] } : { x: l[0], y: l[1] }; });
+          var lt3 = ds3.length ? { tips: ds3 } : leaderTips({ x: lb.sx, y: lb.sy, text: lb.size });
+          var tp3 = lt3 && lt3.tips.length === 1 ? lt3.tips[0] : null;
+          var bx3 = tp3 && views.xBoxes.filter(function (b) { return Math.abs(tp3.x - b.x) <= b.w / 2 + 3 && Math.abs(tp3.y - b.y) <= b.h / 2 + 3; })[0];
+          if (bx3) {
+            var nb3 = views.xBoxes.filter(function (b) { return Math.abs(b.w - bx3.w) < 1 && Math.abs(b.h - bx3.h) < 1 && Math.abs(b.y - bx3.y) < 1 && Math.abs(b.x - bx3.x) < 1500 && inView(v, b); }).length;
+            if (nb3 >= 2) c = nb3;
+          }
+        }
         // 平面図の「2PL-12 / (上下FLG付)」の板は、同じ位置(左右400以内)の旗の断面の副題を備考に(2026-12-01 ユーザー回答「EV の取合いの板」、26-16 EB3-3B-11 の NBER23K・NBER25K = EV)
         var nt = lb.note || '';
         if (!nt && T.some(function (u) { return u.text === '(上下FLG付)' && Math.abs(u.x - lb.sx) < 300 && lb.sy - u.y > 0 && lb.sy - u.y < 300; })) {
