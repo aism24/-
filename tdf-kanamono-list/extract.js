@@ -4010,7 +4010,24 @@
       });
       var detRefs = T.filter(function (t) { return inView(v, t) && /^※[A-Z]参照$/.test(t.text) && detAlias.indexOf(t) < 0; });
       if (detTtl.length) {
-        var detWin = function (dt, u) { return RE_MARK.test(u.text) && !RE_NOT_MARK.test(u.text) && !RE_PLATE.test(u.text) && u.y > dt.y && u.y - dt.y < 2600 && u.x > dt.x - 1600 && u.x < dt.x + 1800; };
+        var inDetBox = function (dt, u) { return dt.right ? u.x > dt.x + 300 && u.x < dt.x + 3500 && u.y < dt.y + 400 && u.y > dt.y - 2000 : u.y > dt.y && u.y - dt.y < 2600 && u.x > dt.x - 1600 && u.x < dt.x + 1800; };
+        // 符号のそば(800以内)の板の表記がどれも詳細図の範囲の外なら、詳細図の符号ではない(2026-12-15 ユーザー指摘「ファスナーリブ(ABG112K)が食い違う」、
+        // 26-14 N3B-05: N9 の平面図の ABG112K(表記 PL-16x545 は梁の中)が ※B DET の範囲の右端に入り、N8 のファスナーリブになっていた)
+        var detWin = function (dt, u) {
+          return RE_MARK.test(u.text) && !RE_NOT_MARK.test(u.text) && !RE_PLATE.test(u.text) && inDetBox(dt, u) &&
+            T.some(function (w) { return RE_PLATE.test(w.text) && dist(w, u) < 800 && inDetBox(dt, w); });
+        };
+        // 見出しが図の左上に書かれた詳細図(2026-12-15 ユーザー指摘「D DET に拾い漏れがある」、26-14 N3B-05「※D DET」: 図は見出しの右下。ABGR21K だけ拾っていた):
+        // 見出しの上の符号が2つ未満で、右(300〜3500)・下2000〜上400 の符号の方が多ければ、そちらを詳細図の範囲にする
+        //  (ほかの詳細図の範囲の符号は数えない。N2B-03 の「1 DET」は右の ※D DET の符号を取らない)
+        detTtl.forEach(function (dt) {
+          var others = detTtl.filter(function (d2) { return d2 !== dt; });
+          var up = T.filter(function (u) { return detWin(dt, u) && !others.some(function (d2) { return detWin(d2, u) && dist(d2, u) < dist(dt, u); }); }).length;
+          if (up >= 2) return;
+          dt.right = true;
+          var rc = T.filter(function (u) { return detWin(dt, u) && !others.some(function (d2) { return detWin(d2, u); }); }).length;
+          if (rc <= up) dt.right = false;
+        });
         // 2つの詳細図の範囲に入る符号は、近い方の見出しの詳細図のもの(2026-12-01、26-14 N2B-05: ABGR37K が ※A と ※B の両方の範囲に入っていた)
         var detIn = function (dt) { return T.filter(function (u) { return detWin(dt, u) && !detTtl.some(function (d2) { return d2 !== dt && detWin(d2, u) && dist(d2, u) < dist(dt, u); }); }); };
         var detNames = new Set();
@@ -4024,7 +4041,8 @@
           }).length : detRefs.filter(function (r) { return r.text === dt.text + '参照'; }).length;
           if (!nRef) return;
           detIn(dt).forEach(function (u) {
-            var sz = T.filter(function (w) { return RE_PLATE.test(w.text) && Math.abs(w.y - u.y) < 80 && Math.abs(w.x - u.x) < 800; }).sort(function (a, b) { return Math.abs(a.x - u.x) - Math.abs(b.x - u.x); })[0];
+            // 同じ高さは 80 → 90(2026-12-15、26-14 N3B-05 ※D DET の右下の ABGR6K: 表記「PL-16 手前側」との高さの差がちょうど 80 で、どちらの探し方にも入らなかった)
+            var sz = T.filter(function (w) { return RE_PLATE.test(w.text) && Math.abs(w.y - u.y) < 90 && Math.abs(w.x - u.x) < 800; }).sort(function (a, b) { return Math.abs(a.x - u.x) - Math.abs(b.x - u.x); })[0];
             // 同じ高さに板の表記が無い符号は、すぐ上(350以内・横500以内)の、横に符号の無い板の表記(2026-12-01、26-14 N2B-03・05 の ABGR6K: 「PL-16 手前側」の下に書いてある)
             if (!sz) sz = T.filter(function (w) {
               return RE_PLATE.test(w.text) && w.y - u.y > 80 && w.y - u.y < 350 && Math.abs(w.x - u.x) < 500 &&
@@ -4098,12 +4116,13 @@
           var fb = mF[1].replace(/×/g, 'x'), w = parseFloat(mF[3]);
           // 引出線の先(見出しのそば(1000以内)から出る長さ1000以上の線の、もう一方の端)の近く(800以内)の長方形だけ
           // 見出しのそばは 1000 → 2000(2026-12-15 ユーザー指摘「取込めていない切板」、26-14 N3B-03 N3: 引出線は拡大図の端から出て見出しから約1170〜1950。349.9・385.2・423.5 が漏れていた)。
+          // 2000 → 2500(2026-12-15 ユーザー指摘「デッキ受け(拡大図左側が拾い漏れ)」、26-14 N3B-05 N8: 左の拡大図(545・448・446.6)の引出線は見出しから約2090)。
           // 板の長さと同じ数字(545 = PL-16x545)も拾う(同日ユーザー指摘「上断面の PL-12 の3方にデッキ受け FB-6x65。拡大図で寸法が入っている」: 拡大図の上の辺 545)。
           // 同じ長方形を2つの拡大図で二重に数えない
           var ends = [];
           L.forEach(function (l) {
             if (Math.hypot(l[2] - l[0], l[3] - l[1]) < 1000) return;
-            [[0, 2], [2, 0]].forEach(function (ix) { if (Math.hypot(l[ix[0]] - tt.x, l[ix[0] + 1] - tt.y) < 2000) ends.push({ x: l[ix[1]], y: l[ix[1] + 1] }); });
+            [[0, 2], [2, 0]].forEach(function (ix) { if (Math.hypot(l[ix[0]] - tt.x, l[ix[0] + 1] - tt.y) < 2500) ends.push({ x: l[ix[1]], y: l[ix[1] + 1] }); });
           });
           var plateLens = {};
           T.forEach(function (u) { var q = /^G?PL-[0-9.]+x([0-9.]+)/.exec(u.text); if (q) plateLens[parseFloat(q[1])] = 1; });
@@ -4493,7 +4512,8 @@
       // 「捨てPL-12x120x300芯」(末尾に「芯」。2026-11-30 ユーザー確認、26-14 N2B-07): そば(1500以内)に詳細図「下フランジ上端取付」(ウェブの両側に板)があれば
       // 表記1つ = 2枚、無ければ1枚。サイズ = 「芯」と「捨て」を外した板、切板名なし、備考 捨てPL
       T.forEach(function (t) {
-        var ms = /^捨て(G?PL-[0-9.]+x[0-9.]+x[0-9.]+)芯$/.exec(t.text);
+        var ms = /^捨て(G?PL-[0-9.]+x[0-9.]+[x×][0-9.]+)芯$/.exec(t.text);   // 全角の「×」も(2026-12-15 ユーザー指摘「ABR4 が拾い漏れ」、26-14 N3B-05 N9・N10「捨てPL-12x120×300芯」)
+        if (ms) ms[1] = ms[1].replace(/×/g, 'x');
         // 長さの無い「捨てPL-12x120芯」(2026-12-15 ユーザー回答、26-14 N3B-03 N3「若番のみ＝左側。左側に200幅のものが ABR32 で2枚、それ以外幅300の4枚が ABR4」):
         // 図の中の ×印の箱(一辺 = 120)を長さごとに分け、サイズ = PL-12x120x長さ。表記の左下の符号の下に「若番のみ:ABR32」があれば、一番左の箱の長さの組はその符号
         var m0 = !ms && /^捨て(G?PL-[0-9.]+x([0-9.]+))芯$/.exec(t.text);
