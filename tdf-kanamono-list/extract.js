@@ -1342,6 +1342,18 @@
           si8.plateT.add(parseFloat(mb[2]));
           return;
         }
+        // BH の表記の上(450以内・横900以内)に符号があれば、末尾 W = ウェブ(PL-厚x(成 − フランジ厚x2) 1枚)、ほか = フランジ(PL-厚x幅 2枚)
+        // (2026-12-15、26-14 N3B-34 a断面「ABBH2FK / ABBH2W / BH-100x100x9x9」。N2B-34 では符号が無くマーク漏れだった同じ BH)
+        var up8 = T.filter(function (u) { return u.y - t.y > 0 && u.y - t.y < 450 && Math.abs(u.x - t.x) < 900 && !usedL(u) && /^[A-Z]{1,4}BH[0-9]+[A-Z]{0,2}$/.test(u.text); });   // 末尾 FK(英字2文字)は RE_MARK に入らないのでここだけの形
+        if (mb[1] === 'BH' && !ms8.length && up8.length) {
+          var mh8 = /^BH-([0-9.]+)x([0-9.]+)x/.exec(t.text), tf8 = parseFloat(mb[3]);
+          up8.forEach(function (u) {
+            var w = /W$/.test(u.text);
+            if (!si8.plates[u.text]) si8.plates[u.text] = w ? { size: 'PL-' + mb[2] + 'x' + Math.round((parseFloat(mh8[1]) - 2 * tf8) * 10) / 10, n: 1, mekki: false } : { size: 'PL-' + mb[3] + 'x' + parseFloat(mh8[2]), n: 2, mekki: false };
+          });
+          si8.plateT.add(parseFloat(mb[2]));
+          return;
+        }
         if (mb[1] === 'BH' && !ms8.length) {
           // ウェブとフランジは別の行(2026-12-01 ユーザー指示、N2B-34): ウェブ = PL-厚x(成 − フランジ厚x2)、フランジ = PL-厚x幅(BH-100x100x9x9 → PL-9x82 1枚・PL-9x100 2枚)
           var mhb = /^BH-([0-9.]+)x([0-9.]+)x/.exec(t.text), hH = parseFloat(mhb[1]), hB = parseFloat(mhb[2]), tf = parseFloat(mb[3]);
@@ -1819,8 +1831,9 @@
           crossLines.some(function (b) { return !b.up && Math.abs(b.x0 - a.x0) < 2 && Math.abs(b.x1 - a.x1) < 2 && Math.abs(b.y0 - a.y0) < 2 && Math.abs(b.y1 - a.y1) < 2; });
       });
     }
+    // 文字から縦線まで 200 未満(2026-12-15 ユーザー指摘、26-14 N3B-34: 旗 A の文字が三角の左の外に書かれ、縦線まで 191.5。180 未満では旗にならず A断面が漏れていた)
     function flagLineX(t) {
-      var c = flagLines.filter(function (v) { return v.x - t.x > 50 && v.x - t.x < 180 && v.y0 <= t.y + 20 && v.y1 >= t.y; });
+      var c = flagLines.filter(function (v) { return v.x - t.x > 50 && v.x - t.x < 200 && v.y0 <= t.y + 20 && v.y1 >= t.y; });
       if (!c.length || crossedOut(t.x, c[0].x, t.y)) return null;
       return c[0].x;
     }
@@ -4203,10 +4216,10 @@
       // ブレースの「綴りPL-9×φ65」(AB38)は拾わない(2026-12-01 ユーザー指示「2H75 は加工時は取付けないので拾わない。その綴りPL-9も拾わない」、26-14 N2B-19〜24。
       // 同じ日の午前は拾っていた)
       // ただしブレースそのものが製品の図(製品のサイズが 2L-。26-14 N2B-36 の 2V11)は拾う(2026-12-01 ユーザー指示「綴りPL必要」):
-      // 表記1つ = 1枚、サイズ PL-12xφ65、切板名 = そばの赤字の符号(左右1100以内・上400以内。N2B-36 は A-V11)。符号が無ければ マーク漏れ
+      // 表記1つ = 1枚、サイズ PL-12xφ65、切板名 = そばの赤字の符号(左右1200以内・上400以内。N2B-36 は A-V11)。符号が無ければ マーク漏れ
       if (v.products.some(function (p) { return /^2L-/.test(p.main || p.size || ''); })) T.forEach(function (t) {
         var mt = /^綴り(PL-[0-9.]+)[x×](φ[0-9.]+)$/.exec(t.text); if (!mt || !inView(v, t)) return;
-        var mk = T.filter(function (u) { return RE_MARK.test(u.text) && !RE_NOT_MARK.test(u.text) && !RE_PLATE.test(u.text) && u.y - t.y > -50 && u.y - t.y < 400 && Math.abs(u.x - t.x) < 1100; })
+        var mk = T.filter(function (u) { return RE_MARK.test(u.text) && !RE_NOT_MARK.test(u.text) && !RE_PLATE.test(u.text) && u.y - t.y > -50 && u.y - t.y < 400 && Math.abs(u.x - t.x) < 1200; })   // 1100 → 1200(2026-12-15 ユーザー指摘「備考間違い」、26-14 N3B-36 N2: A-V11 が表記の書き始めから1132でマーク漏れにしていた)
           .sort(function (a, b) { return dist(a, t) - dist(b, t); })[0];
         // 枚数 = 立面図の、短い辺が板厚(12)・長い辺 40〜200 の長方形(綴りPL を横から見た形)の数(2026-12-01 ユーザー指示「PL-12 を探して立面図より判断」。
         // N2B-36 は各製品 12x70 が1つ)。見つからなければ表記1つ = 1枚
