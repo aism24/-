@@ -773,6 +773,25 @@
       });
       views = out;
     })();
+    // 製品の行どうしが離れていて、はじめから別々の図になった2つの製品(左右に並ぶ)も、梁の寸法の「10」(継手のすき間)が縦に2つ以上並んでいれば、
+    // 図の境目をその継手にする(2026-12-16 ユーザー指摘「3B-02 と似ているが A断面の旗2つを拾いきれない」、桜島 3B-05: 製品の行 3Sb692A-1A・3Sb692A-1 が約5800離れ、
+    // 境目が行と行の間(継手より約1000右)になり、継手のすぐ右の旗 A が左の製品の図に入って「梁の外の旗」として捨てられていた)
+    (function () {
+      var one = views.filter(function (v) { return v.products.length === 1; });
+      one.forEach(function (a) {
+        var pa = a.products[0];
+        var b = one.filter(function (w) { return w !== a && Math.abs(w.products[0].y - pa.y) <= 15 && w.products[0].x > pa.x && Math.abs(w.x0 - a.x1) < 1; })
+          .sort(function (p, q) { return p.products[0].x - q.products[0].x; })[0];
+        if (!b) return;
+        var pb = b.products[0], y0 = Math.max(a.yMin, b.yMin), y1 = Math.min(a.yMax, b.yMax);
+        var tens = T.filter(function (t) { return t.text === '10' && t.x > pa.x + 1000 && t.x < pb.x && t.y > y0 && t.y < y1; });
+        var best = null;
+        tens.forEach(function (t) { var g = tens.filter(function (u) { return Math.abs(u.x - t.x) < 50; }); if (g.length >= 2 && (!best || g.length > best.length)) best = g; });
+        if (!best) return;
+        var cut = best.reduce(function (s0, t) { return s0 + t.x; }, 0) / best.length + 20;
+        a.x1 = cut; b.x0 = cut;
+      });
+    })();
     // 上の段から順、同じ段(高さの差600以内)は左から
     views.sort(function (a, b) { return Math.abs(a.labelY - b.labelY) >= 600 ? b.labelY - a.labelY : a.x - b.x; });
     var inView = function (v, o) { return o.y > v.yMin && o.y < v.yMax && o.x > v.x0 && o.x < v.x1; };
@@ -2316,6 +2335,12 @@
         // (2026-12-01、26-14 N2B-16 N1: 敷居受材 EBS150 の継手 EP100(L-100x100x10)の板が A断面を引き継ぎ、ABR20 が 2 → 4 になっていた)
         if (T.some(function (u) { return /^(E?S?P)[0-9]+[A-Z]?$/.test(u.text) && !/J/.test(u.text) && Math.abs(u.x + 18 * u.text.length - p.x) < 200 && u.y < elev.top + 600 && u.y > elev.bot - 600; })) return;
         var same = positions.filter(function (q) { return q.secs.length && q.ts.length === p.ts.length && q.ts.every(function (t, i) { return Math.abs(t - p.ts[i]) <= 1.6; }); });
+        // 一番近い同じ板厚の旗の場所(1000以内)の断面の表記がすべて「2PL-16」のように2枚以上なら、旗の無い板はその「2」に含まれる(下の EA2-RG-05 と同じ決まり)。
+        // 同じ板厚の旗の場所が別々の断面のときも、線の形で決める前にこれを見る(2026-12-16 ユーザー指摘「OBRY194・195 の枚数が違う」、桜島 3B-05: 束 H300W の
+        // 両フランジの下の補剛材のうち、旗 B の無い側が、線の形が同じ C断面(右の束)を引き継ぎ、OBRY194 8・OBRY195 4 になっていた。正しくは 6・2)
+        var nearQ = same.slice().sort(function (a, b) { return Math.min(Math.abs(a.x - p.x1), Math.abs(p.x - a.x1)) - Math.min(Math.abs(b.x - p.x1), Math.abs(p.x - b.x1)); })[0];
+        if (nearQ && Math.min(Math.abs(nearQ.x - p.x1), Math.abs(p.x - nearQ.x1)) <= 1000 && nearQ.secs.every(function (L) { return (secInfo[L].cntMin || 1) >= 2; }) &&
+          !same.every(function (q) { return q.secs.join(',') === same[0].secs.join(','); })) return;
         // 同じ板厚の旗の場所が別々の断面なら、どの断面か決められないので当てはめない
         // (2G-01: 厚さ9の断面が C・D・E・F・DK1 とあり、方杖の取り付きの板を C とみなしていた。2026-11-19)
         if (same.length && same.every(function (q) { return q.secs.join(',') === same[0].secs.join(','); })) {
@@ -2715,32 +2740,57 @@
         Object.keys(byLen).forEach(function (len) { add(sh[0], parseFloat(len), byLen[len], si.title.sub || ''); });
         if (Object.keys(byLen).length) doneShapeAngles[L1] = 1;
       });
-      // ACW下地の断面の溝形鋼(2026-12-16 ユーザー指示「3Sb692-1A の AC1断面にある [-180 も拾う」、桜島 3B-02): 平面図に上から見た形
-      // (フランジ幅 B だけ離れた同じ範囲の2本と、ウェブ厚 tw だけ離れて端が同じ長い1本)を数え、長さは一番長い線(梁のウェブ面までの実長)
+      // ACW下地・デッキ受けの断面の溝形鋼(2026-12-16 ユーザー指示「3Sb692-1A の AC1断面にある [-180 も拾う」、桜島 3B-02): 平面図に上から見た形
+      // (フランジ幅 B だけ離れた同じ範囲の2本と、ウェブ厚 tw だけ離れて端が同じ1本)を数え、長さは一番長い線(梁のウェブ面までの実長)
+      // (2026-12-16 ユーザー指摘「デッキ受け [-200 が抽出されていない(3本に分かれているパターンも過去にある)。130 の長さは存在しない」、桜島 3B-05 DK1〈デッキ受け〉:
+      //  副題がデッキ受けでも読む。梁に沿う材(平面図の横線)も読む。3本の線が同じ長さのものも。継手をまたぐ材(現場付け)は製品に入れない。
+      //  そばに「L=2883x3p」(長さ × 本数 = 線の長さ)があれば、その長さで本数分(8648.6 → 2883×3))
       var doneChanACW = {};
       Object.keys(secInfo).forEach(function (L1) {
         var si = secInfo[L1];
-        if (si.joint || !/ACW下地/.test(si.title.sub || '') || !flagsBySec[L1]) return;
+        if (si.joint || !/ACW下地|デッキ受/.test(si.title.sub || '') || !flagsBySec[L1]) return;
         // 溝形鋼の表記は小梁の名前(Sb18C)と並ぶので secInfo の形鋼に入らない。断面の中の表記を直接見る
         var chans = T.filter(function (t) { return RE_CHAN.test(t.text) && (sectionOf(t, titles) || {}).letter === L1; }).map(function (t) { return t.text; });
         chans.forEach(function (shp) {
           var mc = /^\[-([0-9.]+)x([0-9.]+)x([0-9.]+)x([0-9.]+)$/.exec(shp); if (!mc || doneChanACW[shp]) return;
-          var byLen = {};
-          var vs = vlines.filter(function (l) { return inView(v, { x: l.x, y: (l.y0 + l.y1) / 2 }) && l.y1 - l.y0 > 200; });
-          // 上から見た向きは2通り: フランジ幅 B と ウェブ厚 tw(AC1 の [-180x75x7x10.5 775.5)、せい H と フランジ厚 tf(C・AC2 の [-250x90x9x13 677.5。
-          // 2026-12-16 ユーザー指示「[-250x90x9x13 677.5 も拾って」)
-          [[parseFloat(mc[2]), parseFloat(mc[3])], [parseFloat(mc[1]), parseFloat(mc[4])]].forEach(function (wt) {
-            var B = wt[0], tw = wt[1];
-            vs.forEach(function (a) {
-              if (!vs.some(function (q) { return Math.abs(q.x - a.x - B) < 0.6 && Math.abs(q.y0 - a.y0) < 1 && Math.abs(q.y1 - a.y1) < 1; })) return;
-              var c = vs.find(function (q) { return (Math.abs(q.x - a.x - tw) < 0.6 || Math.abs(q.x - a.x - B + tw) < 0.6) && q.y1 - q.y0 > a.y1 - a.y0 + 1 && (Math.abs(q.y0 - a.y0) < 1 || Math.abs(q.y1 - a.y1) < 1); });
-              if (!c) return;
-              var len = Math.round((c.y1 - c.y0) * 10) / 10;
-              byLen[len] = (byLen[len] || 0) + 1;
+          var byLen = {}, seenM = {}, byRange = {};
+          // 横の線・同じ長さの3本・L=…xNp はデッキ受けの断面だけ(ACW下地は今までどおり縦の線だけ。3G-01・03・06・08・14 の ACW下地は別の読み方)
+          var deckSec = /デッキ受/.test(si.title.sub || '');
+          var lps = T.filter(function (t) { return /^L=[0-9.]+x[0-9]+p$/.test(t.text) && inView(v, t); });
+          // 縦の線(o=1)と横の線(o=0)。{ c: 線の位置, a0, a1: 範囲 }
+          (deckSec ? [1, 0] : [1]).forEach(function (o) {
+            var vs = L.filter(function (l) { return (o ? Math.abs(l[0] - l[2]) < 0.5 : Math.abs(l[1] - l[3]) < 0.5) && inView(v, { x: (l[0] + l[2]) / 2, y: (l[1] + l[3]) / 2 }); })
+              .map(function (l) { return o ? { c: l[0], a0: Math.min(l[1], l[3]), a1: Math.max(l[1], l[3]) } : { c: l[1], a0: Math.min(l[0], l[2]), a1: Math.max(l[0], l[2]) }; })
+              .filter(function (g) { return g.a1 - g.a0 > 200; });
+            // 上から見た向きは2通り: フランジ幅 B と ウェブ厚 tw(AC1 の [-180x75x7x10.5 775.5)、せい H と フランジ厚 tf(C・AC2 の [-250x90x9x13 677.5。
+            // 2026-12-16 ユーザー指示「[-250x90x9x13 677.5 も拾って」)
+            [[parseFloat(mc[2]), parseFloat(mc[3])], [parseFloat(mc[1]), parseFloat(mc[4])]].forEach(function (wt, wi) {
+              var B = wt[0], tw = wt[1];
+              vs.forEach(function (a) {
+                if (!vs.some(function (q) { return Math.abs(q.c - a.c - B) < 0.6 && Math.abs(q.a0 - a.a0) < 1 && Math.abs(q.a1 - a.a1) < 1; })) return;
+                // ウェブの線は、端が同じで長いもの(3B-02)か、範囲が同じもの(3B-05 の梁に沿う [-200)
+                var c = vs.find(function (q) { return (Math.abs(q.c - a.c - tw) < 0.6 || Math.abs(q.c - a.c - B + tw) < 0.6) && ((q.a1 - q.a0 > a.a1 - a.a0 + 1 && (Math.abs(q.a0 - a.a0) < 1 || Math.abs(q.a1 - a.a1) < 1)) || (deckSec && Math.abs(q.a0 - a.a0) < 1 && Math.abs(q.a1 - a.a1) < 1)); });
+                if (!c) return;
+                var mk = Math.round(a.c) + ':' + Math.round(c.a0); if (seenM[mk]) return; seenM[mk] = 1;
+                // 継手(製品の図の境目)をまたぐ材は現場付け(3B-05 の 630)
+                var bnd = o === 0 ? [v.x0, v.x1] : [];
+                if (bnd.some(function (x) { return isFinite(x) && x > c.a0 + 1 && x < c.a1 - 1; })) return;
+                var len = Math.round((c.a1 - c.a0) * 10) / 10;
+                var lp = lps.map(function (t) { var m = /^L=([0-9.]+)x([0-9]+)p$/.exec(t.text); return { t: t, l: parseFloat(m[1]), n: parseInt(m[2], 10) }; })
+                  .filter(function (q) { var p0 = o ? q.t.y : q.t.x; return q.n >= 2 && Math.abs(q.l * q.n - len) <= 2 && p0 > c.a0 && p0 < c.a1; })[0];
+                // 同じ材を平面図(B と tw)と立面図(H と tf)で2回描いたものは1本(3B-05 の [-200: 平面図 80・7.5、立面図 200・11 が同じ範囲)。
+                // 範囲(向きと両端)ごとに、向きの2通りのうち多いほうの数
+                var rk = o + ':' + Math.round(c.a0) + '_' + Math.round(c.a1), r = byRange[rk] = byRange[rk] || { n: [0, 0], lp: lp, len: len };
+                r.n[wi]++;
+              });
             });
           });
+          Object.keys(byRange).forEach(function (rk) {
+            var r = byRange[rk], n = Math.max(r.n[0], r.n[1]);
+            if (r.lp) byLen[r.lp.l] = (byLen[r.lp.l] || 0) + r.lp.n * n; else byLen[r.len] = (byLen[r.len] || 0) + n;
+          });
           Object.keys(byLen).forEach(function (len) { add(shp, parseFloat(len), byLen[len], si.title.sub); });
-          if (Object.keys(byLen).length) doneChanACW[shp] = 1;
+          if (Object.keys(byLen).length) doneChanACW[shp] = deckSec ? 'deck' : 1;
         });
       });
 
@@ -3301,6 +3351,19 @@
           });
           if (b) { used.add(a); used.add(b); cnt++; }
         });
+        // □の辺が別の材の線で切られているもの(2026-12-16 ユーザー回答「FB-6x50x110 はどちらも1枚」、桜島 3B-05: □の中を [-200 の線が通り、長さ110の辺が 50+60 に分かれていた):
+        // □の対角線2本(✕。長さ √(L²+W²)、向きが逆、外形 L×W)でも数え、多いほうにする
+        var dg = Math.hypot(fb.l, fb.w), xs = L.filter(function (l) { return Math.abs(Math.hypot(l[2] - l[0], l[3] - l[1]) - dg) < 0.6 && Math.abs(l[0] - l[2]) > 1 && Math.abs(l[1] - l[3]) > 1 && inView(v, { x: (l[0] + l[2]) / 2, y: (l[1] + l[3]) / 2 }); });
+        var xc = 0, xused = new Set();
+        xs.forEach(function (a) {
+          if (xused.has(a)) return;
+          var w0 = Math.abs(a[2] - a[0]), h0 = Math.abs(a[3] - a[1]);
+          if (!((Math.abs(w0 - fb.l) < 0.6 && Math.abs(h0 - fb.w) < 0.6) || (Math.abs(w0 - fb.w) < 0.6 && Math.abs(h0 - fb.l) < 0.6))) return;
+          var sa = (a[2] - a[0]) * (a[3] - a[1]) > 0;
+          var b = xs.find(function (c) { return c !== a && !xused.has(c) && ((c[2] - c[0]) * (c[3] - c[1]) > 0) !== sa && Math.abs(Math.min(c[0], c[2]) - Math.min(a[0], a[2])) < 0.6 && Math.abs(Math.min(c[1], c[3]) - Math.min(a[1], a[3])) < 0.6; });
+          if (b) { xused.add(a); xused.add(b); xc++; }
+        });
+        if (xc > cnt) cnt = xc;
         if (cnt) add('FB-' + fb.t + 'x' + fb.w, fb.l, cnt, 'デッキ受け');
       });
 
@@ -3599,7 +3662,7 @@
         if (!si.shapes.length || si.joint && !(/^(ALC|LGS)下地$/.test(si.title.sub || '') && si.shapes.some(function (x) { return x.charAt(0) === '['; }))) return;
         Array.from(new Set(si.shapes)).forEach(function (shape) {
           if (si.joint && shape.charAt(0) !== '[') return;
-          if (doneShape[shape]) return;
+          if (doneShape[shape] || doneChanACW[shape] === 'deck') return;   // 平面図で読んだ ACW下地・デッキ受けの溝形鋼(3B-05 の DK1 の寸法 130 を長さにしていた)
           // 平面図の寸法線に「デッキ受け L-100x75x7 ── 400 ── 1355.5」と書いてあれば、線の上の数字1つにつき1本(2026-12-14 ユーザー指摘「L-100 のデッキ受けが間違い。
           // 400×1本・1355.5×1本」、26-14 N3G-10: 立面図の横線 589・450・300・523 を拾っていた)。同じ形鋼の断面が2つ(a・b)あっても足さない
           if (shape.charAt(0) === 'L' && (/デッキ受/.test(si.title.sub || '') || si.title.sub === 'ファインフロア受け')) {
