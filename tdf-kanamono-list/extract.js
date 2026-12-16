@@ -910,6 +910,23 @@
         if (m[1] !== m[2]) btOpts[u.text] = [parseFloat(m[1]), parseFloat(m[2])];
       });
     });
+    // BT の表記の下線(表記の書き始めから右へ伸びる横線)のそば(横は書き始めから線の右の端の先500まで・下300〜上450)に、符号が縦に2つ並ぶもの(2026-12-16 ユーザー指摘
+    // 「立面図に BT-250x300x6x6 のマークあり OBBY110,111」、桜島 3B-07: 梁の右端の外に「BT-250x300x6x6 ──」、その右に OBBY110・OBBY111。
+    // 3B-08: 「BT-246x200x19x19 ──」の線の上に OBBY112・OBBY113K):
+    // ウェブ・フランジ各1枚。BT の数は、立面図の✕の箱(高さ = BT のせい、またはせい − フランジ厚)の数(lb.btH。下の数え方)
+    T.forEach(function (bt) {
+      var m = /^BT-([0-9.]+)x[0-9.]+x([0-9.]+)x([0-9.]+)$/.exec(bt.text); if (!m) return;
+      var h = hlines.filter(function (q) { return Math.abs(q.y - bt.y) < 3 && Math.abs(q.x0 - bt.x) < 5 && q.x1 - q.x0 > 500; })[0];
+      if (!h) return;
+      var ms = T.filter(function (u) { return RE_MARK.test(u.text) && !RE_NOT_MARK.test(u.text) && !RE_SECKEY.test(u.text) && u.y - h.y > -300 && u.y - h.y < 450 && u.x > h.x0 && u.x < h.x1 + 500 &&
+        !labels.some(function (lb) { return lb.mark === u.text && Math.abs(lb.x - u.x) < 1 && Math.abs(lb.y - u.y) < 1; }); });
+      if (ms.length !== 2 || Math.abs(ms[0].x - ms[1].x) > 30 || ms[0].text === ms[1].text) return;
+      ms.forEach(function (u) {
+        labels.push({ size: m[2] === m[3] ? 'PL-' + m[2] : 'PL-' + m[2] + '/' + m[3], cnt: 1, mark: u.text, x: u.x, y: u.y, sx: bt.x, sy: bt.y, mekki: false,
+          btH: [parseFloat(m[1]), parseFloat(m[1]) - parseFloat(m[3])] });
+        if (m[2] !== m[3]) btOpts[u.text] = [parseFloat(m[2]), parseFloat(m[3])];
+      });
+    });
     // 引出線が2本以上に分かれて2枚の板を指す表記の下に、符号が2つ縦に並ぶもの(2026-12-10、桜島 3G-01 W・X断面「PL-12x75」→ OGALR52・OGALR51K):
     // 組になった符号のすぐ下(200以内・横60以内)の組になっていない符号も、同じ表記の板1枚
     labels.slice().forEach(function (lb) {
@@ -3290,6 +3307,11 @@
         var c = lb.cnt;
         if (lb.xbox) { var dn = detailCount(lb); if (dn >= 2) c = dn * bhBoth(); }
         var m3 = RE_PL3.exec(lb.size);
+        // BT の下線の右の符号(lb.btH): 図の中の✕の箱(高さ = BT のせい、またはせい − フランジ厚。±2)の数(2026-12-16、桜島 3B-07: BT-250 の箱 149x244 が A・B 断面の2か所)
+        if (lb.btH && views.xBoxes) {
+          var nbt = views.xBoxes.filter(function (b) { return inView(v, b) && lb.btH.some(function (hh) { return Math.abs(b.h - hh) < 2; }); }).length;
+          if (nbt >= 1) c = nbt;
+        }
         if (m3 && c === 1 && !lb.xbox) { var sg3 = flangeSegs(lb.sx, lb.sy, parseFloat(m3[2])); if (sg3 && sg3.n >= 2) c = sg3.n; }
         // 引出線(先が1本)の先が✕の箱なら、同じ高さ(1以内)・同じ大きさ(1以内)の✕の箱で横1500以内のものの数(2026-12-15 ユーザー指摘「ABAR1K は2枚」、
         // 26-14 N3B-34: 小梁 3SB248 の下の「PL-9×110×100」の✕の箱が2つ並び、引出線は右の箱だけ)
@@ -5149,7 +5171,14 @@
             var g = groups[key], len = Math.round((g.a1 - g.a0) * 10) / 10;
             var d = nums.find(function (t) { var p = o ? t.y : t.x; return Math.abs(parseFloat(t.text) - len) < 0.15 && p > g.a0 && p < g.a1; });
             if (!d) return;
-            var n = Math.max(g.c[0].length, g.c[1].length), k = String(parseFloat(d.text));
+            // 同じ範囲の材が平面図と立面図の両方に描かれていれば(位置が1000以上離れる)、多いほうの図の本数(2026-12-16 ユーザー指摘「DK1,2断面の本数が間違い」、
+            // 桜島 3B-08: 等辺の L-75x75x6 は平面図と立面図の線が同じ脚の組になり、2290 1→2・2345 2→4 と二重に数えていた)
+            var perView = function (cs) {
+              var srt = cs.slice().sort(function (a, b) { return a - b; }), best = 0, run = 0;
+              srt.forEach(function (c, i) { run = i && c - srt[i - 1] < 1000 ? run + 1 : 1; if (run > best) best = run; });
+              return best;
+            };
+            var n = Math.max(perView(g.c[0]), perView(g.c[1])), k = String(parseFloat(d.text));
             byLen[k] = byLen[k] || { len: parseFloat(d.text), n: 0, d: d };
             byLen[k].n += n;
           });
