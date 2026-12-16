@@ -5131,7 +5131,8 @@
         [0, 1].forEach(function (o) {
           var segs = L.filter(function (l) { return isDeck(l) && (o ? Math.abs(l[0] - l[2]) < 0.5 : Math.abs(l[1] - l[3]) < 0.5) && inView(v, { x: (l[0] + l[2]) / 2, y: (l[1] + l[3]) / 2 }); })
             .map(function (l) { return o ? { a0: Math.min(l[1], l[3]), a1: Math.max(l[1], l[3]), c: l[0] } : { a0: Math.min(l[0], l[2]), a1: Math.max(l[0], l[2]), c: l[1] }; })
-            .filter(function (g) { return g.a1 - g.a0 > 300; });
+            // 短い材も(300 → 100。2026-12-16 ユーザー指摘「L-100x75x7(長さ176.4)が漏れてる」、桜島 3B-06: 継手と小梁の間の 176.4)
+            .filter(function (g) { return g.a1 - g.a0 > 100; });
           var same = function (a, dc) { return segs.some(function (b) { return Math.abs(b.c - a.c - dc) < 0.5 && Math.abs(b.a0 - a.a0) < 0.5 && Math.abs(b.a1 - a.a1) < 0.5; }); };
           var groups = {};
           segs.forEach(function (a) {
