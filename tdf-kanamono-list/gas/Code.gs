@@ -13,7 +13,7 @@
  * 利用記録は利用者に分からないようにする(アプリ側は結果を表示しない)。
  * デプロイ: ウェブアプリ / 次のユーザーとして実行=自分 / アクセスできるユーザー=全員
  */
-const CODE_VERSION = '2026-12-01b';
+const CODE_VERSION = '2026-12-16a';
 const ORDERS_FOLDER_ID = '1Pp68pZl9gki8WfOLmrV1L0UG6-hPjyER';   // ドライブ「切板CSV工事別まとめ」(短管リストと同じフォルダ)
 const SHEET_SETTING = '設定';
 const SHEET_RECORD = '記録';
@@ -139,7 +139,7 @@ function readOrders_(kojiNo) {
   const f = it.next();
   const rows = Utilities.parseCsv(readCsvText_(f).replace(/^\uFEFF/, ''));
   const head = rows[0] || [], col = function (h) { return head.indexOf(h); };
-  const iMark = col('符号'), iN = col('数量'), iNet = col('ネット重量(kg)') + 1, iName = col('工事名'), iFile = col('ファイル名');
+  const iMark = col('符号'), iN = col('数量'), iNet = col('ネット重量(kg)') + 1, iName = col('工事名'), iFile = col('ファイル名'), iT = col('板厚(mm)');
   if (iMark < 0 || iN < 0 || iNet < 1) throw new Error(koji + '.csv の見出し(符号・数量・ネット重量)が見つかりません');
   const marks = {};
   for (let r = 1; r < rows.length; r++) {
@@ -148,6 +148,8 @@ function readOrders_(kojiNo) {
     const o = marks[mk] || (marks[mk] = { n: 0, w: null, nos: [] });
     o.n += parseFloat(v[iN]) || 0;
     const w = parseFloat(v[iNet]); if (o.w === null && w > 0) o.w = w;
+    // 板厚(2026-12-16。画面で BT の符号のサイズ〈ウェブかフランジか〉を決めるのに使う)
+    if (iT >= 0 && o.t === undefined) { const t = parseFloat(v[iT]); if (t > 0) o.t = t; }
     const nm = String(v[iName] || '').normalize('NFKC'), m = /<([^>]+)>/.exec(nm);
     // ファイル名の「TLPLATE」が無いもの(26-11 の「11-2-915.CSV」)で「915.CSV」になっていた(2026-11-26)→ 数字と「-」の並びだけを取る
     const no = m ? m[1] : ((/\d+(?:-\d+)+/.exec(String(v[iFile] || '')) || [])[0] || '');

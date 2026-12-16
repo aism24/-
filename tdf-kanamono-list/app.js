@@ -89,6 +89,17 @@ function markBh(items, marks) {
   if (!marks) return;
   items.forEach(it => { if (it.bh && !it.bhNoted && it.name && !marks[it.name]) { it.note = (it.note ? it.note + '・' : '') + '要確認(BH手配)'; it.bhNoted = true; } });
 }
+// 板厚の候補がある行(extract.js の tOpts。BT の下に W・FK の無い符号が2つ並び、どちらがウェブ・フランジか図面で決められないもの)は、
+// 注文書(切板CSV)のその符号の板厚が候補にあれば、サイズを「PL-板厚」にする(2026-12-16 ユーザー指示「注文書で板厚を合致させて」、桜島 3B-02 の OBBY97・OBBY96)。
+// 注文書が読めない・符号が無い・板厚が候補に無いときは「PL-9/12」のまま
+function setOrderThick(items, marks) {
+  if (!marks) return;
+  items.forEach(it => {
+    if (!it.tOpts || !it.name || !marks[it.name]) return;
+    const t = parseFloat(marks[it.name].t);
+    if (it.tOpts.some(x => Math.abs(x - t) < 0.01)) { it.size = 'PL-' + t; delete it.tOpts; }
+  });
+}
 // 利用記録は画面に何も出さない(成功・失敗とも)。docs/know-how/usage-log-hidden-check.md
 function apiPostQuiet(payload) {
   if (!GAS_URL) return;
@@ -647,7 +658,7 @@ function render() {
   // 重量と注文書の照合(工事ごと)。不足(注文書の合計より使う枚数が多い符号)は枚数を赤に
   const chkBy = new Map();
   prods.forEach(({ t, p }) => { const k = kojiOf(t); if (!chkBy.has(k)) chkBy.set(k, []); chkBy.get(k).push(p); });
-  prods.forEach(({ t, p }) => markBh(p.items, (ordersOf(kojiOf(t)) || {}).marks));
+  prods.forEach(({ t, p }) => { const mk = (ordersOf(kojiOf(t)) || {}).marks; setOrderThick(p.items, mk); markBh(p.items, mk); });
   chkBy.forEach((ps, k) => chkBy.set(k, KanamonoExcel.checkMarks(ps, (ordersOf(k) || {}).marks)));
   let html = orderInfoHtml();
   prods.forEach(({ t, p }) => {
@@ -1076,7 +1087,7 @@ async function runPlan(plan) {
     if (!groups.has(key)) groups.set(key, { sheet: key.replace(/[\\/?*\[\]:]/g, '_').slice(0, 31), head: { kojiNo: r.kojiNo || '', koji: f.res.koji || r.abbr || '' }, products: [], tdfs: [] });
     const g = groups.get(key), qty = Number(r.qty) || p.dai || 1;
     g.products.push({ zuban: p.zuban, name: p.name, size: p.size, length: p.length, dai: qty, link: r.link, rank: partRank(r.partEff),
-      items: p.items.map(it => Object.assign({ size: it.size, name: it.name, n: it.n * qty, note: it.note }, it.bh ? { bh: true } : {})), src: p, f });
+      items: p.items.map(it => Object.assign({ size: it.size, name: it.name, n: it.n * qty, note: it.note }, it.bh ? { bh: true } : {}, it.tOpts ? { tOpts: it.tOpts.slice() } : {})), src: p, f });
     if (!g.tdfs.includes(f)) g.tdfs.push(f);
   });
   // 並び: 工事 → 柱 → 大梁 → 小梁 → その他 → 製品番号順(1枚目の一覧の行も同じ)
@@ -1099,7 +1110,7 @@ async function runPlan(plan) {
   if (!groups.size) { await notice('金物リストを作れませんでした', rows.map(r => `${r.abbr} ${r.mark}: ${r.status}`).join('\n')); return; }
   // 注文書(工事ごと。startPlan で読み始めている)が届いてから Excel を作る
   await Promise.all(gs.map(g => ordersFor(g.head.kojiNo)));
-  gs.forEach(g => { g.orders = ordersOf(g.head.kojiNo); g.products.forEach(x => markBh(x.items, (g.orders || {}).marks)); });
+  gs.forEach(g => { g.orders = ordersOf(g.head.kojiNo); g.products.forEach(x => { setOrderThick(x.items, (g.orders || {}).marks); markBh(x.items, (g.orders || {}).marks); }); });
   render();
   // 画面の「Excelダウンロード」で作り直すときのために、一覧の行と工事ごとの製品(並び順 ord・リンク)を覚えておく
   state.planCtx = { rows, groups: gs.map(g => ({ sheet: g.sheet, head: g.head, prods: g.products.map(x => ({ ord: x.ord, link: x.link })) })) };
