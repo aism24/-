@@ -1386,7 +1386,11 @@
       //  表記の PL-9 は DK2 の図の中)
       if (lb.variants) { var sv = sectionOf({ x: lb.sx, y: lb.sy, text: 'PL-9' }, titles); if (sv && secInfo[sv.letter]) s = sv; }
       var si = secInfo[s.letter];
+      // 同じ断面で同じ符号に別の板厚の表記(PL どうし・GPL どうし)が付いていれば、先に読んだ板厚で数え、備考に「図面NG(板厚違い)」
+      // (2026-12-16 ユーザー回答「PL-16 が間違い。PL-19 が正しい」「備考に 図面NG(板厚違い) を入れる」、桜島 3B-04 D断面: 左上「PL-19 / OBRY176」・右上「PL-16 / OBRY176」)
+      var ngT = si.plates[lb.mark] && kindOf(si.plates[lb.mark].size) === kindOf(lb.size) && kindOf(lb.size) !== 'STEEL' && thickOf(si.plates[lb.mark].size) !== thickOf(lb.size);
       si.plates[lb.mark] = si.plates[lb.mark] || { size: lb.size, n: 0, mekki: false };
+      if (ngT) si.plates[lb.mark].ngThick = true;
       si.plates[lb.mark].n += lb.cnt;
       si.cntMin = Math.min(si.cntMin || Infinity, lb.cnt);
       if (lb.variants) si.plates[lb.mark].variants = lb.variants;   // 場所ごとに違う符号の並び(3B-01 の OBBY92〜95)
@@ -2374,6 +2378,7 @@
             else if (p.n < marks[m].n) marks[m].n = p.n;
             var nt0 = p.note || si.title.sub || '';
             if (p.noHole) nt0 = (nt0 ? nt0 + '・' : '') + '要確認(孔)';
+            if (p.ngThick) nt0 = (nt0 ? nt0 + '・' : '') + '図面NG(板厚違い)';
             marks[m].notes.push(nt0 + (p.mekki ? '|めっき' : '') + (qmark ? '#Q' : ''));
           });
         });
