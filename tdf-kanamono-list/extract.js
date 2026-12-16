@@ -1257,19 +1257,24 @@
         var col = [u], cur = u;
         for (;;) {   // 下へ、番号が1つ増える符号をたどる
           var a = numOf(cur);
-          var nx = mk.find(function (w) { var b = numOf(w); return b && b.p === a.p && b.n === a.n + 1 && Math.abs(w.x - cur.x) < 5 && cur.y - w.y >= 100 && cur.y - w.y <= 200; });
+          var nx = mk.find(function (w) { var b = numOf(w); return b && b.p === a.p && b.n === a.n + 1 && Math.abs(w.x - cur.x) < 10 && cur.y - w.y >= 100 && cur.y - w.y <= 200; });
           if (!nx) break; col.push(nx); cur = nx;
         }
-        if (col.length < 3 || mk.some(function (w) { var b = numOf(w), a = numOf(u); return b && b.p === a.p && b.n === a.n - 1 && Math.abs(w.x - u.x) < 5 && w.y - u.y >= 100 && w.y - u.y <= 200; })) return;
+        if (col.length < 2 || mk.some(function (w) { var b = numOf(w), a = numOf(u); return b && b.p === a.p && b.n === a.n - 1 && Math.abs(w.x - u.x) < 10 && w.y - u.y >= 100 && w.y - u.y <= 200; })) return;
         col.forEach(function (w) { inStack.add(w); });
         stacks.push(col);
       });
+      // 符号が2つだけの並びは、同じ並び(同じ符号)が左右に2つあるものだけ(2026-12-16、桜島 3B-04 DK2 の OBBY101・102。
+      //  BT の表記の下の OBBY106・107(ウェブ・フランジ。3B-02 の決まり)は1つだけなので並びにしない)
+      var key = function (col) { return col.map(function (w) { return w.text; }).join(','); };
+      stacks = stacks.filter(function (col) { return col.length >= 3 || stacks.some(function (c2) { return c2 !== col && key(c2) === key(col) && Math.abs(c2[0].x - col[0].x) > 300 && Math.abs(c2[0].x - col[0].x) < 3000 && Math.abs(c2[0].y - col[0].y) < 600; }); });
+      inStack = new Set(); stacks.forEach(function (col) { col.forEach(function (w) { inStack.add(w); }); });
       if (!stacks.length) return;
       var isSt = function (lb) { return stacks.some(function (col) { return col.some(function (w) { return w.text === lb.mark && Math.abs(w.x - lb.x) < 1 && Math.abs(w.y - lb.y) < 1; }); }); };
       stacks.forEach(function (col) {
         var top = col[0], bot = col[col.length - 1];
         // 符号の並びの持ち主 = 高さが並びの範囲(上下100)に入る板の表記のうち横に一番近いもの(1000以内)
-        var own = T.filter(function (u) { return RE_PLATE.test(u.text) && u.y >= bot.y - 100 && u.y <= top.y + 100 && Math.abs(u.x - bot.x) < 1000; })
+        var own = T.filter(function (u) { return RE_PLATE.test(u.text) && u.y >= bot.y - 300 && u.y <= top.y + 100 && Math.abs(u.x - bot.x) < 1000; })
           .sort(function (a, b) { return Math.abs(a.x - bot.x) - Math.abs(b.x - bot.x); })[0];
         if (!own) return;
         var freed = [];
@@ -1377,8 +1382,15 @@
         if (!far && !(st && tips[0].y < s.y) && !nearer && !tipFar) return;
         if (st && st !== s && /^[A-Za-z]$/.test(st.letter) && /^[A-Za-z]$/.test(s.letter)) s = st;
       })();
+      // 場所ごとに違う符号の並びは、組にした板の表記の断面(2026-12-16、桜島 3B-04: DK2 の右の OBBY101・102 の並びは DK3 の見出しにわずかに近く、DK3 の板にしていた。
+      //  表記の PL-9 は DK2 の図の中)
+      if (lb.variants) { var sv = sectionOf({ x: lb.sx, y: lb.sy, text: 'PL-9' }, titles); if (sv && secInfo[sv.letter]) s = sv; }
       var si = secInfo[s.letter];
+      // 同じ断面で同じ符号に別の板厚の表記(PL どうし・GPL どうし)が付いていれば、先に読んだ板厚で数え、備考に「図面NG(板厚違い)」
+      // (2026-12-16 ユーザー回答「PL-16 が間違い。PL-19 が正しい」「備考に 図面NG(板厚違い) を入れる」、桜島 3B-04 D断面: 左上「PL-19 / OBRY176」・右上「PL-16 / OBRY176」)
+      var ngT = si.plates[lb.mark] && kindOf(si.plates[lb.mark].size) === kindOf(lb.size) && kindOf(lb.size) !== 'STEEL' && thickOf(si.plates[lb.mark].size) !== thickOf(lb.size);
       si.plates[lb.mark] = si.plates[lb.mark] || { size: lb.size, n: 0, mekki: false };
+      if (ngT) si.plates[lb.mark].ngThick = true;
       si.plates[lb.mark].n += lb.cnt;
       si.cntMin = Math.min(si.cntMin || Infinity, lb.cnt);
       if (lb.variants) si.plates[lb.mark].variants = lb.variants;   // 場所ごとに違う符号の並び(3B-01 の OBBY92〜95)
@@ -1857,7 +1869,10 @@
       if (no < 0) return;
       var lbs = labels.filter(function (lb) {
         var dy = lb.y - t.y, dx = Math.abs(lb.x - t.x);
-        return dy > 100 && dy < 2600 && dx < 1900 && !isLeft(lb) && !sectionOf({ x: lb.x, y: lb.y, text: lb.mark }, titles);
+        return dy > 100 && dy < 2600 && dx < 1900 && !isLeft(lb) && !sectionOf({ x: lb.x, y: lb.y, text: lb.mark }, titles) &&
+          // 断面の板として読んだ符号は除く(2026-12-16 ユーザー指摘「3Sb692-6 に OBY203 は無い」、桜島 3B-04: B断面の GPL-16 OBY203 は
+          // 断面の見出しより少し下に書かれていて、レイヤ「デッキ受け」の詳細図の板として隣の製品でも数えていた)
+          !Object.keys(secInfo).some(function (L1) { var pl = secInfo[L1].plates[lb.mark]; return pl && pl.size === lb.size; });
       });
       if (lbs.length) layerDetails.push({ title: t.text, layer: no + 1, labels: lbs });
     });
@@ -2267,6 +2282,33 @@
           else if (h.n && h.n < cntOf(L1) && !f.matched.length && /デッキ受け/.test(secInfo[L1].title.sub || '')) f.unmatched = h.n;
         });
       }
+      // 場所ごとに違う符号の並び(OBBY92〜95 など)を持つ断面は、旗の数ではなく立面図の板の場所の数で数える
+      // (2026-12-16 ユーザー指摘「DK2・3断面の上側リブPLが拾い漏れ(101・104)。枚数も違う(旗の数ではなく平面と立面を参照する)」、桜島 3B-04:
+      //  旗は DK2・DK3 とも1つ。立面図の上フランジをはさんで上(BT)と下(梁のウェブ)に付くリブ(板厚だけ離れた縦線の組)は #BT1 側に2か所・#BT3 側に3か所)。
+      //  場所 = 上フランジの上面から上へ伸びる、断面の板厚だけ離れた縦線の組。一番近い、その板厚の並びを持つ断面の旗の場所にする
+      if (elev) (function () {
+        var vsec = Object.keys(secInfo).filter(function (L1) { var f = flagsBySec[L1]; return f && !f.matched.length && !f.explicit && Object.keys(secInfo[L1].plates).some(function (m) { return secInfo[L1].plates[m].variants; }); });
+        if (!vsec.length) return;
+        var cnt = {};
+        var tOf = function (L1) { var ts = []; Object.keys(secInfo[L1].plates).forEach(function (m) { var p = secInfo[L1].plates[m]; if (p.variants) ts.push(thickOf(p.size)); }); return ts; };
+        var up = vlines.filter(function (l) { return Math.abs(l.y0 - elev.top) < 1 && l.y1 - l.y0 > 50 && l.y1 - l.y0 < 400 && l.x > elev.x0 && l.x < elev.x1; }).sort(function (a, b) { return a.x - b.x; });
+        var used = new Set();
+        up.forEach(function (a) {
+          if (used.has(a)) return;
+          var b = up.find(function (q) { return q !== a && !used.has(q) && q.x > a.x && vsec.some(function (L1) { return tOf(L1).some(function (t) { return Math.abs(q.x - a.x - t) < 0.6; }); }); });
+          if (!b) return;
+          used.add(a); used.add(b);
+          var xm = (a.x + b.x) / 2, th = b.x - a.x;
+          if (positions.some(function (p) { return p.secs.length && xm > p.x - 20 && xm < (p.x1 || p.x) + 20; })) return;   // 旗の当たった梁の板(A・B のスチフナ)の上の部分は除く
+          var best = null, bd = Infinity;
+          looseFlags.forEach(function (lf) {
+            if (vsec.indexOf(lf.L1) < 0 || !tOf(lf.L1).some(function (t) { return Math.abs(th - t) < 0.6; })) return;
+            var d = Math.abs(lf.fx - xm); if (d < bd) { bd = d; best = lf.L1; }
+          });
+          if (best) cnt[best] = (cnt[best] || 0) + 1;
+        });
+        vsec.forEach(function (L1) { var f = flagsBySec[L1]; if (cnt[L1] && cnt[L1] > f.unmatched) f.unmatched = cnt[L1]; });
+      })();
       // 旗の無い板 → 同じ板厚で旗のある場所の断面を引き継ぐ
       positions.forEach(function (p) {
         if (p.secs.length) return;
@@ -2336,6 +2378,7 @@
             else if (p.n < marks[m].n) marks[m].n = p.n;
             var nt0 = p.note || si.title.sub || '';
             if (p.noHole) nt0 = (nt0 ? nt0 + '・' : '') + '要確認(孔)';
+            if (p.ngThick) nt0 = (nt0 ? nt0 + '・' : '') + '図面NG(板厚違い)';
             marks[m].notes.push(nt0 + (p.mekki ? '|めっき' : '') + (qmark ? '#Q' : ''));
           });
         });
