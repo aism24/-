@@ -562,6 +562,9 @@
       // (2026-11-30 ユーザー指摘「C断面に 2PL-9 の AGAR5K。2か所から引き出しているのでそこで4枚」、26-14 N2G-19)
       var h = multi ? hlines.filter(function (l) { return Math.abs(l.y - o.sy) < 2 && Math.abs(l.x1 - o.sx) < 2 && l.x1 - l.x0 > 200; })[0]
         : hlines.filter(function (l) { return Math.abs(l.y - o.sy) < 2 && Math.abs(l.x0 - o.sx) < 2 && l.x1 - l.x0 > 200; })[0];
+      // 線が文字の左にあり、文字の書き始めで終わるもの(その端から斜めの線)も(2026-12-17、桜島 3B-10: 左の柱の足元の「──── PL-12x50 / OBEY75」は
+      // 線の右端から✕の箱2つへ。右の柱は線が文字の下で2枚と読めていた)
+      if (!h && !multi) h = hlines.filter(function (l) { return Math.abs(l.y - o.sy) < 2 && Math.abs(l.x1 - o.sx) < 2 && l.x1 - l.x0 > 200; })[0];
       if (!h) return;
       // 左端(文字の書き始め)から分かれるものも(2026-11-27 ユーザー指摘、26-14 N2G-11 の拡大図「PL-9 <AGAR5K>」は左端から2本)
       var tips = [];
@@ -1480,8 +1483,14 @@
         // (2026-12-15 ユーザー指摘「A断面のAB29がB断面で拾われてしまう」、26-14 N3B-12: 「GPL-9 / AB29」の符号は B断面の見出しに近いが、引出線は約1350左の A断面の図の板を指す。
         //  先は B断面の見出しから横に約2800)
         var tipFar = st && st !== s && Math.abs(tips[0].x - cxOf(st)) + 300 < Math.abs(tips[0].x - cxOf(s)) && Math.abs(tips[0].x - cxOf(s)) > 2500;
-        if (!far && !(st && tips[0].y < s.y) && !nearer && !tipFar) return;
-        if (st && st !== s && /^[A-Za-z]$/.test(st.letter) && /^[A-Za-z]$/.test(s.letter)) s = st;
+        // 表記(引出線の元)と引出線の先が同じ別の断面の図の中にあるときも(2026-12-17、桜島 3B-10: H断面の左の「PL-12 ── OBRY185」の符号は左の G断面〈塞ぎPL〉の見出しに、
+        //  E断面の「GPL-6 / OBRY186」の符号は右の K1断面〈サヤ管〉の見出しにわずかに近く、そちらの板にしていた。表記と引出線の先はどちらも H・E断面の図の中)
+        //  符号の近い断面の図に同じ板厚の表記が無いときだけ(G断面は PL-6 だけ、K1断面は板の表記が無い。N3B-05 の ABGR46 などは変えない)
+        var tkL = thickOf(lb.size);
+        var both = st && st !== s && sL === st && Math.abs(tips[0].x - cxOf(s)) > 1000 &&
+          !T.some(function (u) { var z = u.text.replace(/^(リブ|返し|サイド|カバー|Cov\.|捨て|ファスナー)/, ''); return RE_PLATE.test(z) && thickOf(plateSize(z)) === tkL && sectionOf(u, titles) === s; });
+        if (!far && !(st && tips[0].y < s.y) && !nearer && !tipFar && !both) return;
+        if (st && st !== s && ((both && !far && !(tips[0].y < s.y) && !nearer && !tipFar) || (/^[A-Za-z]$/.test(st.letter) && /^[A-Za-z]$/.test(s.letter)))) s = st;
       })();
       // 場所ごとに違う符号の並びは、組にした板の表記の断面(2026-12-16、桜島 3B-04: DK2 の右の OBBY101・102 の並びは DK3 の見出しにわずかに近く、DK3 の板にしていた。
       //  表記の PL-9 は DK2 の図の中)
@@ -2368,8 +2377,13 @@
             var n = grp.length;
             // 旗だけの断面(立面図の板に当たらない)は、組の中で、立面図の板に当たった別の断面(副題が同じ・同じ板厚)の旗のそば(300以内)の板を引く
             // (2026-11-27、26-14 N2G-07: 階段受けの GPL-12 4か所 = c 2 + d 2。c を 4 にして AGA21 が多かった)
+            // 組の中で、立面図の板に当たらない別の断面(同じ板厚)の旗のほうが近い(300以内)板も引く
+            // 副題の無い断面どうしだけ(コン止め・デッキ受け・ALC下地 の断面は旗が板の組に当たらないことが多く、引くと減りすぎる)
+            // (2026-12-17、桜島 3B-10: 柱〈EP20W〉の取り付く C断面〈5565〉と H断面〈2985〉は同じ PL-12 の組。C を 2か所と数え OBEY76・OBY221 などが1枚多かった)
             if (!flagsBySec[lf.L1].matched.length) n -= grp.filter(function (q) {
-              return flagHits.some(function (o) { return o.L1 !== lf.L1 && secInfo[o.L1].plateT.has(tt) && (secInfo[o.L1].title.sub || '') === (si.title.sub || '') && Math.abs(q.x - o.fx) <= 300; });   // 立面図の板に当たった、副題が同じ断面の旗だけ
+              return flagHits.some(function (o) { return o.L1 !== lf.L1 && secInfo[o.L1].plateT.has(tt) && (secInfo[o.L1].title.sub || '') === (si.title.sub || '') && Math.abs(q.x - o.fx) <= 300; }) ||   // 立面図の板に当たった、副題が同じ断面の旗だけ
+                (!si.title.sub && looseFlags.some(function (o) { return o.L1 !== lf.L1 && secInfo[o.L1] && !secInfo[o.L1].title.sub && secInfo[o.L1].plateT.has(tt) && Math.abs(q.x - o.fx) <= 300 &&
+                  !looseFlags.some(function (m) { return m.L1 === lf.L1 && Math.abs(q.x - m.fx) <= Math.abs(q.x - o.fx); }); }));
             }).length;
             hits[lf.L1] = { n: n, key: tt + '|' + near.len.toFixed(0) + '|' + near.y0.toFixed(0) }; order.push(lf.L1);
             return true;
@@ -3069,6 +3083,23 @@
         var multi = Object.keys(others).length > 0, sNote = multi ? 'サヤ管・要確認(長さ)' : 'サヤ管';
         if (nSaya) { add(saya.size, saya.len, nSaya, sNote); sayaCounted = true; }
         Object.keys(others).forEach(function (ln) { add(saya.size, parseFloat(ln), others[ln], sNote); });
+        // 凡例の長さが2種類以上(「サヤ管 <TS140>」と「サヤ管 <TS30>」)の図面は、ほかの凡例の長さの管(サヤ管のレイヤの、外径だけ離れた長さの同じ縦2本)も数える
+        // (2026-12-17、桜島 3B-10: 上フランジの上の 140 が4本と、下フランジの下の 30 が4本。30 を拾っていなかった)
+        //  (長さを絵で測る図面〈凡例が2種類なので長さが1つに決まらない〉は、測れる 100〜400 の管だけ数えている)
+        if ((nSaya || sayaCounted) && saya.layers.length) {
+          var tsLens = [];
+          T.forEach(function (w) { if (!/^[<〈＜]TS[0-9.]+[>〉＞]$/.test(w.text)) return; var x = parseFloat(w.text.slice(3)); if (x !== saya.len && !others[x] && !items[saya.size + '|' + x] && tsLens.indexOf(x) < 0) tsLens.push(x); });
+          tsLens.forEach(function (ln) {
+            var vt = L.filter(function (l) { return saya.layers.indexOf(l[4]) >= 0 && Math.abs(l[0] - l[2]) < 0.5 && Math.abs(Math.abs(l[3] - l[1]) - ln) < 0.6 && inView(v, { x: l[0], y: (l[1] + l[3]) / 2 }); })
+              .map(function (l) { return { p: l[0], a: Math.min(l[1], l[3]) }; });
+            var seenT = {}, nT = 0;
+            vt.forEach(function (a) {
+              if (!vt.some(function (b2) { return Math.abs(b2.p - a.p - saya.od) < 0.6 && Math.abs(b2.a - a.a) < 0.6; })) return;
+              var k = a.p.toFixed(1) + ',' + a.a.toFixed(1); if (seenT[k]) return; seenT[k] = 1; nT++;
+            });
+            if (nT) add(saya.size, ln, nT, sNote);
+          });
+        }
       }
       // 板の表記と組にならない GEN の符号で、引出線の先が断面図の中の板(平行な2本の線)のもの(2026-12-11 ユーザー指摘、桜島 4G-08 の H断面「OGAR111」:
       // 平面図の B 旗の CSb496 の仕口に Sb49b が付き、その中の補強板 PL-9 が平面図でウェブの両側に描かれている。断面は作図漏れで、H断面の板に引出線を引いて
@@ -3794,6 +3825,37 @@
         if (!si.shapes.length || si.joint && !(/^(ALC|LGS)下地$/.test(si.title.sub || '') && si.shapes.some(function (x) { return x.charAt(0) === '['; }))) return;
         Array.from(new Set(si.shapes)).forEach(function (shape) {
           if (si.joint && shape.charAt(0) !== '[') return;
+          // 断面の副題(ALC下地・LGS下地)と別の下地のレイヤに書かれた溝形鋼の表記(2026-12-17、桜島 3B-10 F断面〈LGS下地〉: LGS下地の [-75x40x5x7 と、ALC下地のレイヤの
+          // 「ALC下地 [-100x50x5x7.5」2つ〈上下〉。今までは LGS下地 の長さ80の線で [-100 を 80×9 にしていた): その下地として読む。
+          // 長さ = 断面図の中の同じレイヤの、表記の引出線の先の横線の長さ(119.5)、本数 = 平面図(図の中)の同じレイヤ・同じ長さの縦線の場所の数(横60以内は1か所)× 断面図の表記の数
+          if (shape.charAt(0) === '[' && (function () {
+            var lbs = T.filter(function (t) { return t.text === shape && t.lay > 0 && ((sectionOf(t, titles) || {}).letter === L1 || (sectionOf(shapeAnchor(t), titles) || {}).letter === L1); });
+            if (!lbs.length) return false;
+            var ln = P.layers[lbs[0].lay - 1] || '';
+            if (!/^(ALC|LGS)下地$/.test(ln) || !/^(ALC|LGS)下地$/.test(si.title.sub || '') || ln === si.title.sub || lbs.some(function (t) { return t.lay !== lbs[0].lay; })) return false;
+            var lay = lbs[0].lay, lens = {};
+            lbs.forEach(function (t) {
+              var lt = leaderTips(t); if (!lt || lt.tips.length !== 1) return;
+              var tp = lt.tips[0];
+              L.forEach(function (l) {
+                if (l[4] !== lay || Math.abs(l[1] - l[3]) > 0.5 || Math.abs(l[0] - l[2]) < 50) return;
+                if (Math.abs(l[1] - tp.y) > 120 || tp.x < Math.min(l[0], l[2]) - 60 || tp.x > Math.max(l[0], l[2]) + 60) return;
+                var k = (Math.round(Math.abs(l[0] - l[2]) * 10) / 10); lens[k] = (lens[k] || 0) + 1;
+              });
+            });
+            var len = Object.keys(lens).map(parseFloat).sort(function (a, b) { return lens[b] - lens[a] || b - a; })[0];
+            if (!len) return false;
+            // 同じ高さに3か所以上並ぶ列の線だけ(寸法の列の「塞ぎPL」の印などは除く)
+            var xs = [], cand = vlines.filter(function (l) { return l.lay === lay && Math.abs(l.y1 - l.y0 - len) <= 0.6 && inView(v, { x: l.x, y: (l.y0 + l.y1) / 2 }); });
+            cand.forEach(function (l) {
+              var row = []; cand.forEach(function (o) { if (Math.abs(o.y0 - l.y0) < 1 && !row.some(function (x) { return Math.abs(x - o.x) < 60; })) row.push(o.x); });
+              if (row.length >= 3 && !xs.some(function (x) { return Math.abs(x - l.x) < 60; })) xs.push(l.x);
+            });
+            if (xs.length < 2) return false;
+            doneShape[shape] = 1;
+            add(shape, len, xs.length * lbs.length, ln);
+            return true;
+          })()) return;
           if (doneShape[shape] || doneChanACW[shape] === 'deck') return;   // 平面図で読んだ ACW下地・デッキ受けの溝形鋼(3B-05 の DK1 の寸法 130 を長さにしていた)
           // 平面図の寸法線に「デッキ受け L-100x75x7 ── 400 ── 1355.5」と書いてあれば、線の上の数字1つにつき1本(2026-12-14 ユーザー指摘「L-100 のデッキ受けが間違い。
           // 400×1本・1355.5×1本」、26-14 N3G-10: 立面図の横線 589・450・300・523 を拾っていた)。同じ形鋼の断面が2つ(a・b)あっても足さない
@@ -3905,6 +3967,15 @@
               var byY = {}; prs.forEach(function (a) { var k = Math.round(a.y0); byY[k] = (byY[k] || 0) + 1; });
               var rowK = Object.keys(byY).filter(function (k) { return byY[k] >= 3; });
               cnt = rowK.length ? prs.filter(function (a) { return rowK.indexOf(String(Math.round(a.y0))) >= 0; }).length : prs.length;
+              // LGS下地のレイヤで数えるときは、同じ列(縦の組の高さの範囲)に向きを90度変えて横向きに描かれた同じ長さの材(同じ x に横線2本以上)も1本ずつ足す
+              // (2026-12-17、桜島 3B-10: 平面図の [-75x40x5x7 は 40x80 の箱が9つと、A断面〈2530〉の梁に沿う向きの 80x40 の箱が1つ = 10)
+              if (lgsLay && prs.length) {
+                var yA = Math.min.apply(null, prs.map(function (a) { return a.y0; })), yB = Math.max.apply(null, prs.map(function (a) { return a.y1; }));
+                var hz = L.filter(function (l) { return l[4] === lgsLay && Math.abs(l[1] - l[3]) < 0.5 && Math.abs(Math.abs(l[0] - l[2]) - len) < 0.6 && l[1] >= yA - 1 && l[1] <= yB + 1 && inView(v, { x: (l[0] + l[2]) / 2, y: l[1] }); });
+                var hx = {};
+                hz.forEach(function (l) { var k = Math.round(Math.min(l[0], l[2])); hx[k] = (hx[k] || 0) + 1; });
+                cnt += Object.keys(hx).filter(function (k) { return hx[k] >= 2 && !prs.some(function (a) { return Math.abs(a.x - k) < len + 50; }); }).length;
+              }
               // C- の列(2026-11-27 ユーザー指摘「N2G-05 の L側の C-100 250 が1本不足。仕口下が拾えていない？」): 仕口の下の C は向きを90度変えて横向きに描かれる
               // (長さの同じ横線の組)。列の組で一番多いレイヤの組だけを数え(小梁の線の組は除く)、同じレイヤの横向きの組で列の上下600以内のものを足す
               if (rowK.length && shape.charAt(0) === 'C') {
