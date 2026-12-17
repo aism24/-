@@ -5352,6 +5352,19 @@
     });
     // 図面の上段の図から順(チェックしやすい)。同じ図の製品は製品名の番号順(GJ9→GJ10→GJ12)
     result.products.sort(function (a, b) { return a.view - b.view || cmpNat(a.name, b.name); });
+    // 同じ製品で同じ符号の板が「PL-6」と「GPL-6」のように G の有無だけ違う表記で出たら、枚数の少ない方の表記が図面の誤り。備考に「図面NG(板厚違い)」
+    // (2026-12-17 ユーザー回答「E断面の OBRY186 だけ表記が GPL-6。備考に 図面NG(板厚違い) のような言葉を付ける」、桜島 3B-10: ほかの断面は PL-6 OBRY186)
+    result.products.forEach(function (p) {
+      var byName = {};
+      p.items.forEach(function (it) { if (it.name && /^G?PL-/.test(it.size)) (byName[it.name] = byName[it.name] || []).push(it); });
+      Object.keys(byName).forEach(function (nm) {
+        var g = byName[nm].filter(function (it) { return /^G/.test(it.size); }), pl = byName[nm].filter(function (it) { return !/^G/.test(it.size); });
+        if (!g.length || !pl.length || !g.every(function (a) { return pl.every(function (b) { return a.size.slice(1) === b.size; }); })) return;
+        var sum = function (a) { return a.reduce(function (s, it) { return s + it.n; }, 0); };
+        var ng = sum(g) < sum(pl) ? g : sum(pl) < sum(g) ? pl : [];
+        ng.forEach(function (it) { if (!/図面NG\(板厚違い\)/.test(it.note || '')) it.note = (it.note ? it.note + '・' : '') + '図面NG(板厚違い)'; });
+      });
+    });
     // 柱の詳細図(「図示」の行)は製品だけ読む。柱の金物の拾い出しのルールはまだ決めていない(2026-11-20、EB1-0C-04)
     // columnDrawing: 長さを tdf-master-web の柱モード(py/tdf_column.py)で求める目印(梁の図面には付けない)
     if (pr.rows.some(function (r) { return r.column; })) {
