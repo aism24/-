@@ -2099,6 +2099,17 @@
       return c[0].x;
     }
 
+    // 梁の端(継手の記号のそば)に描かれた親梁の取合い断面(2026-12-17 ユーザー指示「P・Q・Q・R断面は実際の親梁(この図面だと大梁)の取合い断面を写したもの。
+    // 親梁断面と子梁端部の整合性確認のため。抽出に含めないで良い」、桜島 3B-13: 3Sb596-1 の左端の P断面の「2PL-9」は大梁の断面のコピー):
+    // 見出しが製品の図の中(図の右端の外 1500 まで。右端の Q・R の見出しは図の範囲の外)にあり、そばに継手の記号(BJ596 など)があり、その記号の旗がどこにも無い断面は、板・形鋼・入れ子の断面を持たない(数えない)
+    Object.keys(secInfo).forEach(function (L1) {
+      var ts = titles.filter(function (x) { return x.letter === L1; });
+      if (!ts.length || !ts.every(function (x) { return views.some(function (v) { return x.y > v.yMin && x.y < v.yMax && x.x > v.x0 - 1500 && x.x < v.x1 + 1500; }) && T.some(function (u) { return /^(?:BJ|GJ|J)[0-9]+[A-Z]?$/.test(u.text) && dist(u, x) < 1500; }); })) return;
+      if (T.some(function (u) { return u.text === L1 && !ts.some(function (x) { return Math.abs(x.x - u.x) < 1 && Math.abs(x.y - u.y) < 1; }) && flagLineX(u) !== null; })) return;
+      var si = secInfo[L1];
+      si.plates = {}; si.plateT = new Set(); si.shapes = []; si.nested = []; si.parentCopy = true;
+    });
+
     var excluded = new Set();
     if (pr.onSite.length || T.some(function (t) { return /現場付/.test(t.text); })) excluded.add('現場付けの製品');
     if (T.some(function (t) { return /フィラー/.test(t.text); })) excluded.add('フィラーPL');
@@ -3410,14 +3421,108 @@
       // 「外装ALC下地 [150」の書き込みと同じ行(上下60以内)で左1500以内の一番近い寸法 = 長さ。サイズ = そばの断面の旗(1500以内)の断面の「[-150…」の表記。
       // そば(800以内)の「1-16φ h=110」= スタッド(本数 = 先頭の数)
       var stDone = new Set();
+      // 平面図に [150・L75 が描かれ、「外装ALC下地 [150」「外装ALC下地 L75」が寸法の行の端に書かれた図(2026-12-17 ユーザー指摘「[150・L75 が漏れている(平面図、F断面)、
+      // スタッドも拾って欲しい(G断面)。旗は省略されている」、桜島 3B-13: 旗 F・G は書き込みから4000以上離れ、上の読み方では断面の形が決まらなかった):
+      //  - 形のサイズ = 副題が「…ALC下地」の断面の「[-150x…」「L-75x…」の表記
+      //  - [150 = 書き込みと同じレイヤの、幅がフランジ幅(75)の長い長方形(長さ300以上)1つずつ。長さ = 長方形の長さ
+      //  - L75 = 同じレイヤの、幅が脚の長さ(75)の小さな長方形(長さ = 縦の辺)1つずつ。断面図の山形鋼の読み方で数えた同じサイズの外装ALC下地の行は置き換える
+      //  - スタッド = 「1-16φ h=110」「※[150に取付け」の書き込みのレイヤの、長さ h の縦線(スタッドの絵の中心の線)で [150 の長方形の上にあるもの
+      function planAlc(t, w) {
+        var alcSecs = Object.keys(secInfo).filter(function (L1) { return /ALC下地/.test(secInfo[L1].title.sub || '') && !secInfo[L1].parentCopy; });
+        // 断面の形に入っていなければ、図の外の表記で、一番近い断面の見出しの副題が「…ALC下地」のもの(3B-13 の F・G断面の「[-150x75x6.5x10」は見出しから約1750上)
+        var shapeOf = function (pre) {
+          var r = null; alcSecs.some(function (L1) { r = secInfo[L1].shapes.filter(function (x) { return x.indexOf(pre) === 0; })[0] || null; return !!r; });
+          if (r) return r;
+          T.some(function (u) {
+            var tx = u.text.replace(/X/g, 'x'); if (tx.indexOf(pre) !== 0 || !/^[\[L]-[0-9.]+x[0-9.x]+$/.test(tx) || views.some(function (w) { return inView(w, u); })) return false;
+            var nt = titles.slice().sort(function (a, b) { return dist(a, u) - dist(b, u); })[0];
+            if (nt && dist(nt, u) < 3000 && secInfo[nt.letter] && /ALC下地/.test(secInfo[nt.letter].title.sub || '')) { r = tx; return true; }
+            return false;
+          });
+          return r;
+        };
+        var shp = shapeOf('[-' + w + 'x'), fm = shp && /^\[-[0-9.]+x([0-9.]+)x/.exec(shp); if (!fm) return;
+        var fw = parseFloat(fm[1]), lay = t.lay;
+        // 範囲 = この図の左端から書き込みまで(梁の右端の [150・L75 は図の範囲の外にかかる)
+        var inR = function (x, y) { return y > v.yMin && y < v.yMax && x > v.x0 && x < t.x; };
+        // 親梁の取合い断面(parentCopy)の見出しの範囲は断面図とみなさない(3B-13 の R断面の見出しの上の「1-16φ h=110」)
+        var inSec = function (o) { var sc = sectionOf(o, titles); return !!sc && !(secInfo[sc.letter] && secInfo[sc.letter].parentCopy); };
+        var inV = function (x, y) { return inR(x, y) && !inSec({ x: x, y: y, text: '' }); };
+        var hs = L.filter(function (l) { return l[4] === lay && Math.abs(l[1] - l[3]) < 0.5 && inV((l[0] + l[2]) / 2, l[1]); }).map(function (l) { return { x0: Math.min(l[0], l[2]), x1: Math.max(l[0], l[2]), y: l[1] }; });
+        var vs = L.filter(function (l) { return l[4] === lay && Math.abs(l[0] - l[2]) < 0.5 && inV(l[0], (l[1] + l[3]) / 2); }).map(function (l) { return { x: l[0], y0: Math.min(l[1], l[3]), y1: Math.max(l[1], l[3]) }; });
+        // 長方形(上下の横線が同じ両端で間隔 h、左右の端に長さ h の縦線)
+        var rects = function (wid, minLen, maxLen) {
+          var out = [];
+          hs.forEach(function (a) {
+            var len = a.x1 - a.x0; if (len < minLen || len > maxLen) return;
+            hs.forEach(function (b) {
+              var h = b.y - a.y; if (h < 1 || Math.abs(b.x0 - a.x0) > 0.5 || Math.abs(b.x1 - a.x1) > 0.5) return;
+              if (wid !== null && Math.abs(h - wid) > 0.5) return;
+              var side = function (x) { return vs.some(function (q) { return Math.abs(q.x - x) < 0.5 && Math.abs(q.y0 - a.y) < 0.5 && Math.abs(q.y1 - b.y) < 0.5; }); };
+              if (!side(a.x0) || !side(a.x1)) return;
+              if (out.some(function (r) { return Math.abs(r.x0 - a.x0) < 0.5 && Math.abs(r.y0 - a.y) < 0.5; })) return;
+              out.push({ x0: a.x0, x1: a.x1, y0: a.y, y1: b.y });
+            });
+          });
+          return out;
+        };
+        var chans = rects(fw, 300, 30000);
+        if (!chans.length) return;
+        chans.forEach(function (r) { add(shp, Math.round((r.x1 - r.x0) * 10) / 10, 1, '外装ALC下地'); });
+        // L75: 同じ行の「L<脚>」の書き込みがあれば
+        var lt = T.filter(function (u) { return /^L[0-9]+$/.test(u.text) && u.lay === t.lay && Math.abs(u.x - t.x) < 5 && Math.abs(u.y - t.y) < 1000 && T.some(function (k) { return /ALC下地$/.test(k.text) && Math.abs(k.y - u.y) < 60 && u.x - k.x > 0 && u.x - k.x < 300; }); })[0];
+        var lsh = lt && shapeOf('L-' + lt.text.slice(1) + 'x');
+        if (lsh) {
+          var leg = parseFloat(/^L-([0-9.]+)x/.exec(lsh)[1]);
+          // 横の辺が脚の長さの長方形(縦の辺 = 長さ)
+          var boxes = [];
+          hs.forEach(function (a) {
+            if (Math.abs(a.x1 - a.x0 - leg) > 0.5) return;
+            hs.forEach(function (b) {
+              var h = b.y - a.y; if (h < 20 || h > 1000 || Math.abs(b.x0 - a.x0) > 0.5 || Math.abs(b.x1 - a.x1) > 0.5) return;
+              var side = function (x) { return vs.some(function (q) { return Math.abs(q.x - x) < 0.5 && Math.abs(q.y0 - a.y) < 0.5 && Math.abs(q.y1 - b.y) < 0.5; }); };
+              if (side(a.x0) && side(a.x1) && !boxes.some(function (r) { return Math.abs(r.x0 - a.x0) < 0.5 && Math.abs(r.y0 - a.y) < 0.5; })) boxes.push({ x0: a.x0, y0: a.y, h: Math.round(h * 10) / 10 });
+            });
+          });
+          if (boxes.length) {
+            Object.keys(items).forEach(function (k) { if (items[k].size === lsh && items[k].notes.indexOf('外装ALC下地') >= 0) delete items[k]; });
+            var byLen = {}; boxes.forEach(function (r) { byLen[r.h] = (byLen[r.h] || 0) + 1; });
+            Object.keys(byLen).forEach(function (h) { add(lsh, parseFloat(h), byLen[h], '外装ALC下地'); });
+          }
+        }
+        // スタッド
+        T.forEach(function (u) {
+          var sm = /^([0-9]+)-([0-9.]+)φ\s*[hH]=([0-9.]+)$/.exec(u.text); if (!sm || stDone.has(u) || !inR(u.x, u.y + 0) || u.x > t.x + 300 || inSec(u)) return;
+          if (!T.some(function (k) { return /^※\[[0-9]+に取付/.test(k.text) && Math.abs(u.y - k.y) < 200 && Math.abs(k.x - u.x) < 300; })) return;
+          var hh = parseFloat(sm[3]), sl = u.lay;
+          var n = L.filter(function (l) {
+            if (l[4] !== sl || Math.abs(l[0] - l[2]) > 0.5 || Math.abs(Math.abs(l[1] - l[3]) - hh) > 1) return false;
+            var y0 = Math.min(l[1], l[3]), y1 = Math.max(l[1], l[3]);
+            return chans.some(function (r) { return l[0] > r.x0 && l[0] < r.x1 && y1 > r.y0 - 1 && y0 < r.y1 + 1; });
+          }).length;
+          if (!n) return;
+          add('スタッド ' + sm[2] + 'φ', hh, n * parseInt(sm[1], 10), 'スタッド'); stDone.add(u);
+        });
+      }
+      // 書き込みが図の範囲の外にあるときは、書き込みの行の図のもの(3B-13 の「外装ALC下地 [150」は梁の右端の外)
+      // 書き込みの行の線(同じ高さで、書き込みの左 1000 以内で終わる横線から左へつながる線)の中点がある図にする
+      var nearestView = function (o) {
+        var row = hlines.filter(function (h) { return Math.abs(h.y - o.y) < 80 && h.x1 > o.x - 1000 && h.x1 < o.x + 50; }).sort(function (a, b) { return b.x1 - a.x1; })[0];
+        if (!row) return null;
+        var x0 = row.x0, grown = true;
+        while (grown) { grown = false; hlines.forEach(function (h) { if (Math.abs(h.y - row.y) < 0.5 && h.x1 >= x0 - 1 && h.x0 < x0) { x0 = h.x0; grown = true; } }); }
+        var mid = { x: (x0 + row.x1) / 2, y: o.y };
+        return views.filter(function (w) { return inView(w, mid); })[0] || null;
+      };
+      T.filter(function (t) { return /^\[[0-9]+$/.test(t.text) && !inView(v, t) && nearestView(t) === v && T.some(function (u) { return /ALC下地$/.test(u.text) && Math.abs(u.y - t.y) < 60 && t.x - u.x > 0 && t.x - u.x < 300; }); }).forEach(function (t) { planAlc(t, t.text.slice(1)); });
       T.filter(function (t) { return /^\[[0-9]+$/.test(t.text) && inView(v, t) && T.some(function (u) { return /ALC下地$/.test(u.text) && Math.abs(u.y - t.y) < 60 && t.x - u.x > 0 && t.x - u.x < 300; }); }).forEach(function (t) {
         var d = T.filter(function (u) { return /^[0-9]+(\.[0-9]+)?$/.test(u.text) && Math.abs(u.y - t.y) < 60 && t.x - u.x > 0 && t.x - u.x < 1500; }).sort(function (a, b) { return Math.abs(a.y - t.y) - Math.abs(b.y - t.y); })[0];
-        if (!d) return;
+        if (!d) { planAlc(t, t.text.slice(1)); return; }
         var w = t.text.slice(1), shp = null;
         T.filter(function (f) { return RE_SECKEY.test(f.text) && secInfo[f.text] && inView(v, f) && dist(f, t) < 1500; }).sort(function (a, b) { return dist(a, t) - dist(b, t); }).some(function (f) {
           shp = secInfo[f.text].shapes.filter(function (x) { return x.indexOf('[-' + w + 'x') === 0; })[0] || null; return !!shp;
         });
-        if (!shp) return;
+        if (!shp) { planAlc(t, w); return; }
         add(shp, parseFloat(d.text), 1, '外装ALC下地');
         var st = T.filter(function (u) { return /^[0-9]+-[0-9.]+φ\s*[hH]=[0-9.]+$/.test(u.text) && dist(u, t) < 800 && T.some(function (k) { return /^スタッド$/.test(k.text) && dist(k, u) < 400; }); }).sort(function (a, b) { return dist(a, t) - dist(b, t); })[0];
         if (st) { var sm = /^([0-9]+)-([0-9.]+)φ\s*[hH]=([0-9.]+)$/.exec(st.text); add('スタッド ' + sm[2] + 'φ', parseFloat(sm[3]), parseInt(sm[1], 10), 'スタッド'); stDone.add(st); }
