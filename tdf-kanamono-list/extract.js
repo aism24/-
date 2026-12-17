@@ -144,7 +144,7 @@
   // 番号のあとの「MK」(めっき+K)も符号(2026-11-21、EA1-RG-01 の「GPL-25 NHG143MK」)
   // 「NG-D1」(腰折れの梁のダイアフラム。2026-11-21 ユーザー指示、EA1-RG-05)= 英字2〜5文字-英字1文字+番号
   // 「OGD-R19K」「OGD-G3K」(英字-英字+番号+K。2026-12-09、桜島 3G-17A の D・L断面)も符号
-  var RE_MARK = /^(?:KG[0-9A-Z]+|[A-Z]{2,5}-?[0-9]+(?:M[A-Z]|[A-Z]M|[A-Z])?|[A-Z]{2,5}-[A-Z][0-9]+|[A-Z]{2,5}-[A-Z][0-9]+K|[A-Z]-[A-Z]{1,4}[0-9]+[A-Z]?)(?:切断流用)?$/;   // OGALR7(英字5文字。2026-11-19)・O-KZ109(1G-01)
+  var RE_MARK = /^(?:KG[0-9A-Z]+|[A-Z]{2,6}-?[0-9]+(?:M[A-Z]|[A-Z]M|[A-Z])?|[A-Z]{2,5}-[A-Z][0-9]+|[A-Z]{2,5}-[A-Z][0-9]+K|[A-Z]-[A-Z]{1,4}[0-9]+[A-Z]?)(?:切断流用)?$/;   // OGALR7(英字5文字。2026-11-19)・O-KZ109(1G-01)・OBRKPY1(英字6文字。2026-12-17、桜島 3B-12 F断面 設備ピース)
   var RE_NOT_MARK = /^(?:E?SP|EP|E?S?PJ|PD|BJ|VJ|THJ?|TS?PJ|EPJ?|PJ|DCJ|GJ|CL|BT|BTJ?B?|RB|KB|BCR|BCP|SN|SM|SS|STK|TMCP|EHB)[0-9]/;   // EHB250 = EV の梁の名前(2026-11-21、WB3-3G-12)
   var RE_SHAPE = /^([LC])-[0-9.]+x[0-9.x]+$/;           // L-50x50x6 / C-60x30x10x2.3
   var RE_CHAN = /^\[-[0-9.]+x[0-9.x]+$/;                // [-100x50x5x7.5(溝形鋼の別の書き方。断面図の表記だけで使う。2026-11-21 WB1-3G-05)
@@ -930,14 +930,23 @@
       var m = /^BT-([0-9.]+)x[0-9.]+x([0-9.]+)x([0-9.]+)$/.exec(bt.text); if (!m) return;
       var h = hlines.filter(function (q) { return Math.abs(q.y - bt.y) < 3 && Math.abs(q.x0 - bt.x) < 5 && q.x1 - q.x0 > 500; })[0];
       if (!h) return;
-      var ms = T.filter(function (u) { return RE_MARK.test(u.text) && !RE_NOT_MARK.test(u.text) && !RE_SECKEY.test(u.text) && u.y - h.y > -300 && u.y - h.y < 450 && u.x > h.x0 && u.x < h.x1 + 500 &&
-        !labels.some(function (lb) { return lb.mark === u.text && Math.abs(lb.x - u.x) < 1 && Math.abs(lb.y - u.y) < 1; }); });
-      if (ms.length !== 2 || Math.abs(ms[0].x - ms[1].x) > 30 || ms[0].text === ms[1].text) return;
-      ms.forEach(function (u) {
-        labels.push({ size: m[2] === m[3] ? 'PL-' + m[2] : 'PL-' + m[2] + '/' + m[3], cnt: 1, mark: u.text, x: u.x, y: u.y, sx: bt.x, sy: bt.y, mekki: false,
-          btH: [parseFloat(m[1]), parseFloat(m[1]) - parseFloat(m[3])] });
-        if (m[2] !== m[3]) btOpts[u.text] = [parseFloat(m[2]), parseFloat(m[3])];
-      });
+      var cands = function (lo, hi) { return T.filter(function (u) { return RE_MARK.test(u.text) && !RE_NOT_MARK.test(u.text) && !RE_SECKEY.test(u.text) && u.y - h.y > lo && u.y - h.y < hi && u.x > h.x0 && u.x < h.x1 + 500 &&
+        !labels.some(function (lb) { return lb.mark === u.text && Math.abs(lb.x - u.x) < 1 && Math.abs(lb.y - u.y) < 1; }); }); };
+      var push2 = function (ms, mm, src) {
+        if (ms.length !== 2 || Math.abs(ms[0].x - ms[1].x) > 30 || ms[0].text === ms[1].text) return;
+        ms.forEach(function (u) {
+          labels.push({ size: mm[2] === mm[3] ? 'PL-' + mm[2] : 'PL-' + mm[2] + '/' + mm[3], cnt: 1, mark: u.text, x: u.x, y: u.y, sx: src.x, sy: src.y, mekki: false,
+            btH: [parseFloat(mm[1]), parseFloat(mm[1]) - parseFloat(mm[3])] });
+          if (mm[2] !== mm[3]) btOpts[u.text] = [parseFloat(mm[2]), parseFloat(mm[3])];
+        });
+      };
+      // 下線の上に別の BT の表記が重ねて書かれているとき(2026-12-17 ユーザー指摘「BT が2種類、平面と立面のところにマークがある」、桜島 3B-12:
+      // 「BT-250x200x9x9」の下に「BT-250x200x19x19 ──」。符号は 9x9 の上に OBBY117・OBBY118、線の下に OBBY115・OBBY116K):
+      // 線の下の2つは線の上の表記(19x19)、上の表記より上の2つは上の表記(9x9)の板
+      var up = T.filter(function (u) { return u !== bt && Math.abs(u.x - bt.x) < 5 && u.y - bt.y > 50 && u.y - bt.y < 200; })
+        .map(function (u) { return { t: u, m: /^BT-([0-9.]+)x[0-9.]+x([0-9.]+)x([0-9.]+)$/.exec(u.text) }; }).filter(function (q) { return q.m; })[0];
+      if (up) { push2(cands(-300, 0), m, bt); push2(cands(up.t.y - h.y, up.t.y - h.y + 450), up.m, up.t); return; }
+      push2(cands(-300, 450), m, bt);
     });
     // 引出線が2本以上に分かれて2枚の板を指す表記の下に、符号が2つ縦に並ぶもの(2026-12-10、桜島 3G-01 W・X断面「PL-12x75」→ OGALR52・OGALR51K):
     // 組になった符号のすぐ下(200以内・横60以内)の組になっていない符号も、同じ表記の板1枚
@@ -2192,9 +2201,12 @@
       var elev = null;
       if (depth) {
         var longH = hlines.filter(function (h) { return inView(v, { x: (h.x0 + h.x1) / 2, y: h.y }) && h.x1 - h.x0 > 3000; });
-        for (var i = 0; i < longH.length && !elev; i++) for (var j = 0; j < longH.length; j++) {
-          var a = longH[i], b = longH[j];
-          if (Math.abs(a.y - b.y - depth) < 1.5 && Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0) > 2000) { elev = { top: a.y, bot: b.y, x0: Math.max(a.x0, b.x0), x1: Math.min(a.x1, b.x1) }; break; }
+        // 組が2つ以上あれば、重なりが500以上長い組にする(2026-12-17 ユーザー指摘「3Sb60NA-1 の A・B断面の数量に漏れがある」、桜島 3B-11:
+        // 梁の下の寸法の線〈3320 の区間〉と梁の上の線の間隔がちょうど梁成 600 で、先にその組を梁にして、3320 より右の旗 G・B・A・DK1 を梁の外としていた)
+        var best = 0;
+        for (var i = 0; i < longH.length; i++) for (var j = 0; j < longH.length; j++) {
+          var a = longH[i], b = longH[j], ov = Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0);
+          if (Math.abs(a.y - b.y - depth) < 1.5 && ov > 2000 && ov > best + 500) { best = ov; elev = { top: a.y, bot: b.y, x0: Math.max(a.x0, b.x0), x1: Math.min(a.x1, b.x1) }; }
         }
       }
       // フランジの線が途中で切れている梁(2026-12-09、桜島 3G-17: 斜めの小梁の取り合いで下フランジの線が切れ、右の旗 H・J・K・R・DK2 を梁の外としていた):
@@ -2255,6 +2267,19 @@
         // 梁の長さの外の旗(拡大図の旗)は数えない(2026-11-21、WB3-3G-12: EV の拡大図にも旗 G・H があり、2倍に数えていた)
         if (elev && (fx < Math.min(elev.x0, elev.x0e === undefined ? Infinity : elev.x0e) - 500 || fx > Math.max(elev.x1, elev.x1e === undefined ? -Infinity : elev.x1e) + 500)) return;
         var si = secInfo[t.text];
+        // 旗の場所の立面図の梁の中に線が1本も無い、副題の無い断面(板を付ける断面)の旗は数えない(2026-12-17 ユーザー回答「図面間違い。G の旗ではなく J が正しい」、
+        // 桜島 3B-11 3Sb60NA-1: 左から3920 の旗 G〈EV の受け。スチフナ PL-12〉の場所は、梁の下に LGS下地の [ があるだけで梁の中に板が無い。
+        // 3Sb60NA-2 の G の場所には板〈縦線〉がある)
+        if (elev && positions.length && !(si.title.sub || '') && Object.keys(si.plates).some(function (m) { return m; }) &&
+            !L.some(function (l) { return Math.abs(l[0] - l[2]) < 0.5 && Math.abs(l[0] - fx) < 300 && Math.min(Math.max(l[1], l[3]), elev.top) - Math.max(Math.min(l[1], l[3]), elev.bot) > (elev.top - elev.bot) * 0.3; }) &&
+            // 同じ記号の旗がほかの製品の図にあり、その旗の場所(旗の下 300〜5000)には梁成の3割以上の縦線(板)があるときだけ
+            T.some(function (u) {
+              if (u.text !== t.text || inView(v, u)) return false;
+              var ux = flagLineX(u); if (ux === null) return false;
+              return L.some(function (l) { return Math.abs(l[0] - l[2]) < 0.5 && Math.abs(l[0] - ux) < 300 && Math.abs(l[1] - l[3]) > (elev.top - elev.bot) * 0.3 && Math.max(l[1], l[3]) < u.y - 300 && Math.min(l[1], l[3]) > u.y - 5000; });
+            })) {
+          return;
+        }
         flagsBySec[t.text] = flagsBySec[t.text] || { matched: [], unmatched: 0 };
         var hit = null;
         if (si.plateT.size && positions.length) {
