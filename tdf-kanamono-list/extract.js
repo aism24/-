@@ -769,7 +769,16 @@
     views.forEach(function (v) {
       // 左右に並ぶ図(2026-11-27、26-14 N2G-03: 左の N2NA と右の N2NC の製品の行が約900ずれ、右の図を左の図の上の図とみなしていた):
       // 製品の行が横に重ならず、高さの差が1500未満なら、上の図ではなく同じ段の図
-      var side = function (u) { return u !== v && (u.xr < v.x || u.x > v.xr) && Math.abs(u.labelY - v.labelY) < 1500; };
+      // 行の高さの差が1500以上でも、図の一番上の長い横線(梁の全長の寸法線など。長さ3000以上・製品の行の書き始めの上)の高さが同じ(50以内)なら同じ段
+      // (2026-12-17、桜島 3B-09: 左の 3Sb60N-3 と右の 3Sb60N-4 の図の上端はどちらも 9000 の寸法線で同じ高さ。製品の行は約3070ずれ、左の図を右の図の上の図とみなして
+      //  右の図の平面図・旗を -3 にも入れ、-3・-4 に同じ金物が入っていた)
+      var topOf = function (w) {
+        if (w.topY !== undefined) return w.topY;
+        var t = null;
+        L.forEach(function (l) { if (Math.abs(l[1] - l[3]) > 0.5) return; var x0 = Math.min(l[0], l[2]), x1 = Math.max(l[0], l[2]); if (x1 - x0 >= 3000 && x0 <= w.x && x1 >= w.x && l[1] > w.labelTop && l[1] < w.labelTop + 15000 && (t === null || l[1] > t)) t = l[1]; });
+        w.topY = t; return t;
+      };
+      var side = function (u) { return u !== v && (u.xr < v.x || u.x > v.xr) && (Math.abs(u.labelY - v.labelY) < 1500 || (Math.abs(u.labelY - v.labelY) < 5000 && topOf(u) !== null && topOf(v) !== null && Math.abs(topOf(u) - topOf(v)) < 50 && Math.min(Math.abs(u.x - v.xr), Math.abs(v.x - u.xr)) > 3000)); };
       var above = views.filter(function (u) { return u !== v && !side(u) && u.labelY > v.labelTop + 600 && u.x < v.xr + 5000 && u.xr > v.x - 5000; });
       v.yMin = v.labelTop; v.yMax = above.length ? Math.min.apply(null, above.map(function (u) { return u.labelY; })) : Infinity;
       // 同じ段 = 行の高さの差600以内。または表の上下の範囲が600以内に近いもの(2026-11-20、EA1-3B-02: 2行の表と1行の表が下端で720ずれていた)
@@ -4351,7 +4360,9 @@
           Object.keys(secInfo).forEach(function (L1) { var si = secInfo[L1]; if (si.title.sub === 'ALC下地' && flagsBySec[L1]) nLb = Math.max(nLb, si.shapes.filter(function (x) { return x === it.size; }).length); });
           var nPl = n3;
           n3 *= nLb;
-          if (n3 > it.n) {
+          // 溝形鋼は同じ数でも置き換える(2026-12-17、桜島 3B-09 N断面〈ALC下地〉: 寸法 120 は梁芯から。平面図の [-100 の線は 114.5 = 120 − 11/2 が5か所 × 上下2 = 10 で、
+          // 寸法 120 の線の組の数 10 と同じだったため 120 のままだった。山形鋼〈5G-17 の L-75 608〉は今までどおり多いときだけ)
+          if (n3 > it.n || (n3 === it.n && n3 > 0 && /^\[/.test(it.size))) {
             delete items[k]; add(it.size, tgt, n3, 'ALC下地');
             // 同じ断面(ALC下地)の板も場所の数にそろえる。今の枚数が足りないときだけ足す(2026-11-30、26-14 NM2B-06 N5: [-150 は平面図で4か所、ABR31 は旗の数の1枚 → 4。符号の付いた板だけ。EB3-RG-13 の符号の無い PL-6x100 は変えない)
             Object.keys(secInfo).forEach(function (L1) {
