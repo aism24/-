@@ -802,6 +802,14 @@
       v.x1s = v.x1;
       titles.forEach(function (s) { if (s.y > v.yMin && s.y < v.yMax && s.x > v.xr) v.x1s = Math.min(v.x1s, s.x - 1200); });
     });
+    // 継手の位置か = 梁の線(同じ高さ・同じレイヤの長さ500以上の横線)が、x の左(40以内)で終わり右(40以内)で始まる組が2つ以上(下の2つの決まりで使う。2026-12-18)
+    var jointAt = function (x, y0, y1) {
+      var hz = L.filter(function (l) { return Math.abs(l[1] - l[3]) < 0.5 && Math.abs(l[0] - l[2]) >= 500 && l[1] > y0 && l[1] < y1; });
+      // 高さの違う2組以上(梁の上下のフランジなど。3B-14 は寸法線1本だけが「10」の左右で切れていた)
+      var ys = [];
+      hz.forEach(function (l) { if (Math.abs(Math.max(l[0], l[2]) - x) < 40 && hz.some(function (r) { return r[4] === l[4] && Math.abs(r[1] - l[1]) < 1 && Math.abs(Math.min(r[0], r[2]) - x) < 40; }) && !ys.some(function (y) { return Math.abs(y - l[1]) < 1; })) ys.push(l[1]); });
+      return ys.length >= 2;
+    };
     // 1本の梁を継手で2つの製品に分けた図(2026-12-16 ユーザー指摘「2つの製品がジョイントされる梁で、金物だけが不十分」、桜島 3B-02:
     // 製品の行 3Sb692-1A・3Sb692-1 が梁の下に左右に並び、梁の寸法の行の「10」(製品と製品の隙間)が2つの行の間にある)。
     // 図を継手の位置で製品ごとに分け、旗・平面図の金物をそれぞれの製品の側だけで数える(今までは図全体の金物を両方の製品に入れていた)
@@ -817,7 +825,10 @@
           var best = null;
           tens.forEach(function (a) { var g = tens.filter(function (b) { return Math.abs(b.x - a.x) < 50; }); if (g.length >= 2 && (!best || g.length > best.length)) best = g; });
           if (!best) { cuts = null; break; }
-          cuts.push(best.reduce(function (s, t) { return s + t.x; }, 0) / best.length + 20);   // 「10」の文字の書き始めから少し右 = 隙間の中
+          var c0 = best.reduce(function (s, t) { return s + t.x; }, 0) / best.length + 20;   // 「10」の文字の書き始めから少し右 = 隙間の中
+          // 梁の線がすき間の左で終わり右で始まる所だけ(下の jointCut と同じ。2026-12-18、桜島 3B-14: 柱側の「10」で切っていた)
+          if (!jointAt(c0, v.yMin, v.yMax)) { cuts = null; break; }
+          cuts.push(c0);
         }
         if (!cuts) { out.push(v); return; }
         ps.forEach(function (p, i) {
@@ -845,6 +856,9 @@
         tens.forEach(function (t) { var g = tens.filter(function (u) { return Math.abs(u.x - t.x) < 50; }); if (g.length >= 2 && (!best || g.length > best.length)) best = g; });
         if (!best) return;
         var cut = best.reduce(function (s0, t) { return s0 + t.x; }, 0) / best.length + 20;
+        // 継手 = 梁の線(同じ高さ・同じレイヤの長さ500以上の横線)が、すき間の左で終わり右で始まる所だけ(2026-12-18、桜島 3B-14: 左右に並ぶ短い小梁
+        // 3Sb596-3・-4 の、-3 の梁の左端〈柱側〉の寸法「10」を継手と見て -3 の図の中で切り、-3 の LGS下地 [-75 を -4 に入れていた。そこには左の梁の線が無い)
+        if (!jointAt(cut, y0, y1)) return;
         a.x1 = cut; b.x0 = cut;
       });
     })();
@@ -3146,6 +3160,40 @@
           });
         }
       }
+      // 平面図の細長い✕の箱(板)のすぐ下・上の GEN の符号(2026-12-18 ユーザーの Excel「PL-9 OBBY119A 1・OBBY119B 1」、桜島 3B-14 の 3Sb596-6:
+      // 梁に沿うデッキ受けの板が平面図で 5870x145 の✕の箱に描かれ、その下に符号が2つ。旗・引出線・板の表記の組が無く、どこにも出ていなかった):
+      //  - 箱 = 同じレイヤの、向きが逆の対角線2本(横に長い。横の範囲が8割以上重なり、上下の端が同じ)。符号の横位置が箱の中で、箱の下か上に300以内
+      //  - サイズ = 箱と同じレイヤの「PL-板厚」の表記で、図の中で箱に一番近いもの。1つの符号 = 1枚。今の読み方でどこにも出ていない符号だけ
+      //  - 備考 = 箱がデッキ受けのレイヤならデッキ受け(ユーザー回答「OBBY で合っている。デッキ受けと判断できれば備考にも書いて」)
+      (function () {
+        var gen = P.layers.indexOf('GEN') + 1; if (!gen) return;
+        var used = {}; Object.keys(items).forEach(function (k) { used[items[k].name] = 1; });
+        var dg = L.filter(function (l) { var dx = Math.abs(l[0] - l[2]), dy = Math.abs(l[1] - l[3]); return l[4] !== gen && dy > 1 && dx > 5 * dy && dx > 500 && inView(v, { x: (l[0] + l[2]) / 2, y: (l[1] + l[3]) / 2 }); });
+        var boxes = [];
+        dg.forEach(function (a, i) {
+          var sa = (a[2] - a[0]) * (a[3] - a[1]) > 0, ax0 = Math.min(a[0], a[2]), ax1 = Math.max(a[0], a[2]), ay0 = Math.min(a[1], a[3]), ay1 = Math.max(a[1], a[3]);
+          dg.slice(i + 1).forEach(function (b) {
+            if (b[4] !== a[4] || ((b[2] - b[0]) * (b[3] - b[1]) > 0) === sa) return;
+            var bx0 = Math.min(b[0], b[2]), bx1 = Math.max(b[0], b[2]);
+            if (Math.abs(Math.min(b[1], b[3]) - ay0) > 1 || Math.abs(Math.max(b[1], b[3]) - ay1) > 1) return;
+            var ov = Math.min(ax1, bx1) - Math.max(ax0, bx0);
+            if (ov < 0.8 * Math.max(ax1 - ax0, bx1 - bx0)) return;
+            boxes.push({ x0: Math.min(ax0, bx0), x1: Math.max(ax1, bx1), y0: ay0, y1: ay1, lay: a[4] });
+          });
+        });
+        if (!boxes.length) return;
+        T.forEach(function (m) {
+          if (m.lay !== gen || !RE_MARK.test(m.text) || used[m.text] || !inView(v, m)) return;
+          if (T.some(function (u) { return u !== m && u.text === m.text; })) return;
+          var bx = boxes.find(function (b) { return m.x > b.x0 && m.x < b.x1 && ((m.y < b.y0 && b.y0 - m.y < 300) || (m.y > b.y1 && m.y - b.y1 < 300)); });
+          if (!bx) return;
+          var dBox = function (u) { var dx = u.x < bx.x0 ? bx.x0 - u.x : u.x > bx.x1 ? u.x - bx.x1 : 0, dy = u.y < bx.y0 ? bx.y0 - u.y : u.y > bx.y1 ? u.y - bx.y1 : 0; return Math.hypot(dx, dy); };
+          var pl = T.filter(function (u) { return u.lay === bx.lay && /^PL-[0-9.]+$/.test(u.text) && inView(v, u); }).sort(function (p, q) { return dBox(p) - dBox(q); })[0];
+          if (!pl) return;
+          used[m.text] = 1;
+          add(pl.text, m.text, 1, /デッキ受/.test(P.layers[bx.lay - 1] || '') ? 'デッキ受け' : '');   // デッキ受けのレイヤの箱は備考 デッキ受け(2026-12-18 ユーザー回答)
+        });
+      })();
       // 板の表記と組にならない GEN の符号で、引出線の先が断面図の中の板(平行な2本の線)のもの(2026-12-11 ユーザー指摘、桜島 4G-08 の H断面「OGAR111」:
       // 平面図の B 旗の CSb496 の仕口に Sb49b が付き、その中の補強板 PL-9 が平面図でウェブの両側に描かれている。断面は作図漏れで、H断面の板に引出線を引いて
       // OGAR111 を書いている → PL-9 2枚)。今の読み方でどこにも出ていない符号だけ。
@@ -3620,6 +3668,26 @@
           }); });
           return r;
         };
+        // 横向きの箱(2026-12-18 ユーザーの Excel「FB-6x50 240 2」、桜島 3B-14 の 3Sb596-3〜5: 継手のそばの上下フランジの FB が 240x50 の横長の箱で描かれ、
+        // 引出線の先が箱の左の辺〈長さ = 幅50〉の途中に当たる): 先が同じレイヤの縦の辺(長さ = FB の幅)の上にあり、その辺の上下の端から同じレイヤの
+        // 同じ長さの横線2本が出て、その先が幅の縦の辺で閉じるとき、長さ = 横線の長さ
+        var hBoxAt = function (e) {
+          var r = null;
+          vl.forEach(function (a) {
+            if (r !== null || Math.abs(a[0] - e[0]) > 1 || Math.abs(Math.abs(a[1] - a[3]) - fbW) > 1) return;
+            var y0 = Math.min(a[1], a[3]), y1 = Math.max(a[1], a[3]);
+            if (e[1] < y0 - 1 || e[1] > y1 + 1) return;
+            var hl = function (y) { return L.filter(function (l) { return l[4] === t.lay && Math.abs(l[1] - l[3]) < 0.5 && Math.abs(l[1] - y) < 0.5 && Math.abs(Math.min(l[0], l[2]) - a[0]) < 1 && Math.abs(l[0] - l[2]) > fbW; }); };
+            hl(y0).forEach(function (h0) {
+              if (r !== null) return;
+              var x1 = Math.max(h0[0], h0[2]);
+              if (!hl(y1).some(function (h1) { return Math.abs(Math.max(h1[0], h1[2]) - x1) < 1; })) return;
+              if (!vl.some(function (b) { return Math.abs(b[0] - x1) < 1 && Math.abs(Math.min(b[1], b[3]) - y0) < 1 && Math.abs(Math.max(b[1], b[3]) - y1) < 1; })) return;
+              r = x1 - a[0];
+            });
+          });
+          return r;
+        };
         L.forEach(function (l) {
           if (l === ul || Math.abs(l[1] - l[3]) < 5 || (!ul && Math.abs(l[0] - l[2]) < 0.5)) return;   // 下線の無い表記は、縦の引出線そのものを除く
           var pe = [[l[0], l[1]], [l[2], l[3]]], k = pe.findIndex(function (f) { return ends.some(function (e) { return Math.hypot(e[0] - f[0], e[1] - f[1]) < 3; }); });
@@ -3628,7 +3696,7 @@
           var box = L.filter(function (b) { return b[4] === t.lay && Math.abs(b[0] - b[2]) < 0.5 && Math.abs(b[0] - e[0]) < 1 && Math.abs(b[1] - b[3]) > 49.5 && (Math.abs(b[1] - e[1]) < 5 || Math.abs(b[3] - e[1]) < 5); })   // 50 も(ウ断面の 50x50 の箱)
             .sort(function (p, q) { return Math.abs(p[1] - p[3]) - Math.abs(q[1] - q[3]); })[0];
           var ln = box ? Math.round(Math.abs(box[1] - box[3]) * 10) / 10 : null;
-          if (!box) { var bl = boxAt(e) || rotBoxAt(e); if (!bl) return; ln = Math.round(bl * 10) / 10; }
+          if (!box) { var bl = boxAt(e) || rotBoxAt(e) || hBoxAt(e); if (!bl) return; ln = Math.round(bl * 10) / 10; }
           lens[ln] = (lens[ln] || 0) + 1;
         });
         // 下線の無い表記(4G-17 の仕口の FB-6x100)は備考を空欄(2026-12-11 ユーザー回答「FB-6x100 110 はデッキ受けではない。空欄で OK」)
