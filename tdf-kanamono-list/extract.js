@@ -421,13 +421,73 @@
     texts.forEach(function (t) {
       if (t.text !== 'SEC') return;
       var l = texts.find(function (u) { return RE_SECKEY.test(u.text) && Math.abs(u.y - t.y) < 10 && t.x - u.x > 80 && t.x - u.x < 260; });
-      if (l) out.push({ letter: l.text, x: l.x, y: t.y, sx: t.x });
+      if (l) out.push({ letter: l.text, x: l.x, y: t.y, sx: t.x, lt: l, st: t });
     });
     return out;
   }
+  // 文字の下線(文字の箱の下の端から下へ 0.45H 以内・上へ 0.03H 以内で、文字の下に 0.3H 以上重なる横の線)。板の表記の引出線(leader)と同じ測り方。
+  // 図面ごとに1回だけ調べて、L.ul(下線の Set)に入れる
+  function markUnderlines(L, T) {
+    if (L.ul) return; L.ul = new Set();
+    var bs = T.filter(function (u) { return u.tb && u.text; }).map(function (u) { return { b: tbBox(u), h: tbH(u) }; }).sort(function (a, c) { return a.b.y0 - c.b.y0; });
+    var hmax = bs.reduce(function (m, o) { return Math.max(m, o.h); }, 0);
+    var lo = function (y) { var a = 0, c = bs.length; while (a < c) { var m = (a + c) >> 1; if (bs[m].b.y0 < y) a = m + 1; else c = m; } return a; };
+    L.forEach(function (l) {
+      if (Math.abs(l[1] - l[3]) >= 0.01) return;
+      var y = l[1], x0 = Math.min(l[0], l[2]), x1 = Math.max(l[0], l[2]);
+      for (var i = lo(y - 0.03 * hmax); i < bs.length && bs[i].b.y0 <= y + 0.45 * hmax; i++) {
+        var o = bs[i], dy = o.b.y0 - y;
+        if (dy >= -0.03 * o.h && dy <= 0.45 * o.h && Math.min(x1, o.b.x1) - Math.max(x0, o.b.x0) >= 0.3 * o.h) { L.ul.add(l); return; }
+      }
+    });
+  }
+  // 断面の図の範囲(2026-12-19 ユーザー指示「断面の決め方を作り直す」): 見出し(実際の文字の箱)の上にある図の線のまとまり。
+  // 見出しの上・従来の窓(上へ2800・横1900)の中の線を、箱どうしのすき間 1H 以内でつなぎ、見出しの中央の真上にあるまとまりのうち一番下のものの外形の箱。
+  // 文字の下線(markUnderlines)は図の線に入れない(下線と引出線で、隣の断面の符号の上まで範囲が伸びるため。26-14 N2B-05 の 2FL-304 の線)
+  function sectionArea(s) {
+    if (s.area !== undefined) return s.area;
+    s.area = null;
+    if (!s.lines || !s.lt || !s.lt.tb || !s.st.tb) return null;
+    var A = tbBox(s.lt), B = tbBox(s.st), H = tbH(s.st);
+    var hb = { x0: Math.min(A.x0, B.x0), x1: Math.max(A.x1, B.x1), y0: Math.min(A.y0, B.y0), y1: Math.max(A.y1, B.y1) }, hc = (hb.x0 + hb.x1) / 2;
+    s.hb = hb;
+    markUnderlines(s.lines, s.texts);
+    var c = [];
+    s.lines.forEach(function (l) {
+      if (s.lines.ul.has(l)) return;
+      var x0 = Math.min(l[0], l[2]), x1 = Math.max(l[0], l[2]), y0 = Math.min(l[1], l[3]), y1 = Math.max(l[1], l[3]);
+      if (y0 < hb.y1 || y1 > hb.y0 + 2800 || x1 < hc - 1900 || x0 > hc + 1900) return;
+      c.push({ x0: x0, x1: x1, y0: y0, y1: y1 });
+    });
+    var g = H, n = c.length, par = c.map(function (_, i) { return i; });
+    var root = function (i) { while (par[i] !== i) { par[i] = par[par[i]]; i = par[i]; } return i; };
+    for (var i = 0; i < n; i++) for (var j = i + 1; j < n; j++) {
+      var a = c[i], b = c[j];
+      if (Math.max(0, a.x0 - b.x1, b.x0 - a.x1) <= g && Math.max(0, a.y0 - b.y1, b.y0 - a.y1) <= g) par[root(i)] = root(j);
+    }
+    var comp = {};
+    c.forEach(function (l, i) { var r = root(i), b = comp[r] || (comp[r] = { x0: Infinity, x1: -Infinity, y0: Infinity, y1: -Infinity });
+      b.x0 = Math.min(b.x0, l.x0); b.x1 = Math.max(b.x1, l.x1); b.y0 = Math.min(b.y0, l.y0); b.y1 = Math.max(b.y1, l.y1); });
+    s.area = Object.keys(comp).map(function (k) { return comp[k]; }).filter(function (b) { return b.x0 <= hc && b.x1 >= hc; })
+      .sort(function (a, b) { return a.y0 - b.y0; })[0] || null;
+    return s.area;
+  }
   // 断面図の中の表記がどの断面かを決める(見出しは図の下にある)
-  // t.text があれば文字の中央(左端+文字数×18)で測る
+  // 1. 文字(実際の文字の箱の中央)が断面の図の範囲(sectionArea)に入っていれば、その断面。範囲が重なる断面どうし(2つの図が線でつながっている)は、
+  //    見出しの中央に横で近いほう(2026-12-19 ユーザー指示「断面の決め方を作り直す」。26-12 OSR 3G-03 の X断面の左の余白の符号・26-14 N2B-05 の D断面の <ABR1>)
+  // 2. どの範囲にも入らないときは、従来どおり見出しの中央からの近さ(t.text があれば文字の中央を 左端+文字数×18 で測る)
   function sectionOf(t, titles) {
+    var p = t.text && t.tb ? tbMid(t) : { x: t.x + (t.text ? 18 * t.text.length : 0), y: t.y };
+    var ok = function (s) { return sectionArea(s) && p.y > s.hb.y1; };
+    var ins = titles.filter(function (s) { var M = ok(s) && s.area; return M && p.x >= M.x0 && p.x <= M.x1 && p.y >= M.y0 && p.y <= M.y1; });
+    if (ins.length) {
+      var set = ins.slice();
+      ins.forEach(function (s) { titles.forEach(function (u) {
+        if (set.indexOf(u) < 0 && ok(u) && Math.min(s.area.x1, u.area.x1) > Math.max(s.area.x0, u.area.x0) && Math.min(s.area.y1, u.area.y1) > Math.max(s.area.y0, u.area.y0)) set.push(u);
+      }); });
+      var hcx = function (s) { return (s.hb.x0 + s.hb.x1) / 2; };
+      return set.sort(function (a, b) { return Math.abs(p.x - hcx(a)) - Math.abs(p.x - hcx(b)) || (p.y - a.hb.y1) - (p.y - b.hb.y1); })[0];
+    }
     var best = null, bs = Infinity, cx = t.x + (t.text ? 18 * t.text.length : 0);
     titles.forEach(function (s) {
       var dy = t.y - s.y, dx = Math.abs(cx - (s.x + s.sx) / 2);
@@ -795,6 +855,7 @@
       t.text = m[1]; t.pre = '止水PL';
     });
     var titles = sectionTitles(T);
+    titles.forEach(function (s) { s.lines = L; s.texts = T; });   // 断面の図の範囲(sectionArea)用
     var pr = productRows(T, L);
     var sectionOnly = !(attach || []).length && pr.rows.length === 0 && titles.length >= 2;
     // 製品の行を、図(立面図・平面図)ごとにまとめる。行の高さが近く(600以内)、横にも近い(5000以内)ものは同じ図。
