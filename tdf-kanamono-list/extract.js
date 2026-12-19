@@ -421,17 +421,22 @@
     texts.forEach(function (t) {
       if (t.text !== 'SEC') return;
       var l = texts.find(function (u) { return RE_SECKEY.test(u.text) && Math.abs(u.y - t.y) < 10 && t.x - u.x > 80 && t.x - u.x < 260; });
-      if (l) out.push({ letter: l.text, x: l.x, y: t.y, sx: t.x });
+      if (l) out.push({ letter: l.text, x: l.x, y: t.y, sx: t.x, lt: l, st: t });   // lt・st = 見出しの文字(実際の箱で測るため)
     });
     return out;
   }
   // 断面図の中の表記がどの断面かを決める(見出しは図の下にある)
-  // t.text があれば文字の中央(左端+文字数×18)で測る
+  // 【試し版 2026-12-19。main には入れていない】文字の側は実際の箱の中心、見出しの側は「A」と「SEC」の実際の箱の中心の真ん中(高さは SEC の箱の中心)で測る。
+  // 文字でない点(text が空・箱の無いもの)は今までどおりその点で測る
+  function secTitleMid(s) {
+    if (s.lt && s.st && s.lt.tb && s.st.tb) { var a = tbMid(s.lt), b = tbMid(s.st); return { x: (a.x + b.x) / 2, y: b.y }; }
+    return { x: (s.x + s.sx) / 2, y: s.y };
+  }
   function sectionOf(t, titles) {
-    var best = null, bs = Infinity, cx = t.x + (t.text ? 18 * t.text.length : 0);
+    var best = null, bs = Infinity, p = t.text && t.tb && Math.abs(t.tb.rot) < 1e-6 ? tbMid(t) : { x: t.x + (t.text ? 18 * t.text.length : 0), y: t.y };
     titles.forEach(function (s) {
-      var dy = t.y - s.y, dx = Math.abs(cx - (s.x + s.sx) / 2);
-      if (dy <= 0 || dy > 2800 || dx > 1900) return;   // 2600 → 2800(2026-11-21、WB3-3G-10 の E・F断面(EV)の上の「GPL-12 MG220」は見出しから2697上。ユーザー指摘「MG220は4枚」)
+      var c = secTitleMid(s), dy = p.y - c.y, dx = Math.abs(p.x - c.x);
+      if (dy <= 0 || dy > 2800 || dx > 1900) return;
       var sc = dy + 2 * dx;
       if (sc < bs) { bs = sc; best = s; }
     });
@@ -1204,10 +1209,19 @@
     // 表記の下(0〜80)の、文字の書き始めにかかる横線(一番近いもの)の両端から出る斜めの線の、もう一方の端。
     // { h: 横線, tips: [{x, y}] }。横線が無ければ null
     function leaderTips(t, sameRow) {
-      var h = hlines.filter(function (q) { return t.y - q.y >= 3 && t.y - q.y <= 80 && q.x0 <= t.x + 50 && q.x1 >= t.x - 50; })
-        .sort(function (a, b) { return (t.y - a.y) - (t.y - b.y); })[0];
-      // 線が文字と同じ高さで、文字の書き始めから伸びる形(溝形鋼は右・左とも: NM2B-03・04「[-150x75x6.5x10 ── L=255」・NM2B-06「L=154 ──[-150…」。山形鋼は左だけ: N2B-05「──L-90×90×10」)
-      if (!h && sameRow && /^(\[|L)-/.test(t.text)) h = hlines.filter(function (q) { return Math.abs(t.y - q.y) < 3 && (Math.abs(q.x1 - t.x) < 5 || (/^\[/.test(t.text) && Math.abs(q.x0 - t.x) < 5)) && q.x1 - q.x0 > 300; })[0];
+      // 【試し版 2026-12-19。main には入れていない】文字の実際の箱で測る: 箱の下の端から下へ 0.05H〜0.89H の横線で、箱と横に 0.5H 以内のもの(同じ近さなら文字の書き始めに近い線)。
+      // 同じ高さ(箱の下の端 ±0.1H)の線は、長さ300より長く、端が文字の書き始めにそろう・文字の下を通って終わりにそろう・溝形鋼は書き始めから始まるもの。回転した文字・箱の無い点は今までどおり
+      var h;
+      if (t.tb && t.text && Math.abs(t.tb.rot) < 1e-6) {
+        var B = tbBox(t), H = tbH(t), e = 0.1 * H;
+        h = hlines.filter(function (q) { var d = B.y0 - q.y; return d >= 0.05 * H && d <= 0.89 * H && boxSegDx(B, q) <= 0.5 * H; })
+          .sort(function (a, b) { var c = { x0: B.x0, x1: B.x0 }; return (B.y0 - a.y) - (B.y0 - b.y) || boxSegDx(c, a) - boxSegDx(c, b); })[0];
+        if (!h && sameRow && /^(\[|L)-/.test(t.text)) h = hlines.filter(function (q) { return Math.abs(q.y - B.y0) < e && q.x1 - q.x0 > 300 && (Math.abs(q.x1 - B.x0) < e || (Math.abs(q.x1 - B.x1) < e && q.x0 < B.x0) || (/^\[/.test(t.text) && Math.abs(q.x0 - B.x0) < e)); })[0];
+      } else {
+        h = hlines.filter(function (q) { return t.y - q.y >= 3 && t.y - q.y <= 80 && q.x0 <= t.x + 50 && q.x1 >= t.x - 50; })
+          .sort(function (a, b) { return (t.y - a.y) - (t.y - b.y); })[0];
+        if (!h && sameRow && /^(\[|L)-/.test(t.text)) h = hlines.filter(function (q) { return Math.abs(t.y - q.y) < 3 && (Math.abs(q.x1 - t.x) < 5 || (/^\[/.test(t.text) && Math.abs(q.x0 - t.x) < 5)) && q.x1 - q.x0 > 300; })[0];
+      }
       if (!h) return null;
       var tips = [];
       [[h.x0, h.y], [h.x1, h.y]].forEach(function (e) {
