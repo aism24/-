@@ -679,11 +679,18 @@
   }
 
   // attach = 断面図だけの図面(ArrayBuffer)の並び。元の図面の下に並べて1枚として読む
-  // 表記に付く長さ「L=…」(2026-12-15 まとめ直し。図面ごとに足した見る範囲〈右300・左下600x150・右下600x180・左600・真下200・左右800・900 …〉を1つにした):
-  // L= は表記と同じ高さ(差40未満)か、表記の下(200未満)で、横900以内。ほかの形鋼・板・管の表記のほうが近い L= はその表記のもの
+  // 表記に付く長さ「L=…」(2026-12-15 まとめ直し。図面ごとに足した見る範囲〈右300・左下600x150・右下600x180・左600・真下200・左右800・900 …〉を1つにした。
+  // 2026-12-19 実際の文字の箱で測る形に置き換え。それまでは記録の座標〈基準の位置〉で「横900以内・同じ高さ〈差40未満〉か下200未満」):
+  // L= の文字の箱が、表記の文字の箱と横に重なるか横のすき間 2H 以内で、表記の箱の下端から下へ 2H 以内(同じ行〈上へ 1.2H〉まで)。H = 表記の文字の高さ。
+  // 近さは文字の箱の中心どうしの距離。ほかの形鋼・板・管の表記のほうが近い L= はその表記のもの
+  // (回帰の198図面で、拾った L= 236組はすべて表記の箱と横に重なり、下へのすき間は最大 0.78H〈N2B-35 FB-6x65 L=205〉。結果が変わらない幅: 横 0〜100H 以上、上 0.1H〜10H 以上、下 0.8H〜8H 以上)
   var RE_LEN = /^\(?L=([0-9.]+)\)?$/;
   function lenOwner(u) { return RE_SHAPE.test(u.text.replace(/X/g, 'x')) || RE_CHAN.test(u.text) || /^[0-9]*(?:FB|G?PL|P|L|\[)-[0-9]/.test(u.text); }
-  function lenRel(t, u) { var dx = u.x - t.x, dy = t.y - u.y; return Math.abs(dx) > 900 || dy <= -40 || dy >= 200 ? null : Math.hypot(dx, dy); }
+  function lenRel(t, u) {
+    var a = tbBox(t), b = tbBox(u), H = tbH(t), dv = a.y0 - b.y1;
+    if (boxSegDx(b, a) > 2 * H || dv < -1.2 * H || dv > 2 * H) return null;
+    var m = tbMid(t), n = tbMid(u); return Math.hypot(n.x - m.x, n.y - m.y);
+  }
   var lenCache = typeof WeakMap === 'function' ? new WeakMap() : null;
   function lenLabelOf(T, t) {
     var C = lenCache && lenCache.get(T);
@@ -4445,7 +4452,7 @@
       // 表記1つ = 1本、長さ = L=。同じ山形鋼・同じ長さをもう拾っていれば足さない。そばの「デッキ受け」(同じ山形鋼の表記から700以内)があれば備考 デッキ受け
       T.forEach(function (t) {
         if (!/^L-[0-9.]+x[0-9.]+x[0-9.]+$/.test(t.text) || !inView(v, t) || sectionOf(t, titles)) return;
-        var lq = lenLabelOf(T, t); if (!lq || Math.abs(lq.y - t.y) > 60) return;
+        var lq = lenLabelOf(T, t); if (!lq || tbBox(t).y0 - tbBox(lq).y1 > tbH(t)) return;   // L= は表記のすぐ下(箱のすき間 1H 以内。回帰の5件は最大 0.44H。前は記録の座標で上下60以内)
         // すぐ上(400以内)に「(現場取付)」があるものは拾わない(N2G-16・N3G-18 の L-150x90x9 L=960、N3G-20 の L-100x75x7 L=135)
         if (T.some(function (u) { return /現場取付/.test(u.text) && u.y - t.y > 0 && u.y - t.y < 400 && Math.abs(u.x - t.x) < 600; })) return;
         var ln = lenVal(lq);
