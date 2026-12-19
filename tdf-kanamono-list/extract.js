@@ -91,6 +91,24 @@
     s = s.replace(/^(?:サヤ|さや)[管菅]/, 'サヤ管').replace(/^サヤ管\s*詳細図?$/, 'サヤ管');
     return s.replace(/^サヤ管\s*[(]\s*L\s*=\s*([0-9.]+)\s*[)]$/, 'サヤ管 L=$1').replace(/L\s*=\s*([0-9.]+)$/, 'L=$1');
   }
+  // 文字の基準の位置(2026-12-18 ユーザー指摘「実寸法師はテキストの基準を9つから選べる」。2026-12-19 に回帰の198図面で実測):
+  // 文字の座標 x・y は、選んだ基準の位置(左上・上中央・右上・左中央・中央・右中央・左下・下中央・右下)で記録されている。
+  // 基準の種類 = 記録の11バイト前の1バイト(その前の1バイトが 1〈ふつうの文字〉か 5〈寸法の文字〉のとき)。値 0x00・10・20・40・50・60・80・90・A0 の9種類で、
+  //   横 = (値>>4)&3: 0=左・1=中央・2=右、縦 = 値>>6: 0=下・1=中・2=上(表の枠・下線・寸法線との位置で確認)。それ以外の値・読めない文字は左下とみなす。
+  // 文字の幅は記録に無いので推定: 高さ × 0.7 × 文字数(下線の長さ ÷ 文字数 ÷ 高さ = 半角 0.77・全角 0.80 で、全角も半角とほぼ同じ幅。下線は文字より少し長い)。
+  // tb = 実際の文字の箱。x・y からのずれで持つ(あとで文字の座標をずらしてもそのまま使える): hx 横の基準・vy 縦の基準・h 高さ・rot 角度(ラジアン)・w 幅(推定)、
+  //   ox・oy = 実際の文字の左下、x1・x2・y1・y2 = 箱の範囲(回転も入れる)。今の決まりはすべて x・y(基準の位置)で合わせてあり、tb はまだどの決まりにも使っていない
+  function textBox(t) {
+    var b = t.tb, c = b.code, ok = c >= 0 && (c & 15) === 0 && ((c >> 4) & 3) < 3 && (c >> 6) < 3;
+    b.hx = ok ? (c >> 4) & 3 : 0; b.vy = ok ? c >> 6 : 0;
+    b.w = b.h * 0.7 * Array.from(t.text).length;
+    var cs = Math.cos(b.rot), sn = Math.sin(b.rot), l = -b.hx * b.w / 2, d = -b.vy * b.h / 2;
+    var pt = function (u, v) { return [u * cs - v * sn, u * sn + v * cs]; };
+    var q = [pt(l, d), pt(l + b.w, d), pt(l, d + b.h), pt(l + b.w, d + b.h)];
+    b.ox = q[0][0]; b.oy = q[0][1];
+    b.x1 = Math.min(q[0][0], q[1][0], q[2][0], q[3][0]); b.x2 = Math.max(q[0][0], q[1][0], q[2][0], q[3][0]);
+    b.y1 = Math.min(q[0][1], q[1][1], q[2][1], q[3][1]); b.y2 = Math.max(q[0][1], q[1][1], q[2][1], q[3][1]);
+  }
   function parse(buf) {
     buf = extractContents(buf);
     var u8 = new Uint8Array(buf), dv = new DataView(buf), n = u8.length;
@@ -111,12 +129,14 @@
           if (e > st) tx = dec.decode(u8.subarray(st, e));
         }
         // lay = 文字のレイヤの番号(記録の10バイト前。その2バイト前が 1 のときだけ。線と同じくレイヤ名の表の並び順+1。2026-11-20、EB1-0C-04 の GEN で確認)
-        var rec = { text: tx, id: dv.getUint32(rs + 48, true), x: dv.getFloat64(rs + 4, true), y: dv.getFloat64(rs + 12, true), lay: rs >= 12 && u8[rs - 12] === 1 ? u8[rs - 10] : -1 };
+        var rec = { text: tx, id: dv.getUint32(rs + 48, true), x: dv.getFloat64(rs + 4, true), y: dv.getFloat64(rs + 12, true), lay: rs >= 12 && u8[rs - 12] === 1 ? u8[rs - 10] : -1,
+          tb: { code: rs >= 12 && (u8[rs - 12] === 1 || u8[rs - 12] === 5) ? u8[rs - 11] : -1, h: dv.getFloat64(rs + 20, true), rot: dv.getFloat64(rs + 36, true) } };
         if (tx !== null) { texts.push(rec); if (!(rec.id in bodyById)) bodyById[rec.id] = tx; } else cands.push(rec);
       }
     }
     cands.forEach(function (r) { if (r.id in bodyById) { r.text = bodyById[r.id]; texts.push(r); } });
     texts = texts.filter(function (t) { return t.text && t.text.trim() !== ''; });
+    texts.forEach(textBox);
     // 文字は全角・半角を区別しない(ＰＬ－９ も PL-9)。読んだ文字はすべて半角にそろえてから判別・出力する(NFKC。2026-11-19 ユーザー指示)
     texts.forEach(function (t) { t.text = canonSaya(t.text.normalize('NFKC').trim()); });
     // 同じ文字・同じ位置の重複を除く
@@ -643,7 +663,7 @@
     var ys = P.lines.map(function (l) { return Math.min(l[1], l[3]); }).concat(P.texts.map(function (t) { return t.y; }));
     var qy = Q.lines.map(function (l) { return Math.max(l[1], l[3]); }).concat(Q.texts.map(function (t) { return t.y; }));
     var dy = Math.min.apply(null, ys) - Math.max.apply(null, qy) - 3000;
-    Q.texts.forEach(function (t) { if (!drop(t.x, t.y)) P.texts.push({ text: t.text, id: t.id, x: t.x, y: t.y + dy, lay: lay(t.lay) }); });
+    Q.texts.forEach(function (t) { if (!drop(t.x, t.y)) P.texts.push({ text: t.text, id: t.id, x: t.x, y: t.y + dy, lay: lay(t.lay), tb: t.tb }); });
     Q.lines.forEach(function (l) {
       if (Math.hypot(l[2] - l[0], l[3] - l[1]) > 15000 || (drop(l[0], l[1]) && drop(l[2], l[3]))) return;
       P.lines.push([l[0], l[1] + dy, l[2], l[3] + dy, lay(l[4])]);
