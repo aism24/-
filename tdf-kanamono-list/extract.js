@@ -109,6 +109,18 @@
     b.x1 = Math.min(q[0][0], q[1][0], q[2][0], q[3][0]); b.x2 = Math.max(q[0][0], q[1][0], q[2][0], q[3][0]);
     b.y1 = Math.min(q[0][1], q[1][1], q[2][1], q[3][1]); b.y2 = Math.max(q[0][1], q[1][1], q[2][1], q[3][1]);
   }
+  // ---------- 実際の文字の箱で測る共通の判定(2026-12-19 ユーザー承認「新しく作る決まり・直す決まりから実際の位置を使う」) ----------
+  // 距離は文字の高さ(tb.h、多くは90)の何倍かで書く。幅は推定(高さ × 0.7 × 文字数。全角の幅は未確認)なので、
+  // 文字の左右の端に強く頼る判定(端どうしの数十のすき間など)は避け、上下の端・中心・「横に重なるか」を主に使う
+  function tbBox(t) { var b = t.tb; return { x0: t.x + b.x1, x1: t.x + b.x2, y0: t.y + b.y1, y1: t.y + b.y2 }; }
+  function tbMid(t) { var b = tbBox(t); return { x: (b.x0 + b.x1) / 2, y: (b.y0 + b.y1) / 2 }; }
+  function tbH(t) { return t.tb && t.tb.h > 0 ? t.tb.h : 90; }
+  // 点から横の線(h = { x0, x1, y })までの距離
+  function ptSegGap(p, h) { var cx = Math.max(h.x0, Math.min(h.x1, p.x)); return Math.hypot(p.x - cx, p.y - h.y); }
+  // 点から文字の箱までの距離(箱の中なら0)
+  function ptBoxGap(p, b) { return Math.hypot(Math.max(0, b.x0 - p.x, p.x - b.x1), Math.max(0, b.y0 - p.y, p.y - b.y1)); }
+  // 文字の箱から横の線までの横のすき間(重なれば0)
+  function boxSegDx(b, h) { return Math.max(0, h.x0 - b.x1, b.x0 - h.x1); }
   function parse(buf) {
     buf = extractContents(buf);
     var u8 = new Uint8Array(buf), dv = new DataView(buf), n = u8.length;
@@ -165,7 +177,7 @@
   // 「NG-D1」(腰折れの梁のダイアフラム。2026-11-21 ユーザー指示、EA1-RG-05)= 英字2〜5文字-英字1文字+番号
   // 「OGD-R19K」「OGD-G3K」(英字-英字+番号+K。2026-12-09、桜島 3G-17A の D・L断面)も符号
   var RE_MARK = /^(?:KG[0-9A-Z]+|[A-Z]{2,6}-?[0-9]+(?:M[A-Z]|[A-Z]M|[A-Z])?|[A-Z]{2,5}-[A-Z][0-9]+|[A-Z]{2,5}-[A-Z][0-9]+K|[A-Z]-[A-Z]{1,4}[0-9]+[A-Z]?)(?:切断流用)?$/;   // OGALR7(英字5文字。2026-11-19)・O-KZ109(1G-01)・OBRKPY1(英字6文字。2026-12-17、桜島 3B-12 F断面 設備ピース)
-  var RE_NOT_MARK = /^(?:E?SP|EP|E?S?PJ|PD|BJ|VJ|THJ?|TS?PJ|EPJ?|PJ|DCJ|GJ|CL|BT|BTJ?B?|RB|KB|BCR|BCP|SN|SM|SS|STK|TMCP|EHB)[0-9]/;   // EHB250 = EV の梁の名前(2026-11-21、WB3-3G-12)
+  var RE_NOT_MARK = /^(?:E?SP|EP|E?S?PJ|PD|BJ|DJ|TB|VJ|THJ?|TS?PJ|EPJ?|PJ|DCJ|GJ|CL|BT|BTJ?B?|RB|KB|BCR|BCP|SN|SM|SS|STK|TMCP|EHB)[0-9]/;   // EHB250 = EV の梁の名前(2026-11-21、WB3-3G-12)。DJ18 = 継手の名前(枠で囲んだ文字。2026-12-19、実際の文字の位置で引出線が見つかるようになり、板の符号と取り違えた)
   var RE_SHAPE = /^([LC])-[0-9.]+x[0-9.x]+$/;           // L-50x50x6 / C-60x30x10x2.3
   var RE_CHAN = /^\[-[0-9.]+x[0-9.x]+$/;                // [-100x50x5x7.5(溝形鋼の別の書き方。断面図の表記だけで使う。2026-11-21 WB1-3G-05)
   var RE_FB = /^FB-([0-9.]+)x([0-9.]+)x([0-9.]+)$/;     // FB-6x65x255
@@ -425,16 +437,18 @@
     function leader(s) {
       // 文字と同じ高さに引いた引出線も(2026-11-27、26-14 N2G-03 の右端の「サイドPL-28」は引出線が文字の高さちょうど)
       // 引出線が文字の左だけにあり、文字の書き始めで終わるもの(N2G-13 の「L=129.8 捨てPL-12x120」)も
-      var c = hlines.filter(function (h) { return s.y - h.y >= (s.pre ? -1 : 3) && s.y - h.y <= 40 && h.x0 <= s.x + 25 && h.x1 >= s.x + (s.pre ? -5 : 25); })
-        .sort(function (a, b) { return (s.y - a.y) - (s.y - b.y); });
+      // 実際の文字の箱で測る(2026-12-19): 線が文字の下の端から下へ高さの0.45倍以内にあり、文字の下に高さの0.3倍以上重なるもの
+      var b = tbBox(s), H = tbH(s);
+      var c = hlines.filter(function (h) {
+        var dy = b.y0 - h.y; if (dy < (s.pre ? -0.02 : 0.03) * H || dy > 0.45 * H) return false;
+        if (Math.min(h.x1, b.x1) - Math.max(h.x0, b.x0) >= 0.3 * H) return true;
+        return s.pre && h.x1 >= b.x0 - 0.06 * H && h.x1 <= b.x0 + 0.3 * H;
+      }).sort(function (a, c2) { return (b.y0 - a.y) - (b.y0 - c2.y); });
       return c[0] || null;
     }
-    function center(t) { return { x: t.x + 18 * t.text.length, y: t.y }; }
-    function dSeg(p, h, s) {
-      if (!h) return dist(p, s);
-      var cx = Math.max(h.x0, Math.min(h.x1, p.x));
-      return Math.hypot(p.x - cx, p.y - h.y);
-    }
+    function center(t) { return tbMid(t); }
+    // 符号の中心から、表記の引出線(なければ表記の文字の箱)までの距離
+    function dSeg(p, h, s) { return h ? ptSegGap(p, h) : ptBoxGap(p, tbBox(s)); }
     // 頭に言葉の付いた板(2026-11-27 ユーザー指示「頭の言葉を外して PL-9 などで拾う」、26-14 の梁: リブPL-9・返しPL-6・サイドPL-28・カバーPL-9・Cov.PL-9・捨てPL-12x120)
     var sizes = texts.map(function (t) { if (/^G\.PL-/.test(t.text)) return Object.assign({}, t, { text: 'GPL-' + t.text.slice(5), pre: 'G.', orig: t });   // 「G.PL-9」= GPL-9(N2G-22 目隠しルーバー <AGA30M>)
       var a = /^(リブ|返し|サイド|カバー|Cov\.|捨て|ファスナー)((?:[0-9]+)?G?PL-.+)$/.exec(t.text); return a && RE_PLATE.test(a[2]) ? Object.assign({}, t, { text: a[2], pre: a[1], orig: t }) : t; })
@@ -457,30 +471,24 @@
     // (2026-12-01 ユーザー回答「ABE10 は斜め線が入っているので拾わなくて良い(中止になったもの)」、26-14 N2B-16 の c・d断面 → ABE10A)
     // 代わりの符号が1つだけ書いてあり、消した符号が2つあるときは、どちらも代わりの符号の板(ユーザー回答「マークは1つになっているが枚数は2枚」)
     if (allLines) marks = marks.map(function (m) {
-      var cx = m.x + 18 * m.text.length;
+      var mc = tbMid(m), H = tbH(m);   // 斜めの線の真ん中が符号の文字の中心のそば(横は高さの1.7倍、縦は高さの0.9倍未満)
       var struck = allLines.some(function (l) {
         var n = Math.hypot(l[2] - l[0], l[3] - l[1]); if (n < 200 || n > 700 || Math.abs(l[2] - l[0]) < 100 || Math.abs(l[3] - l[1]) < 50) return false;
-        return Math.abs((l[0] + l[2]) / 2 - cx) < 150 && Math.abs((l[1] + l[3]) / 2 - m.y) < 80;
+        return Math.abs((l[0] + l[2]) / 2 - mc.x) < 1.7 * H && Math.abs((l[1] + l[3]) / 2 - mc.y) < 0.9 * H;
       });
       var rep = struck && marks.filter(function (o) { return o.text.length === m.text.length + 1 && o.text.indexOf(m.text) === 0 && /[A-Z]$/.test(o.text) && dist(o, m) < 1500; })[0];
       return rep ? Object.assign({}, m, { text: rep.text }) : m;
     });
     var mekkis = texts.filter(function (t) { return /めっき/.test(t.text); });
     var pairs = [];
-    // 組を作るときの近さは、文字と同じ高さで文字の書き始めから右へ伸びる線(表記の下線。先が斜めの線に分かれる)でも測る(線は引出線として扱わない。
-    // 2026-12-14、26-14 N3G-11: 「PL-9x200x140.5」の線のすぐ下の <AGAR34> を、文字の書き始めで測って 334 とし、左上の「PL-9」(308)と組にしていた)
-    sizes.forEach(function (s) {
-      if (s.h || !allLines) return;
-      s.hs = hlines.filter(function (h) {
-        if (Math.abs(s.t.y - h.y) >= 3 || Math.abs(h.x0 - s.t.x) >= 5 || h.x1 - h.x0 <= 18 * s.t.text.length * 2) return false;
-        return allLines.filter(function (l) { return Math.abs(l[1] - l[3]) >= 10 && (Math.hypot(l[0] - h.x1, l[1] - h.y) < 1 || Math.hypot(l[2] - h.x1, l[3] - h.y) < 1); }).length >= 1;
-      })[0] || null;
-    });
-    sizes.forEach(function (s) { marks.forEach(function (m) { var d = Math.min(dSeg(center(m), s.h, s.t), s.hs ? dSeg(center(m), s.hs, s.t) : Infinity); if (d < 420) pairs.push({ s: s, m: m, d: d }); }); });
+    // (「文字と同じ高さで書き始めから右へ伸びる下線でも測る」〈2026-12-14、26-14 N3G-11 の <AGAR34>〉は、符号の中心を実際の文字の位置で測ると要らなくなったので外した。2026-12-19)
+    // 組にする近さ: 符号の文字の中心から、表記の引出線(なければ表記の文字の箱)まで、表記の文字の高さの5倍(90 → 450)未満
+    // (2026-12-19 実際の文字の位置に置き換え。前は「左下基準のつもりの x + 18 × 文字数」から 420 未満。回帰の198図面で 430〜490 なら同じ結果)
+    sizes.forEach(function (s) { marks.forEach(function (m) { var d = dSeg(center(m), s.h, s.t); if (d < 5 * tbH(s.t)) pairs.push({ s: s, m: m, d: d }); }); });
     pairs.sort(function (a, b) { return a.d - b.d; });
     var us = new Set(), um = new Set(), out = [];
     // 近い順に組にすると相手の無くなる符号があるときは、組を1つ付け替えて組を増やす(2026-12-01、26-14 N2B-03 N3: ABG11K が「PL-16x200」と組になり ABG6 が漏れていた。
-    // ABG6 = PL-16x200・ABG11K = PL-16x545)。付け替えるのは、取られた表記の相手の符号が、まだ空いている別の表記(420以内)と組になれるときだけ
+    // ABG6 = PL-16x200・ABG11K = PL-16x545)。付け替えるのは、取られた表記の相手の符号が、まだ空いている別の表記(上の近さの範囲内)と組になれるときだけ
     (function () {
       var bySz = new Map(), taken = new Set(), tm = new Set();
       pairs.forEach(function (p) { if (taken.has(p.s) || tm.has(p.m)) return; taken.add(p.s); tm.add(p.m); bySz.set(p.s, p); });
@@ -493,9 +501,7 @@
           // 英字の頭2文字で比べる(2026-12-01、26-16 EB3-3B-11 の NBE13(GPL)と NBER26(PL)。頭の違う EV と MG などは今までどおり付け替えない)
           var hd = function (t) { return (/^[A-Z]{1,2}/.exec(t) || [''])[0]; };
           if (hd(m.text) !== hd(cur.m.text)) return false;
-          // 今の組の符号が表記の引出線のすぐそば(100未満)なら付け替えない(2026-12-14 ユーザー指摘「引き出し線の考え方が間違ってる」、26-14 N3G-11: 「PL-9x200x140.5」の
-          // 線のすぐ下の <AGAR34>(44)を左上の「PL-9」へ付け替え、<AGAR28> を PL-9x200x140.5 にしていた。AGAR34 = 8・AGAR28 = 3・AGAR29 = 1)
-          if (cur.d < 100) return false;
+          // (「今の組の符号が引出線のすぐそば〈100未満〉なら付け替えない」〈2026-12-14、26-14 N3G-11 の <AGAR34>〉は、実際の文字の位置で測ると要らなくなったので外した。2026-12-19)
           var alt = pairs.filter(function (q) { return q.m === cur.m && !taken.has(q.s); })[0];
           if (!alt) return false;
           bySz.set(p.s, p); bySz.set(alt.s, alt); taken.add(alt.s); tm.add(m); fix.push(p, alt); return true;
@@ -529,27 +535,29 @@
       out.push({ size: withLen(p.s.t), cnt: cntOf(p.s.t), mark: p.m.text, x: p.m.x, y: p.m.y, sx: p.s.t.x, sy: p.s.t.y, mekki: mek });
     });
     // まだ組にならない表記と符号(2026-12-15 まとめ直し。決まりを図面ごとに足していた12の決まりを、引出線をたどる1つの読み方にした):
-    // 表記の範囲 = 文字(書き始め〜文字の端) + 文字に触れる横の線(引出線・文字の下線・書き始めで終わる線)。
-    // 空いている符号の文字の箱から範囲までの近さで、互いに一番近い相手どうしを近い順に組にする。組にする範囲:
-    //  横 700 未満。縦は、符号が線の真上・真下(横に重なる)なら 350 未満、横にずれていれば上 300 未満・下 200 未満
-    //  (今までの12の決まりで組になった324組の実測: 横は最大543、真上・真下は最大314、横にずれたものは上260・下180まで。
-    //   組にしないもの: 継手の DJ18(右下 225)・梁の TB489(左上 318。WB1-3G-05)・HBJ194(右下 233))
+    // 表記の範囲 = 文字の箱 + 文字に触れる横の線(引出線・文字の下線・書き始めで終わる線)。
+    // 空いている符号の文字の箱から範囲までの近さで、互いに一番近い相手どうしを近い順に組にする。組にする範囲(H = 表記の文字の高さ。多くは90):
+    //  横 5H 未満。縦は、符号が線の真上・真下(横に重なる)なら符号の中心まで 3H 未満、横にずれていれば上 3H 未満・下 2H 未満
+    //  (2026-12-19 実際の文字の位置に置き換え。前は文字数 × 36 の幅と記録の座標で 横700・縦350・上300・下200。
+    //   置き換え後は上の組(近さ 5H 未満)でほとんどが組になり、ここで組になるのは回帰の198図面で14組。横 300〜720・縦 90〜360 なら同じ結果)
+    //  組にしないもの: 継手の DJ18・梁の TB489 は符号の形でないもの(RE_NOT_MARK)にした(2026-12-19)。HBJ194 は範囲の外
     // 元の決まりの図面: 2G-01・WB3-3G-12・EB3-RG-14・NM2B-04/05・NM3B-01/06・N2B-07・N2B-34・N2B-16・N2B-27・N2B-05・N3G-07・N3G-24・N3G-11・N3G-13・NM3B-02・N3G-17・N3G-21・N3G-25
-    var RX = 700, RY = 350, RUP = 300, RDN = 200;
+    // (2026-12-19 実際の文字の位置に置き換え: 範囲の文字は文字の箱、符号は文字の箱の横の範囲と中心の高さ)
     function zoneOf(sz) {
-      var t = sz.t, x0 = t.x, x1 = t.x + 36 * t.text.length, segs = [{ x0: x0, x1: x1, y: t.y }];
+      var t = sz.t, b = tbBox(t), H = tbH(t), segs = [{ x0: b.x0, x1: b.x1, y: b.y0 }];
       hlines.forEach(function (l) {
-        var dy = t.y - l.y;
-        if (dy < -2 || dy > 40 || l.x1 - l.x0 < 100 || l.x1 < x0 - 5 || l.x0 > x1) return;
+        var dy = b.y0 - l.y;   // 文字の下の端から下へ高さの0.45倍以内の線
+        if (dy < -0.02 * H || dy > 0.45 * H || l.x1 - l.x0 < 100 || l.x1 < b.x0 - 5 || l.x0 > b.x1) return;
         segs.push({ x0: l.x0, x1: l.x1, y: l.y });
       });
       return segs;
     }
-    function gapTo(k, segs) {
-      var kx0 = k.x, kx1 = k.x + 36 * k.text.length, best = null;
+    function gapTo(k, segs, H) {
+      var RX = 5 * H, RY = 3 * H, RUP = 3 * H, RDN = 2 * H;
+      var kb = tbBox(k), ky = (kb.y0 + kb.y1) / 2, best = null;
       segs.forEach(function (s) {
-        var dx = Math.max(0, s.x0 - kx1, kx0 - s.x1), dy = Math.abs(k.y - s.y);
-        if (dx >= RX || (dx > 0 ? (k.y - s.y >= RUP || s.y - k.y >= RDN) : dy >= RY)) return;
+        var dx = boxSegDx(kb, s), dy = Math.abs(ky - s.y);
+        if (dx >= RX || (dx > 0 ? (ky - s.y >= RUP || s.y - ky >= RDN) : dy >= RY)) return;
         var d = Math.hypot(dx, dy); if (best === null || d < best) best = d;
       });
       return best;
@@ -557,7 +565,7 @@
     (function () {
       var free = sizes.filter(function (s) { return !us.has(s); }).map(function (s) { return { s: s, z: zoneOf(s) }; });
       var cand = [];
-      free.forEach(function (f) { marks.forEach(function (k) { if (um.has(k)) return; var d = gapTo(k, f.z); if (d !== null) cand.push({ f: f, k: k, d: d }); }); });
+      free.forEach(function (f) { marks.forEach(function (k) { if (um.has(k)) return; var d = gapTo(k, f.z, tbH(f.s.t)); if (d !== null) cand.push({ f: f, k: k, d: d }); }); });
       cand.sort(function (a, b) { return a.d - b.d; });
       var changed = true;
       while (changed) {
@@ -1551,8 +1559,13 @@
       // 同じ断面で同じ符号に別の板厚の表記(PL どうし・GPL どうし)が付いていれば、先に読んだ板厚で数え、備考に「図面NG(板厚違い)」
       // (2026-12-16 ユーザー回答「PL-16 が間違い。PL-19 が正しい」「備考に 図面NG(板厚違い) を入れる」、桜島 3B-04 D断面: 左上「PL-19 / OBRY176」・右上「PL-16 / OBRY176」)
       var ngT = si.plates[lb.mark] && kindOf(si.plates[lb.mark].size) === kindOf(lb.size) && kindOf(lb.size) !== 'STEEL' && thickOf(si.plates[lb.mark].size) !== thickOf(lb.size);
-      si.plates[lb.mark] = si.plates[lb.mark] || { size: lb.size, n: 0, mekki: false };
-      if (ngT) si.plates[lb.mark].ngThick = true;
+      si.plates[lb.mark] = si.plates[lb.mark] || { size: lb.size, n: 0, mekki: false, sx: lb.sx, sy: lb.sy };
+      if (ngT) {
+        // 「先に読んだ」= 図の上から、同じ高さ(差200未満)なら左から読んで先にある表記(2026-12-19。組を作る順〈近さの順〉に頼らない)
+        var pq = si.plates[lb.mark];
+        if (pq.sx !== undefined && (Math.abs(lb.sy - pq.sy) < 200 ? lb.sx < pq.sx : lb.sy > pq.sy)) { pq.size = lb.size; pq.sx = lb.sx; pq.sy = lb.sy; }
+        pq.ngThick = true;
+      }
       si.plates[lb.mark].n += lb.cnt;
       si.cntMin = Math.min(si.cntMin || Infinity, lb.cnt);
       if (lb.variants) si.plates[lb.mark].variants = lb.variants;   // 場所ごとに違う符号の並び(3B-01 の OBBY92〜95)
