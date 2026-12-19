@@ -628,7 +628,7 @@
     // (2026-11-30 ユーザー指示、26-14 N2B-07 の A〜E断面「PL-12x140x200 / 捨てPL / ABR3」)
     out.forEach(function (o) {
       if (o.note) return;
-      if (allLines && texts.some(function (u) { return u.text === '捨てPL' && sameTextGroup(allLines, { x: o.sx, y: o.sy }, u); })) o.note = '捨てPL';
+      if (allLines && texts.some(function (u) { return u.text === '捨てPL' && sameTextGroup(allLines, textAt(texts, o.sx, o.sy), u); })) o.note = '捨てPL';
     });
     // 符号の無い「サイドPL-25」(端部の板。図面の符号の書き忘れ): 同じ図面のもう一方の端部の同じサイズのサイドPL の符号がただ1つなら、その符号で4枚
     // (2026-12-14 ユーザー指摘「再度PL-25の右端部がマークが漏れている」、26-14 N3G-16: 左端は「サイドPL-25 <AGSA4>」、右端は「サイドPL-25」だけ)
@@ -707,15 +707,23 @@
   }
   function lenVal(u) { return parseFloat(RE_LEN.exec(u.text)[1]); }
   // 同じ引出線の文字のまとまり(2026-12-15 まとめ直し。表記のそばの言葉〈下がり止め・捨てPL・袖壁取合・ALC下地・…下地・デッキ受け〉を備考にする決まりに使う):
-  // ① 縦に重ねて書いた(横50以内・上下150以内) ② 同じ下線の上に書いた ③ 片方の下線のすぐ下(215以内。正しい組は最大188、別の表記の言葉は242)にもう片方が書いてある
-  // (測った位置: 下がり止め 表記の真上108・同じ点、捨てPL 表記の下線の下122、袖壁取合・ALC下地 同じ下線、間仕切り下地 言葉の下線の下に形鋼の表記)
+  // 2026-12-19 実際の文字の箱(tbBox)で測るように置き換え(結果は変えない。H = 文字の高さ)。
+  // ① 縦に重ねて書いた: 箱が横に重なり、上下のすき間が 0.3H 以内(正しい組は最大 0.2H、別の表記の言葉〈N2B-16 の捨てPL〉は 0.43H)
+  // ② 同じ下線の上に書いた ③ 片方の下線のすぐ下にもう片方が書いてある(箱の上端が線の下 −0.25H〜1.8H。正しい組は最大 1.08H)
+  // 下線 = 箱の下端のすぐ下(−0.25H〜0.7H)の横の線(長さ100以上)で、箱と横に重なる(すき間 0.5H 以内)
+  // (測った位置: 下がり止め 表記の真上、捨てPL 表記の下線の下 0.36H、袖壁取合・ALC下地 同じ下線、間仕切り下地 言葉の下線の下に形鋼の表記)
+  // 表記の位置(sx・sy)の文字そのもの(実際の文字の箱で測るため)。見つからなければ位置だけ
+  function textAt(T, x, y) { return T.find(function (u) { return Math.abs(u.x - x) < 1 && Math.abs(u.y - y) < 1; }) || { x: x, y: y }; }
   function sameTextGroup(LN, a, b) {
-    if (Math.abs(a.x - b.x) <= 50 && Math.abs(a.y - b.y) <= 150) return true;
-    var ul = function (t) { return LN.filter(function (l) { return Math.abs(l[1] - l[3]) < 0.5 && Math.abs(l[0] - l[2]) >= 100 && t.y - l[1] >= -2 && t.y - l[1] <= 40 && Math.min(l[0], l[2]) <= t.x + 50 && Math.max(l[0], l[2]) >= t.x - 50; }); };
-    var ua = ul(a), ub = ul(b);
+    var A = a.tb ? tbBox(a) : { x0: a.x, x1: a.x, y0: a.y, y1: a.y }, B = b.tb ? tbBox(b) : { x0: b.x, x1: b.x, y0: b.y, y1: b.y };
+    var ha = tbH(a), hb = tbH(b), H = Math.max(ha, hb);
+    if (Math.max(0, B.x0 - A.x1, A.x0 - B.x1) === 0 && Math.max(0, A.y0 - B.y1, B.y0 - A.y1) <= 0.3 * H) return true;
+    var seg = function (l) { return { x0: Math.min(l[0], l[2]), x1: Math.max(l[0], l[2]) }; };
+    var ul = function (X, h) { return LN.filter(function (l) { return Math.abs(l[1] - l[3]) < 0.5 && Math.abs(l[0] - l[2]) >= 100 && X.y0 - l[1] >= -0.25 * h && X.y0 - l[1] <= 0.7 * h && boxSegDx(X, seg(l)) <= 0.5 * h; }); };
+    var ua = ul(A, ha), ub = ul(B, hb);
     if (ua.some(function (l) { return ub.some(function (m) { return Math.abs(l[1] - m[1]) < 0.5 && Math.min(l[0], l[2]) <= Math.max(m[0], m[2]) + 1 && Math.min(m[0], m[2]) <= Math.max(l[0], l[2]) + 1; }); })) return true;
-    var hang = function (us, q) { return us.some(function (l) { var d = l[1] - q.y; return d > 0 && d < 215 && q.x >= Math.min(l[0], l[2]) - 100 && q.x <= Math.max(l[0], l[2]) + 100; }); };
-    return hang(ua, b) || hang(ub, a);
+    var hang = function (us, Q) { return us.some(function (l) { var d = l[1] - Q.y1; return d > -0.25 * H && d < 1.8 * H && boxSegDx(Q, seg(l)) <= H; }); };
+    return hang(ua, B) || hang(ub, A);
   }
 
   // ごくわずかな勾配で描かれた梁の図(2026-12-16 ユーザー指摘「3B-02 と同じような図面で金物が反対側に取り付くタイプ。抽出が不十分」、桜島 3B-06:
@@ -3502,9 +3510,9 @@
           if (fl) nt = secInfo[fl.text].title.sub;
         }
         // 板の表記と同じ引出線の文字のまとまり(sameTextGroup)に「下がり止め」があれば備考に(2026-12-11 ユーザー回答「O-K15 の備考は下がり止め」、桜島 4G-17: 「下がり止め / PL-16」の表記)
-        if (!nt && T.some(function (u) { return u.text === '下がり止め' && sameTextGroup(L, { x: lb.sx, y: lb.sy }, u); })) nt = '下がり止め';
+        if (!nt && T.some(function (u) { return u.text === '下がり止め' && sameTextGroup(L, textAt(T, lb.sx, lb.sy), u); })) nt = '下がり止め';
         // 「PL-12x300x293 袖壁取合」の表記と同じ引出線の文字のまとまり(sameTextGroup)の「袖壁取合」は備考に(2026-12-14 ユーザー回答「N2G-22 にそろえる」、26-14 N3G-24 の <AGASD3>)
-        if (!nt && m3 && T.some(function (u) { return u.text === '袖壁取合' && sameTextGroup(L, { x: lb.sx, y: lb.sy }, u); })) nt = '袖壁取合';
+        if (!nt && m3 && T.some(function (u) { return u.text === '袖壁取合' && sameTextGroup(L, textAt(T, lb.sx, lb.sy), u); })) nt = '袖壁取合';
         add(lb.size, lb.mark, c, nt);
       });   // lb.note = 継手・マーク漏れ(2026-11-27)
 
