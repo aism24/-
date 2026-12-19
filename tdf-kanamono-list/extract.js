@@ -124,6 +124,10 @@
   function ptBoxGap(p, b) { return Math.hypot(Math.max(0, b.x0 - p.x, p.x - b.x1), Math.max(0, b.y0 - p.y, p.y - b.y1)); }
   // 文字の箱から横の線までの横のすき間(重なれば0)
   function boxSegDx(b, h) { return Math.max(0, h.x0 - b.x1, b.x0 - h.x1); }
+  // 文字の箱の横の中央・左端・右端(2026-12-19。今までの「左端 + 文字数×18」の見積もりの代わり)。文字の記録でない点(断面の場所など)は x
+  function textMidX(o) { return o.tb ? tbMid(o).x : o.x; }
+  function textLeftX(o) { return o.tb ? tbBox(o).x0 : o.x; }
+  function textRightX(o) { return o.tb ? tbBox(o).x1 : o.x; }
   function parse(buf) {
     buf = extractContents(buf);
     var u8 = new Uint8Array(buf), dv = new DataView(buf), n = u8.length;
@@ -628,7 +632,7 @@
     // (2026-11-30 ユーザー指示、26-14 N2B-07 の A〜E断面「PL-12x140x200 / 捨てPL / ABR3」)
     out.forEach(function (o) {
       if (o.note) return;
-      if (allLines && texts.some(function (u) { return u.text === '捨てPL' && sameTextGroup(allLines, { x: o.sx, y: o.sy }, u); })) o.note = '捨てPL';
+      if (allLines && texts.some(function (u) { return u.text === '捨てPL' && sameTextGroup(allLines, textAt(texts, o.sx, o.sy), u); })) o.note = '捨てPL';
     });
     // 符号の無い「サイドPL-25」(端部の板。図面の符号の書き忘れ): 同じ図面のもう一方の端部の同じサイズのサイドPL の符号がただ1つなら、その符号で4枚
     // (2026-12-14 ユーザー指摘「再度PL-25の右端部がマークが漏れている」、26-14 N3G-16: 左端は「サイドPL-25 <AGSA4>」、右端は「サイドPL-25」だけ)
@@ -707,15 +711,23 @@
   }
   function lenVal(u) { return parseFloat(RE_LEN.exec(u.text)[1]); }
   // 同じ引出線の文字のまとまり(2026-12-15 まとめ直し。表記のそばの言葉〈下がり止め・捨てPL・袖壁取合・ALC下地・…下地・デッキ受け〉を備考にする決まりに使う):
-  // ① 縦に重ねて書いた(横50以内・上下150以内) ② 同じ下線の上に書いた ③ 片方の下線のすぐ下(215以内。正しい組は最大188、別の表記の言葉は242)にもう片方が書いてある
-  // (測った位置: 下がり止め 表記の真上108・同じ点、捨てPL 表記の下線の下122、袖壁取合・ALC下地 同じ下線、間仕切り下地 言葉の下線の下に形鋼の表記)
+  // 2026-12-19 実際の文字の箱(tbBox)で測るように置き換え(結果は変えない。H = 文字の高さ)。
+  // ① 縦に重ねて書いた: 箱が横に重なり、上下のすき間が 0.3H 以内(正しい組は最大 0.2H、別の表記の言葉〈N2B-16 の捨てPL〉は 0.43H)
+  // ② 同じ下線の上に書いた ③ 片方の下線のすぐ下にもう片方が書いてある(箱の上端が線の下 −0.25H〜1.8H。正しい組は最大 1.08H)
+  // 下線 = 箱の下端のすぐ下(−0.25H〜0.7H)の横の線(長さ100以上)で、箱と横に重なる(すき間 0.5H 以内)
+  // (測った位置: 下がり止め 表記の真上、捨てPL 表記の下線の下 0.36H、袖壁取合・ALC下地 同じ下線、間仕切り下地 言葉の下線の下に形鋼の表記)
+  // 表記の位置(sx・sy)の文字そのもの(実際の文字の箱で測るため)。見つからなければ位置だけ
+  function textAt(T, x, y) { return T.find(function (u) { return Math.abs(u.x - x) < 1 && Math.abs(u.y - y) < 1; }) || { x: x, y: y }; }
   function sameTextGroup(LN, a, b) {
-    if (Math.abs(a.x - b.x) <= 50 && Math.abs(a.y - b.y) <= 150) return true;
-    var ul = function (t) { return LN.filter(function (l) { return Math.abs(l[1] - l[3]) < 0.5 && Math.abs(l[0] - l[2]) >= 100 && t.y - l[1] >= -2 && t.y - l[1] <= 40 && Math.min(l[0], l[2]) <= t.x + 50 && Math.max(l[0], l[2]) >= t.x - 50; }); };
-    var ua = ul(a), ub = ul(b);
+    var A = a.tb ? tbBox(a) : { x0: a.x, x1: a.x, y0: a.y, y1: a.y }, B = b.tb ? tbBox(b) : { x0: b.x, x1: b.x, y0: b.y, y1: b.y };
+    var ha = tbH(a), hb = tbH(b), H = Math.max(ha, hb);
+    if (Math.max(0, B.x0 - A.x1, A.x0 - B.x1) === 0 && Math.max(0, A.y0 - B.y1, B.y0 - A.y1) <= 0.3 * H) return true;
+    var seg = function (l) { return { x0: Math.min(l[0], l[2]), x1: Math.max(l[0], l[2]) }; };
+    var ul = function (X, h) { return LN.filter(function (l) { return Math.abs(l[1] - l[3]) < 0.5 && Math.abs(l[0] - l[2]) >= 100 && X.y0 - l[1] >= -0.25 * h && X.y0 - l[1] <= 0.7 * h && boxSegDx(X, seg(l)) <= 0.5 * h; }); };
+    var ua = ul(A, ha), ub = ul(B, hb);
     if (ua.some(function (l) { return ub.some(function (m) { return Math.abs(l[1] - m[1]) < 0.5 && Math.min(l[0], l[2]) <= Math.max(m[0], m[2]) + 1 && Math.min(m[0], m[2]) <= Math.max(l[0], l[2]) + 1; }); })) return true;
-    var hang = function (us, q) { return us.some(function (l) { var d = l[1] - q.y; return d > 0 && d < 215 && q.x >= Math.min(l[0], l[2]) - 100 && q.x <= Math.max(l[0], l[2]) + 100; }); };
-    return hang(ua, b) || hang(ub, a);
+    var hang = function (us, Q) { return us.some(function (l) { var d = l[1] - Q.y1; return d > -0.25 * H && d < 1.8 * H && boxSegDx(Q, seg(l)) <= H; }); };
+    return hang(ua, B) || hang(ub, A);
   }
 
   // ごくわずかな勾配で描かれた梁の図(2026-12-16 ユーザー指摘「3B-02 と同じような図面で金物が反対側に取り付くタイプ。抽出が不十分」、桜島 3B-06:
@@ -1054,9 +1066,10 @@
           var pl = T.filter(function (u) {
             if (!/^G?PL-[0-9.]+x[0-9]/.test(u.text) || labels.some(function (lb) { return Math.abs(lb.sx - u.x) < 1 && Math.abs(lb.sy - u.y) < 1; })) return false;
             var h = hlines.filter(function (l) { return Math.abs(l.y - u.y) < 2 && Math.abs(l.x1 - u.x) < 2 && l.x1 - l.x0 > 200; })[0]; if (!h) return false;
-            // 符号の右端が線の左端より少し右(300以内)にかかっていてもよい(2026-12-14 ユーザー指摘「PL-9x100 とは？？」、26-14 N3G-19 b断面の <AGABT5FK> は線の左端の真上。N2G-17 と同じ PL-9x100 4)
-            var g = h.x0 - (m.x + 18 * m.text.length);
-            return g >= -300 && g < 700 && m.y - h.y > 30 && m.y - h.y < 250;
+            // 符号の右端が線の左端より右にかかっていてもよい(2026-12-14 ユーザー指摘「PL-9x100 とは？？」、26-14 N3G-19 b断面の <AGABT5FK> は線の左端の真上。N2G-17 と同じ PL-9x100 4)
+            // 2026-12-19 実際の文字の箱で: 線の左端が符号の左端 −1.5H より右で、符号の右端 +10H より左(正しい組は右端 −632〜+30、別の符号は +1870)
+            var mb = tbBox(m), mh = tbH(m);
+            return h.x0 - mb.x0 >= -1.5 * mh && h.x0 - mb.x1 < 10 * mh && m.y - h.y > 30 && m.y - h.y < 250;
           });
           if (pl.length === 1) { labels.push({ size: plateSize(pl[0].text), cnt: plateCount(pl[0].text), mark: name, x: m.x, y: m.y, sx: pl[0].x, sy: pl[0].y, mekki: false }); return; }
         }
@@ -1909,7 +1922,7 @@
       if (pr.rows.some(function (r) { return Math.abs(r.y - t.y) < 200 && t.x > r.x - 500 && t.x < r.xr + 500; })) return;
       // 板の表記のすぐ左の「C」(丸C = 材質 SN490C の印。2026-12-09、桜島 3G-17A ウ・エ・オ断面の「C PL-40」)は断面記号ではない
       if (T.some(function (u) { return /^[0-9]*G?PL-/.test(u.text) && Math.abs(u.y - t.y) < 30 && u.x - t.x > 0 && u.x - t.x < 200; })) return;
-      var best = null, bs = Infinity, cx = t.x + 18 * t.text.length, rf = rightFlag(t), lf = !rf && leftTriFlag(t);
+      var best = null, bs = Infinity, cx = textMidX(t), rf = rightFlag(t), lf = !rf && leftTriFlag(t);
       // 上へ3500までに無ければ5000まで(2026-11-27、26-14 N2G-19: C断面の大きな詳細図の中の b・E・c・d の旗は見出しから約4500上)
       // それでも無く、右向きの旗(竿が文字の左)なら上3500・横2300まで(2026-12-09、桜島 3G-17A: 大きな H断面の左端に縦に並ぶ ウ・エ・エ・オ の旗は見出しから横に約2050)
       [[3500, 1900], [5000, 1900], [3500, 2300]].forEach(function (lim) {
@@ -3124,7 +3137,7 @@
           // 断面図が大きく、見出しから2800より上に描かれることがある(H断面は約3450上)。近くに断面が無いときだけ上へ5000・横1900まで
           var secAt = function (o) {
             var s0 = sectionOf(o, titles); if (s0) return s0;
-            var best = null, bs = Infinity, cx = o.x + (o.text ? 18 * o.text.length : 0);
+            var best = null, bs = Infinity, cx = textMidX(o);
             titles.forEach(function (s) { var dy = o.y - s.y, dx = Math.abs(cx - (s.x + s.sx) / 2); if (dy <= 0 || dy > 5000 || dx > 1900) return; var sc = dy + 2 * dx; if (sc < bs) { bs = sc; best = s; } });
             return best;
           };
@@ -3164,7 +3177,7 @@
           // 断面図が大きく見出しから2800より上に描かれることがある(N3G-21 の B断面は約3000上)。近くに断面が無いときだけ上へ5000・横1900まで(上の secAt と同じ)
           var secAt2 = function (o) {
             var s0 = sectionOf(o, titles); if (s0) return s0;
-            var best = null, bs = Infinity, cx = o.x + (o.text ? 18 * o.text.length : 0);
+            var best = null, bs = Infinity, cx = textMidX(o);
             titles.forEach(function (s) { var dy = o.y - s.y, dx = Math.abs(cx - (s.x + s.sx) / 2); if (dy <= 0 || dy > 5000 || dx > 1900) return; var sc = dy + 2 * dx; if (sc < bs) { bs = sc; best = s; } });
             return best;
           };
@@ -3252,7 +3265,7 @@
           var s = sectionOf(m, titles); if (!s || inView(v, m)) return;
           var nFlag = secTot[s.letter] || 0; if (!nFlag) return;
           if (T.some(function (u) { return u !== m && u.text === m.text && inView(v, u); })) return;
-          var tx0 = m.x - 30, tx1 = m.x + 18 * m.text.length + 30;
+          var tx0 = textLeftX(m) - 0.3 * tbH(m), tx1 = textRightX(m) + 0.3 * tbH(m);   // 符号の文字の箱の左右 0.3H まで(2026-12-19 実際の文字の箱に)
           var ld = null;
           L.forEach(function (l) {
             if (ld) return;
@@ -3502,9 +3515,9 @@
           if (fl) nt = secInfo[fl.text].title.sub;
         }
         // 板の表記と同じ引出線の文字のまとまり(sameTextGroup)に「下がり止め」があれば備考に(2026-12-11 ユーザー回答「O-K15 の備考は下がり止め」、桜島 4G-17: 「下がり止め / PL-16」の表記)
-        if (!nt && T.some(function (u) { return u.text === '下がり止め' && sameTextGroup(L, { x: lb.sx, y: lb.sy }, u); })) nt = '下がり止め';
+        if (!nt && T.some(function (u) { return u.text === '下がり止め' && sameTextGroup(L, textAt(T, lb.sx, lb.sy), u); })) nt = '下がり止め';
         // 「PL-12x300x293 袖壁取合」の表記と同じ引出線の文字のまとまり(sameTextGroup)の「袖壁取合」は備考に(2026-12-14 ユーザー回答「N2G-22 にそろえる」、26-14 N3G-24 の <AGASD3>)
-        if (!nt && m3 && T.some(function (u) { return u.text === '袖壁取合' && sameTextGroup(L, { x: lb.sx, y: lb.sy }, u); })) nt = '袖壁取合';
+        if (!nt && m3 && T.some(function (u) { return u.text === '袖壁取合' && sameTextGroup(L, textAt(T, lb.sx, lb.sy), u); })) nt = '袖壁取合';
         add(lb.size, lb.mark, c, nt);
       });   // lb.note = 継手・マーク漏れ(2026-11-27)
 
@@ -4645,7 +4658,7 @@
         var secTot = sectionTotals();   // 断面ごとの場所の数(入れ子の断面は親の数)
         var secAt = function (o) {
           var s0 = sectionOf(o, titles); if (s0) return s0;
-          var best = null, bs = Infinity, cx = o.x + (o.text ? 18 * o.text.length : 0);
+          var best = null, bs = Infinity, cx = textMidX(o);
           titles.forEach(function (s) { var dy = o.y - s.y, dx = Math.abs(cx - (s.x + s.sx) / 2); if (dy <= 0 || dy > 5000 || dx > 1900) return; var sc = dy + 2 * dx; if (sc < bs) { bs = sc; best = s; } });
           return best;
         };
@@ -5141,7 +5154,7 @@
           if (pt === t || pt.text !== t.text) return;
           var row = hlines.filter(function (h) { return Math.abs(h.y - pt.y) < 0.5; });
           // 文字の左から来る寸法線。文字の下まで伸びる線も(2026-12-11、桜島 4G-15: 線が文字の右 158 まで)
-          var under = row.filter(function (h) { return h.x0 < pt.x - 10 && h.x1 > pt.x - 10 && h.x1 < pt.x + 18 * pt.text.length + 300; })[0];
+          var under = row.filter(function (h) { return h.x0 < pt.x - 10 && h.x1 > pt.x - 10 && h.x1 < textRightX(pt) + 3 * tbH(pt); })[0];   // 線の右端は文字の右端 +3H まで(2026-12-19 実際の文字の箱に)
           if (!row.some(function (h) { return Math.abs(h.x1 - pt.x) < 10; }) && !under) return;
           var r0 = under ? under.x0 : pt.x, grown = true;
           while (grown) { grown = false; row.forEach(function (h) { if (h.x1 >= r0 - 1 && h.x0 < r0 - 0.5) { r0 = h.x0; grown = true; } }); }
