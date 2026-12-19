@@ -920,13 +920,33 @@
       v.x1s = v.x1;
       titles.forEach(function (s) { if (s.y > v.yMin && s.y < v.yMax && s.x > v.xr) v.x1s = Math.min(v.x1s, s.x - 1200); });
     });
-    // 継手の位置か = 梁の線(同じ高さ・同じレイヤの長さ500以上の横線)が、x の左(40以内)で終わり右(40以内)で始まる組が2つ以上(下の2つの決まりで使う。2026-12-18)
-    var jointAt = function (x, y0, y1) {
+    // 継手のすき間 = 梁の線(同じ高さ・同じレイヤの長さ500以上の横線)が左で終わり、すき間 10(±1。「10」の寸法そのもの)をあけて右で始まる所が、高さの違う2組以上
+    // (梁の上下のフランジなど。3B-14 は寸法線1本だけが「10」の左右で切れていた)。xa〜xb の中で探し、すき間の中央(組の平均)を返す。無ければ null
+    // (2026-12-19 実際の文字の位置に置き換え。前は「10」の記録の座標 + 20 の左右40以内に線の端があるか。3B-02 の下の段の「10」は右基準で、
+    //  文字の実際の箱はすき間より左にある〈寸法が短いので文字を外に出した書き方〉ため、文字の位置ではなく線のすき間で継手の位置を決める)
+    var jointIn = function (xa, xb, y0, y1) {
       var hz = L.filter(function (l) { return Math.abs(l[1] - l[3]) < 0.5 && Math.abs(l[0] - l[2]) >= 500 && l[1] > y0 && l[1] < y1; });
-      // 高さの違う2組以上(梁の上下のフランジなど。3B-14 は寸法線1本だけが「10」の左右で切れていた)
-      var ys = [];
-      hz.forEach(function (l) { if (Math.abs(Math.max(l[0], l[2]) - x) < 40 && hz.some(function (r) { return r[4] === l[4] && Math.abs(r[1] - l[1]) < 1 && Math.abs(Math.min(r[0], r[2]) - x) < 40; }) && !ys.some(function (y) { return Math.abs(y - l[1]) < 1; })) ys.push(l[1]); });
-      return ys.length >= 2;
+      var hit = [];
+      hz.forEach(function (l) {
+        var e = Math.max(l[0], l[2]); if (e < xa || e > xb) return;
+        var r = hz.filter(function (q) { var s0 = Math.min(q[0], q[2]); return q[4] === l[4] && Math.abs(q[1] - l[1]) < 1 && Math.abs(s0 - e - 10) <= 1; })
+          .sort(function (p, q) { return Math.min(p[0], p[2]) - Math.min(q[0], q[2]); })[0];
+        if (r && !hit.some(function (h) { return Math.abs(h.y - l[1]) < 1; })) hit.push({ y: l[1], x: (e + Math.min(r[0], r[2])) / 2 });
+      });
+      return hit.length >= 2 ? hit.reduce(function (s0, h) { return s0 + h.x; }, 0) / hit.length : null;
+    };
+    // 継手のすき間の「10」が縦に2つ以上並ぶ列(文字の箱の横のすき間が高さ未満)で、一番多いもの。無ければ null
+    // (2026-12-19。前は記録の座標の差50未満。回帰の198図面で 0〜2.5H なら同じ答え)
+    var tenColumn = function (tens) {
+      var best = null;
+      tens.forEach(function (a) { var A = tbBox(a); var g = tens.filter(function (b) { var B = tbBox(b); return Math.max(A.x0, B.x0) - Math.min(A.x1, B.x1) < Math.max(tbH(a), tbH(b)); }); if (g.length >= 2 && (!best || g.length > best.length)) best = g; });
+      return best;
+    };
+    // 列の「10」の文字の箱の横の範囲(左右に高さの分だけ広げる。回帰の198図面で 0〜4H 以上なら同じ答え)で継手のすき間を探す
+    var jointOfCol = function (col, y0, y1) {
+      var xa = Infinity, xb = -Infinity, H = 0;
+      col.forEach(function (t) { var B = tbBox(t); xa = Math.min(xa, B.x0); xb = Math.max(xb, B.x1); H = Math.max(H, tbH(t)); });
+      return jointIn(xa - H, xb + H, y0, y1);
     };
     // 1本の梁を継手で2つの製品に分けた図(2026-12-16 ユーザー指摘「2つの製品がジョイントされる梁で、金物だけが不十分」、桜島 3B-02:
     // 製品の行 3Sb692-1A・3Sb692-1 が梁の下に左右に並び、梁の寸法の行の「10」(製品と製品の隙間)が2つの行の間にある)。
@@ -938,14 +958,13 @@
         if (ps.length < 2 || ps.some(function (p) { return Math.abs(p.y - ps[0].y) > 15; })) { out.push(v); return; }
         var cuts = [];
         for (var i = 0; i + 1 < ps.length; i++) {
-          // 「10」が2つ以上、同じ横位置(±50)に縦に並び(下段は 31548・31511)、左右の製品の行の書き始めの間にあるもの
-          var tens = T.filter(function (t) { return t.text === '10' && t.x > ps[i].x + 1000 && t.x < ps[i + 1].x && t.y > v.yMin && t.y < v.yMax && t.x > v.x0 && t.x < v.x1; });
-          var best = null;
-          tens.forEach(function (a) { var g = tens.filter(function (b) { return Math.abs(b.x - a.x) < 50; }); if (g.length >= 2 && (!best || g.length > best.length)) best = g; });
+          // 「10」が2つ以上、同じ横位置(文字の箱が横に重なる)に縦に並び(下段は 31548 の中央基準と 31511 の右基準)、左右の製品の行の書き始めの間にあるもの
+          var tens = T.filter(function (t) { var m = tbMid(t); return t.text === '10' && m.x > ps[i].x + 1000 && m.x < ps[i + 1].x && m.y > v.yMin && m.y < v.yMax && m.x > v.x0 && m.x < v.x1; });
+          var best = tenColumn(tens);
           if (!best) { cuts = null; break; }
-          var c0 = best.reduce(function (s, t) { return s + t.x; }, 0) / best.length + 20;   // 「10」の文字の書き始めから少し右 = 隙間の中
-          // 梁の線がすき間の左で終わり右で始まる所だけ(下の jointCut と同じ。2026-12-18、桜島 3B-14: 柱側の「10」で切っていた)
-          if (!jointAt(c0, v.yMin, v.yMax)) { cuts = null; break; }
+          // 梁の線がすき間の左で終わり右で始まる所だけ(2026-12-18、桜島 3B-14: 柱側の「10」で切っていた)
+          var c0 = jointOfCol(best, v.yMin, v.yMax);
+          if (c0 === null) { cuts = null; break; }
           cuts.push(c0);
         }
         if (!cuts) { out.push(v); return; }
@@ -969,14 +988,13 @@
           .sort(function (p, q) { return p.products[0].x - q.products[0].x; })[0];
         if (!b) return;
         var pb = b.products[0], y0 = Math.max(a.yMin, b.yMin), y1 = Math.min(a.yMax, b.yMax);
-        var tens = T.filter(function (t) { return t.text === '10' && t.x > pa.x + 1000 && t.x < pb.x && t.y > y0 && t.y < y1; });
-        var best = null;
-        tens.forEach(function (t) { var g = tens.filter(function (u) { return Math.abs(u.x - t.x) < 50; }); if (g.length >= 2 && (!best || g.length > best.length)) best = g; });
+        var tens = T.filter(function (t) { var m = tbMid(t); return t.text === '10' && m.x > pa.x + 1000 && m.x < pb.x && m.y > y0 && m.y < y1; });
+        var best = tenColumn(tens);
         if (!best) return;
-        var cut = best.reduce(function (s0, t) { return s0 + t.x; }, 0) / best.length + 20;
         // 継手 = 梁の線(同じ高さ・同じレイヤの長さ500以上の横線)が、すき間の左で終わり右で始まる所だけ(2026-12-18、桜島 3B-14: 左右に並ぶ短い小梁
         // 3Sb596-3・-4 の、-3 の梁の左端〈柱側〉の寸法「10」を継手と見て -3 の図の中で切り、-3 の LGS下地 [-75 を -4 に入れていた。そこには左の梁の線が無い)
-        if (!jointAt(cut, y0, y1)) return;
+        var cut = jointOfCol(best, y0, y1);
+        if (cut === null) return;
         a.x1 = cut; b.x0 = cut;
       });
     })();
@@ -2330,6 +2348,7 @@
       var main = (v.products[0] && v.products[0].main) || (mains[0] ? mains[0].text : '');
       var dm = /H[A-Z]*-([0-9]+)/.exec(main), depth = dm ? parseFloat(dm[1]) : 0;   // H形鋼以外(BT・□など)は梁成なし
       // 長さ: 寸法の行で「10」(柱との隙間)2つの間にある一番大きい数。梁が傾いていると寸法の行も傾くので、2つの「10」を結ぶ線のそばで探す
+      // (製品の長さとして出力するので記録の座標のまま。2026-12-19 に実際の文字の位置で試すと 2G-01 が 6713 → 410 に変わった。tdf-master-web と同じ読み方なので変えない)
       var length = 0;
       var tens = T.filter(function (t) { return inView(v, t) && t.text === '10'; });
       // 右で一番近い「10」(傾き1割以内)だけを相手にする(通り芯の番号「10」と組にしない)。
