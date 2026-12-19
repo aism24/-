@@ -132,6 +132,10 @@
   // gapLR = 左の文字 a の箱の右端から右の文字 b の箱の左端までのすき間(重なれば負)、pitchOf = 1文字の送り(文字の箱の幅 ÷ 文字数)
   function rowDy(a, b) { return Math.abs((a.tb ? tbMid(a).y : a.y) - (b.tb ? tbMid(b).y : b.y)); }
   function gapLR(a, b) { return textLeftX(b) - textRightX(a); }
+  // 2つの文字の箱の中央どうしの距離(2026-12-19 7段目。寸法の数字のそばを探す決まりを記録の座標から置き換え)
+  function midDist(a, b) { var p = a.tb ? tbMid(a) : a, q = b.tb ? tbMid(b) : b; return Math.hypot(p.x - q.x, p.y - q.y); }
+  // 2つの文字の向きが同じ(横書きどうし・縦書きどうし。傾きの差10°未満)
+  function sameDir(a, b) { var d = Math.abs(((a.tb ? a.tb.rot : 0) - (b.tb ? b.tb.rot : 0)) * 180 / Math.PI) % 180; return Math.min(d, 180 - d) < 10; }
   function pitchOf(t) { return t.tb && t.tb.w > 0 ? t.tb.w / Array.from(t.text).length : 60; }
   function parse(buf) {
     buf = extractContents(buf);
@@ -1688,7 +1692,8 @@
       // 「MGR156切断流用」: 備考は断面図の「切断」の書き込みのそばの寸法(WB1-3G-06 す断面: 15 → 「15mm切断」。2026-11-21 ユーザー指示)
       if (/切断流用$/.test(lb.mark)) {
         var cut = T.filter(function (u) { return u.text === '切断' && (sectionOf(u, titles) || {}).letter === s.letter; })[0];
-        var num = cut && T.filter(function (u) { return /^[0-9]+(\.[0-9]+)?$/.test(u.text) && dist(u, cut) < 400; }).sort(function (a, b) { return dist(a, cut) - dist(b, cut); })[0];
+        // 文字の箱の中央どうしで高さの4倍未満(2026-12-19 置き換え。前は記録の座標で400未満。回帰で 2〜9倍なら同じ答え)
+        var num = cut && T.filter(function (u) { return /^[0-9]+(\.[0-9]+)?$/.test(u.text) && midDist(u, cut) < 4 * tbH(cut); }).sort(function (a, b) { return midDist(a, cut) - midDist(b, cut); })[0];
         si.plates[lb.mark].note = num ? num.text + 'mm切断' : '切断';
       }
     });
@@ -1887,8 +1892,10 @@
     T.filter(function (t) { return t.text === 'デッキ受け' && isLeft(t); }).forEach(function (t) {
       var pl = T.filter(function (u) { return /^PL-[0-9.]+$/.test(u.text) && t.y - u.y > 0 && t.y - u.y < 200 && Math.abs(u.x - t.x) < 400; })[0];
       if (!pl) return;
-      var dims = T.filter(function (u) { return /^[0-9]+(\.[0-9]+)?$/.test(u.text) && Math.abs(u.y - t.y) < 40 && u.x < t.x; });
-      T.filter(function (m) { return RE_MARK.test(m.text) && !RE_NOT_MARK.test(m.text) && !usedAt(m) && isLeft(m) && dims.some(function (d) { return Math.abs(m.x - d.x) < 100 && Math.abs(m.y - d.y) < 300; }); }).forEach(function (m) {
+      // 寸法の数字 = 「デッキ受け」と同じ行(中央の縦の差が高さの0.5倍未満)で左。符号 = 数字と中央の横の差が高さ未満・縦の差が高さの3.5倍未満
+      // (2026-12-19 置き換え。前は記録の座標で 縦40・横100・縦300。回帰で 0.2〜1倍・0.3〜5倍・2.5〜5倍なら同じ答え)
+      var dims = T.filter(function (u) { return /^[0-9]+(\.[0-9]+)?$/.test(u.text) && rowDy(u, t) < 0.5 * tbH(t) && textMidX(u) < textLeftX(t); });
+      T.filter(function (m) { return RE_MARK.test(m.text) && !RE_NOT_MARK.test(m.text) && !usedAt(m) && isLeft(m) && dims.some(function (d) { return Math.abs(textMidX(m) - textMidX(d)) < 1 * tbH(d) && rowDy(m, d) < 3.5 * tbH(d); }); }).forEach(function (m) {
         var nt = 'デッキ受け', cut = T.find(function (u) { return u.text === '<' + m.text + '>切断流用'; });
         var mm = cut && T.find(function (u) { return /^[0-9]+mm切断$/.test(u.text) && dist(u, cut) < 400; });
         if (cut) nt += '・' + (mm ? mm.text : '切断流用');
@@ -2798,7 +2805,8 @@
         // 寸法の線は寸法ごとに分かれて描かれているので、同じ高さでつながる線の両端まで
         var rx0 = row.x0, rx1 = row.x1, grown = true;
         while (grown) { grown = false; hlines.forEach(function (h) { if (Math.abs(h.y - row.y) >= 0.5) return; if (h.x0 <= rx1 + 1 && h.x1 > rx1) { rx1 = h.x1; grown = true; } if (h.x1 >= rx0 - 1 && h.x0 < rx0) { rx0 = h.x0; grown = true; } }); }
-        var ds = T.filter(function (t) { return /^[0-9]+(\.[0-9]+)?$/.test(t.text) && Math.abs(t.y - row.y) < 60 && t.x > rx0 - 1 && t.x < rx1 && inView(v, t); });
+        // 列の寸法の数字 = 文字の箱の中央が寸法線から高さの1.1倍未満で、線の範囲の中(2026-12-19 置き換え。前は記録の座標で60未満。回帰で 0.6〜1.6倍なら同じ答え)
+        var ds = T.filter(function (t) { var m = tbMid(t); return /^[0-9]+(\.[0-9]+)?$/.test(t.text) && Math.abs(m.y - row.y) < 1.1 * tbH(t) && m.x > rx0 && m.x < rx1 && inView(v, t); });
         var n = ds.length - 1, f = flagsBySec[L1], have = f.matched.length + f.unmatched;
         // 同じ副題の断面が図の中に2つ以上あり(1つの列を分け合う)ときは、場所ごとに立面図の板の形(場所の縦の位置の、梁の上の短い横線〈板の印〉の並び)で分け、
         // 旗に一番近い場所と同じ形の場所の数をその断面の数にする
@@ -3708,6 +3716,7 @@
       };
       T.filter(function (t) { return /^\[[0-9]+$/.test(t.text) && !inView(v, t) && nearestView(t) === v && T.some(function (u) { return /ALC下地$/.test(u.text) && Math.abs(u.y - t.y) < 60 && t.x - u.x > 0 && t.x - u.x < 300; }); }).forEach(function (t) { planAlc(t, t.text.slice(1)); });
       T.filter(function (t) { return /^\[[0-9]+$/.test(t.text) && inView(v, t) && T.some(function (u) { return /ALC下地$/.test(u.text) && Math.abs(u.y - t.y) < 60 && t.x - u.x > 0 && t.x - u.x < 300; }); }).forEach(function (t) {
+        // (記録の座標のまま。2026-12-19 に実際の位置で試すと、傾いた図〈5G-17 など〉で同じ寸法線の上下に書いた 19.9・170.7 がどちらも行に触れ、近さで決まらなかった)
         var d = T.filter(function (u) { return /^[0-9]+(\.[0-9]+)?$/.test(u.text) && Math.abs(u.y - t.y) < 60 && t.x - u.x > 0 && t.x - u.x < 1500; }).sort(function (a, b) { return Math.abs(a.y - t.y) - Math.abs(b.y - t.y); })[0];
         if (!d) { planAlc(t, t.text.slice(1)); return; }
         var w = t.text.slice(1), shp = null;
@@ -3969,6 +3978,7 @@
           }
           if (/^L-[0-9.]+x[0-9.]+x[0-9.]+$/.test(t.text) && T.some(function (w) { return w.text === '袖壁取合' && Math.abs(w.y - t.y) < 30 && w.x > t.x && w.x - t.x < 600; })) {
             var cnt = {};
+            // (記録の座標のまま。2026-12-19 に実際の位置で試すと、N2G-22・N3G-24 の「L-150x150x12」は上の端基準で寸法線の下に、数字は寸法線の上に書かれ、文字の箱の中央では同じ行にならなかった。どちらも記録の座標は寸法線の上)
             T.forEach(function (u) { if (/^[0-9]+(\.[0-9]+)?$/.test(u.text) && Math.abs(u.y - t.y) < 30 && u.x > t.x && u.x - t.x < 3000) cnt[u.text] = (cnt[u.text] || 0) + 1; });
             Object.keys(cnt).forEach(function (val) { if (cnt[val] >= 2) add(t.text, parseFloat(val), cnt[val] * keys, '袖壁取合'); });
             return;
@@ -4163,7 +4173,8 @@
           if (!same(a, leg) || !(same(a, tk) || same(a, leg - tk))) return;
           var len = Math.round(Math.abs(a[1] - a[3]) * 10) / 10;
           var ym = (a[1] + a[3]) / 2;
-          if (!T.some(function (t) { return /^[0-9]+(\.[0-9]+)?$/.test(t.text) && Math.abs(parseFloat(t.text) - len) < 0.15 && Math.abs(t.x - a[0]) < 100 && Math.abs(t.y - ym) < Math.abs(a[1] - a[3]) / 2; })) return;
+          // 線の長さの寸法の数字 = 文字の箱の中央が線から横100未満(2026-12-19 中央で測るよう置き換え。ここの寸法は文字の高さが5で線から約70離して書く図面ばかりなので、距離は図の長さのまま)
+          if (!T.some(function (t) { var m = tbMid(t); return /^[0-9]+(\.[0-9]+)?$/.test(t.text) && Math.abs(parseFloat(t.text) - len) < 0.15 && Math.abs(m.x - a[0]) < 100 && Math.abs(m.y - ym) < Math.abs(a[1] - a[3]) / 2; })) return;
           if (found.some(function (f) { return Math.abs(f.x - a[0]) < leg + 1 && Math.abs(f.y - ym) < 1; })) return;
           found.push({ x: a[0], y: ym, len: len });
         });
@@ -4884,7 +4895,8 @@
           if (!/^L-[0-9.]+x[0-9.]+x[0-9.]+$/.test(shp) || Object.keys(items).some(function (k) { return items[k].size === shp; })) return;
           T.filter(function (t) { return t.text === shp && inView(v, t) && T.some(function (w) { return w.text === '袖壁取合' && w.y - t.y > 0 && w.y - t.y < 200 && Math.abs(w.x - t.x) < 300; }); }).slice(0, 1).forEach(function (t) {
             var w = T.filter(function (u) { return u.text === '袖壁取合' && u.y - t.y > 0 && u.y - t.y < 200 && Math.abs(u.x - t.x) < 300; })[0];
-            var ds = T.filter(function (u) { return /^[0-9]+(\.[0-9]+)?$/.test(u.text) && Math.abs(u.y - w.y) < 40 && u.x > w.x && u.x - w.x < 3000 && inView(v, u); }).sort(function (a, b) { return a.x - b.x; });
+            // 「袖壁取合」と同じ行(中央の縦の差が高さの0.5倍未満)で右(すき間が高さの33倍未満)の数字(2026-12-19 置き換え。前は記録の座標で 縦40・右3000。回帰で 0.1〜1倍・20〜60倍なら同じ答え)
+            var ds = T.filter(function (u) { var g = gapLR(w, u); return /^[0-9]+(\.[0-9]+)?$/.test(u.text) && rowDy(u, w) < 0.5 * tbH(w) && g > -0.5 * tbH(w) && g < 33 * tbH(w) && inView(v, u); }).sort(function (a, b) { return textMidX(a) - textMidX(b); });
             if (ds.length === 3) add(shp, parseFloat(ds[1].text), nF, '袖壁取合');
           });
         });
@@ -4892,11 +4904,14 @@
       // 立面図の「※A参照」と詳細図「※A DET」(2026-11-30 ユーザー確認、26-14 N2B-07 のファスナーリブ):
       // 詳細図 = 見出し「※A」(右に「DET」)の上 2200・左 1600・右 1800 以内の符号。サイズ = 符号の横(同じ高さ・800以内。右側の符号は表記から約700)の板の表記
       // 数 = その製品の図の「※A参照」の数 × 詳細図の中の符号の数、備考 ファスナーリブ。詳細図の符号はほかの読み方で拾ったものを消してから入れる
-      var detTtl = T.filter(function (t) { return /^※[A-Z]$/.test(t.text) && T.some(function (u) { return u.text === 'DET' && Math.abs(u.y - t.y) < 20 && u.x > t.x && u.x - t.x < 400; }); });
+      // 詳細図の見出し「※A DET」「1 DET」: DET が記号の右の同じ行(文字の箱の中央の縦の差が高さの0.5倍未満、すき間が高さの4倍未満。回帰の198図面で 0.05〜1.2倍・2〜8倍なら同じ答え)。
+      // (2026-12-19 実際の文字の位置に置き換え。前は記録の座標の縦の差20未満・右400以内)
+      var isDetOf = function (u, t) { var g = gapLR(t, u); return rowDy(u, t) < 0.5 * tbH(t) && g > -0.5 * tbH(t) && g < 4 * tbH(t); };
+      var detTtl = T.filter(function (t) { return /^※[A-Z]$/.test(t.text) && T.some(function (u) { return u.text === 'DET' && isDetOf(u, t); }); });
       // 見出しが「1 DET」で、左(800以内)に赤字「※A参照」が書いてある詳細図は ※A DET(2026-12-01 ユーザー回答「※A参照とあるので A の場合」、26-14 N2B-05 N10)
       var detAlias = [];
       T.forEach(function (t) {
-        if (!/^[0-9]+$/.test(t.text) || !T.some(function (u) { return u.text === 'DET' && Math.abs(u.y - t.y) < 20 && u.x > t.x && u.x - t.x < 400; })) return;
+        if (!/^[0-9]+$/.test(t.text) || !T.some(function (u) { return u.text === 'DET' && isDetOf(u, t); })) return;
         var r = T.filter(function (u) { return /^※[A-Z]参照$/.test(u.text) && Math.abs(u.y - t.y) < 100 && u.x < t.x && t.x - u.x < 800; })[0];
         // 「※A参照」が「1」の右上(高さの差250以内・横500以内)に書いてあるものも(2026-12-15 ユーザー指摘「ABGR7K(A詳細)の枚数漏れ」、26-14 N3B-04)
         if (!r) r = T.filter(function (u) { return /^※[A-Z]参照$/.test(u.text) && u.y - t.y > 0 && u.y - t.y < 250 && Math.abs(u.x - t.x) < 500; })[0];
@@ -4917,7 +4932,7 @@
       // 見出しが「1 DET」(番号だけ)で、立面図にも同じ番号「1」だけを書いた詳細図(2026-12-01 ユーザー回答「どちらも 1 DET で枚数を拾う」、26-14 N2B-06 N11・N12):
       // 数 = その製品の図の「1」(見出しと同じレイヤ。すぐ下(250以内)に ※A参照 があるものは除く)の数 × 詳細図の中の符号の数。符号の無い 1 DET(N2B-03・07)は何もしない
       T.forEach(function (t) {
-        if (!/^[0-9]+$/.test(t.text) || !T.some(function (u) { return u.text === 'DET' && Math.abs(u.y - t.y) < 20 && u.x > t.x && u.x - t.x < 400; })) return;
+        if (!/^[0-9]+$/.test(t.text) || !T.some(function (u) { return u.text === 'DET' && isDetOf(u, t); })) return;
         if (detTtl.some(function (d) { return Math.abs(d.x - t.x) < 1 && Math.abs(d.y - t.y) < 1; })) return;
         detTtl.push({ x: t.x, y: t.y, text: t.text, digit: t.text, lay: t.lay });
       });
@@ -6300,7 +6315,9 @@
       var kMarks = T.filter(function (t) { return /^K-[0-9]+$/.test(t.text) && hookBars.indexOf(t.text) < 0; });
       Array.from(new Set(kMarks.map(function (t) { return t.text; }))).forEach(function (mk) {
         var occ = kMarks.filter(function (t) { return t.text === mk; });
-        var lens = occ.map(function (t) { var d = T.filter(function (u) { return /^[0-9]+(\.[0-9]+)?$/.test(u.text) && dist(u, t) <= 400; }).sort(function (a, b) { return dist(a, t) - dist(b, t); })[0]; return d ? parseFloat(d.text) : null; });
+        // 長さ = 同じ向きの数字で、文字の箱の中央どうしが一番近いもの(高さの6倍以内)(2026-12-19 置き換え。前は記録の座標で400以内。
+        // 縦書きの K-11 は中央で測ると横書きの 350 が近くなるので、縦書きの 190 と同じ向きのものに限る。回帰で 4.4〜25倍なら同じ答え)
+        var lens = occ.map(function (t) { var d = T.filter(function (u) { return /^[0-9]+(\.[0-9]+)?$/.test(u.text) && sameDir(u, t) && midDist(u, t) <= 6 * tbH(t); }).sort(function (a, b) { return midDist(a, t) - midDist(b, t); })[0]; return d ? parseFloat(d.text) : null; });
         if (lens.some(function (x) { return !x; }) || lens.some(function (x) { return x !== lens[0]; })) return;   // 長さが分からない・食い違うときは拾わない
         out.push({ size: mk, name: lens[0], n: occ.length, note: 'サヤ管' });
       });
