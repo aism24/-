@@ -95,13 +95,16 @@
   // 文字の座標 x・y は、選んだ基準の位置(左上・上中央・右上・左中央・中央・右中央・左下・下中央・右下)で記録されている。
   // 基準の種類 = 記録の11バイト前の1バイト(その前の1バイトが 1〈ふつうの文字〉か 5〈寸法の文字〉のとき)。値 0x00・10・20・40・50・60・80・90・A0 の9種類で、
   //   横 = (値>>4)&3: 0=左・1=中央・2=右、縦 = 値>>6: 0=下・1=中・2=上(表の枠・下線・寸法線との位置で確認)。それ以外の値・読めない文字は左下とみなす。
-  // 文字の幅は記録に無いので推定: 高さ × 0.7 × 文字数(下線の長さ ÷ 文字数 ÷ 高さ = 半角 0.77・全角 0.80 で、全角も半角とほぼ同じ幅。下線は文字より少し長い)。
+  // 文字の幅 = 2 × 文字の幅の値(記録の +28 の倍精度。高さとは別に文字ごとに決まり、幅÷高さは 0.245〜0.5 とまちまち)× 文字数。全角も半角と同じ幅
+  //   (2026-12-19、回帰の198図面で下線の長さと照合: 下線 = 2×幅の値×文字数 + 0.3×高さ がはっきりした山。±0.5×高さで合う数 半角 1411/1807・全角 256/298。
+  //   前の推定〈高さ × 0.7 × 文字数〉では 946/1807・102/298)。値が読めない・おかしいときだけ 高さ × 0.7 × 文字数。
   // tb = 実際の文字の箱。x・y からのずれで持つ(あとで文字の座標をずらしてもそのまま使える): hx 横の基準・vy 縦の基準・h 高さ・rot 角度(ラジアン)・w 幅(推定)、
-  //   ox・oy = 実際の文字の左下、x1・x2・y1・y2 = 箱の範囲(回転も入れる)。今の決まりはすべて x・y(基準の位置)で合わせてあり、tb はまだどの決まりにも使っていない
+  //   ox・oy = 実際の文字の左下、x1・x2・y1・y2 = 箱の範囲(回転も入れる)。tb を使う決まり: 板の表記と符号の組(2026-12-19)・L= の長さ(2026-12-19)。ほかの決まりは x・y(基準の位置)で合わせてある
   function textBox(t) {
     var b = t.tb, c = b.code, ok = c >= 0 && (c & 15) === 0 && ((c >> 4) & 3) < 3 && (c >> 6) < 3;
     b.hx = ok ? (c >> 4) & 3 : 0; b.vy = ok ? c >> 6 : 0;
-    b.w = b.h * 0.7 * Array.from(t.text).length;
+    var nc = Array.from(t.text).length;
+    b.w = b.cw > 0 && b.cw < 2 * b.h ? 2 * b.cw * nc : b.h * 0.7 * nc;
     var cs = Math.cos(b.rot), sn = Math.sin(b.rot), l = -b.hx * b.w / 2, d = -b.vy * b.h / 2;
     var pt = function (u, v) { return [u * cs - v * sn, u * sn + v * cs]; };
     var q = [pt(l, d), pt(l + b.w, d), pt(l, d + b.h), pt(l + b.w, d + b.h)];
@@ -142,7 +145,7 @@
         }
         // lay = 文字のレイヤの番号(記録の10バイト前。その2バイト前が 1 のときだけ。線と同じくレイヤ名の表の並び順+1。2026-11-20、EB1-0C-04 の GEN で確認)
         var rec = { text: tx, id: dv.getUint32(rs + 48, true), x: dv.getFloat64(rs + 4, true), y: dv.getFloat64(rs + 12, true), lay: rs >= 12 && u8[rs - 12] === 1 ? u8[rs - 10] : -1,
-          tb: { code: rs >= 12 && (u8[rs - 12] === 1 || u8[rs - 12] === 5) ? u8[rs - 11] : -1, h: dv.getFloat64(rs + 20, true), rot: dv.getFloat64(rs + 36, true) } };
+          tb: { code: rs >= 12 && (u8[rs - 12] === 1 || u8[rs - 12] === 5) ? u8[rs - 11] : -1, h: dv.getFloat64(rs + 20, true), cw: dv.getFloat64(rs + 28, true), rot: dv.getFloat64(rs + 36, true) } };
         if (tx !== null) { texts.push(rec); if (!(rec.id in bodyById)) bodyById[rec.id] = tx; } else cands.push(rec);
       }
     }
@@ -679,11 +682,18 @@
   }
 
   // attach = 断面図だけの図面(ArrayBuffer)の並び。元の図面の下に並べて1枚として読む
-  // 表記に付く長さ「L=…」(2026-12-15 まとめ直し。図面ごとに足した見る範囲〈右300・左下600x150・右下600x180・左600・真下200・左右800・900 …〉を1つにした):
-  // L= は表記と同じ高さ(差40未満)か、表記の下(200未満)で、横900以内。ほかの形鋼・板・管の表記のほうが近い L= はその表記のもの
+  // 表記に付く長さ「L=…」(2026-12-15 まとめ直し。図面ごとに足した見る範囲〈右300・左下600x150・右下600x180・左600・真下200・左右800・900 …〉を1つにした。
+  // 2026-12-19 実際の文字の箱で測る形に置き換え。それまでは記録の座標〈基準の位置〉で「横900以内・同じ高さ〈差40未満〉か下200未満」):
+  // L= の文字の箱が、表記の文字の箱と横に重なるか横のすき間 2H 以内で、表記の箱の下端から下へ 2H 以内(同じ行〈上へ 1.2H〉まで)。H = 表記の文字の高さ。
+  // 近さは文字の箱の中心どうしの距離。ほかの形鋼・板・管の表記のほうが近い L= はその表記のもの
+  // (回帰の198図面で、拾った L= 236組はすべて表記の箱と横に重なり、下へのすき間は最大 0.78H〈N2B-35 FB-6x65 L=205〉。結果が変わらない幅〈文字の幅を記録の値にした後で実測〉: 横 0〜50H、上 0.1H〜10H 以上、下 0.8H〜8H 以上)
   var RE_LEN = /^\(?L=([0-9.]+)\)?$/;
   function lenOwner(u) { return RE_SHAPE.test(u.text.replace(/X/g, 'x')) || RE_CHAN.test(u.text) || /^[0-9]*(?:FB|G?PL|P|L|\[)-[0-9]/.test(u.text); }
-  function lenRel(t, u) { var dx = u.x - t.x, dy = t.y - u.y; return Math.abs(dx) > 900 || dy <= -40 || dy >= 200 ? null : Math.hypot(dx, dy); }
+  function lenRel(t, u) {
+    var a = tbBox(t), b = tbBox(u), H = tbH(t), dv = a.y0 - b.y1;
+    if (boxSegDx(b, a) > 2 * H || dv < -1.2 * H || dv > 2 * H) return null;
+    var m = tbMid(t), n = tbMid(u); return Math.hypot(n.x - m.x, n.y - m.y);
+  }
   var lenCache = typeof WeakMap === 'function' ? new WeakMap() : null;
   function lenLabelOf(T, t) {
     var C = lenCache && lenCache.get(T);
@@ -4445,7 +4455,7 @@
       // 表記1つ = 1本、長さ = L=。同じ山形鋼・同じ長さをもう拾っていれば足さない。そばの「デッキ受け」(同じ山形鋼の表記から700以内)があれば備考 デッキ受け
       T.forEach(function (t) {
         if (!/^L-[0-9.]+x[0-9.]+x[0-9.]+$/.test(t.text) || !inView(v, t) || sectionOf(t, titles)) return;
-        var lq = lenLabelOf(T, t); if (!lq || Math.abs(lq.y - t.y) > 60) return;
+        var lq = lenLabelOf(T, t); if (!lq || tbBox(t).y0 - tbBox(lq).y1 > tbH(t)) return;   // L= は表記のすぐ下(箱のすき間 1H 以内。回帰の5件は最大 0.44H。前は記録の座標で上下60以内)
         // すぐ上(400以内)に「(現場取付)」があるものは拾わない(N2G-16・N3G-18 の L-150x90x9 L=960、N3G-20 の L-100x75x7 L=135)
         if (T.some(function (u) { return /現場取付/.test(u.text) && u.y - t.y > 0 && u.y - t.y < 400 && Math.abs(u.x - t.x) < 600; })) return;
         var ln = lenVal(lq);
