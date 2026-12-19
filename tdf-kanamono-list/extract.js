@@ -128,6 +128,11 @@
   function textMidX(o) { return o.tb ? tbMid(o).x : o.x; }
   function textLeftX(o) { return o.tb ? tbBox(o).x0 : o.x; }
   function textRightX(o) { return o.tb ? tbBox(o).x1 : o.x; }
+  // 同じ行・隣の文字(2026-12-19。記録の座標の「y の差15以内・x の差160以内」などの代わり): rowDy = 2つの文字の箱の縦の中央の差、
+  // gapLR = 左の文字 a の箱の右端から右の文字 b の箱の左端までのすき間(重なれば負)、pitchOf = 1文字の送り(文字の箱の幅 ÷ 文字数)
+  function rowDy(a, b) { return Math.abs((a.tb ? tbMid(a).y : a.y) - (b.tb ? tbMid(b).y : b.y)); }
+  function gapLR(a, b) { return textLeftX(b) - textRightX(a); }
+  function pitchOf(t) { return t.tb && t.tb.w > 0 ? t.tb.w / Array.from(t.text).length : 60; }
   function parse(buf) {
     buf = extractContents(buf);
     var u8 = new Uint8Array(buf), dv = new DataView(buf), n = u8.length;
@@ -420,7 +425,9 @@
     var out = [];
     texts.forEach(function (t) {
       if (t.text !== 'SEC') return;
-      var l = texts.find(function (u) { return RE_SECKEY.test(u.text) && Math.abs(u.y - t.y) < 10 && t.x - u.x > 80 && t.x - u.x < 260; });
+      // 見出しの文字(A など)は SEC と同じ行(箱の縦の中央の差 0.6H 未満)で、SEC の左にすき間 0.4H〜2.7H(2026-12-19。前は記録の座標で y の差10未満・x の差 80〜260。
+      // 回帰の198図面で答えが変わらない範囲: 縦 0.05〜1.2H、すき間の下限 0〜0.8H・上限 2〜3.5H)
+      var H = tbH(t), l = texts.find(function (u) { var g = gapLR(u, t); return RE_SECKEY.test(u.text) && rowDy(u, t) < 0.6 * H && g > 0.4 * H && g < 2.7 * H; });
       if (l) out.push({ letter: l.text, x: l.x, y: t.y, sx: t.x, lt: l, st: t });
     });
     return out;
@@ -1982,7 +1989,8 @@
       // 製品の行の材質の印「N B」の B(2026-11-27、26-14 N2G-05: 製品 R の行の B を D断面の中の B の旗と読み、b の板を多く数えていた)は断面記号ではない
       if (pr.rows.some(function (r) { return Math.abs(r.y - t.y) < 200 && t.x > r.x - 500 && t.x < r.xr + 500; })) return;
       // 板の表記のすぐ左の「C」(丸C = 材質 SN490C の印。2026-12-09、桜島 3G-17A ウ・エ・オ断面の「C PL-40」)は断面記号ではない
-      if (T.some(function (u) { return /^[0-9]*G?PL-/.test(u.text) && Math.abs(u.y - t.y) < 30 && u.x - t.x > 0 && u.x - t.x < 200; })) return;
+      // (2026-12-19、記録の座標の「y の差30未満・x の差 0〜200」から文字の箱に: 同じ行〈縦の中央の差 0.5H 未満〉で、すき間が −0.5〜3文字分。右基準で書いた「B PL-25」も見る)
+      if (T.some(function (u) { var g = gapLR(t, u); return u !== t && /^[0-9]*G?PL-/.test(u.text) && rowDy(u, t) < 0.5 * tbH(t) && g > -0.5 * pitchOf(t) && g < 3 * pitchOf(t); })) return;
       var best = null, bs = Infinity, cx = textMidX(t), rf = rightFlag(t), lf = !rf && leftTriFlag(t);
       // 上へ3500までに無ければ5000まで(2026-11-27、26-14 N2G-19: C断面の大きな詳細図の中の b・E・c・d の旗は見出しから約4500上)
       // それでも無く、右向きの旗(竿が文字の左)なら上3500・横2300まで(2026-12-09、桜島 3G-17A: 大きな H断面の左端に縦に並ぶ ウ・エ・エ・オ の旗は見出しから横に約2050)
@@ -5110,9 +5118,11 @@
       // 数 = 断面の図の中の同じ仮名1文字(枠の見出しの仮名を除く)の、断面の場所の数の合計 × 表記の枚数。符号の無い表記(PL-12・PL-16)は断面の符号の板なので拾わない
       (function () {
         var gen = P.layers.indexOf('GEN') + 1;
-        var hdrs = T.filter(function (h) { return h.text === 'タイプ' && T.some(function (k) { return /^[ぁ-んァ-ン]$/.test(k.text) && Math.abs(k.y - h.y) < 150 && h.x - k.x > 0 && h.x - k.x < 400; }); });
+        // 「き タイプ」の仮名: タイプと同じ行(箱の縦の中央の差 0.8H 未満)で、左にすき間 −0.5H〜3H(2026-12-19。前は記録の座標で y の差150未満・x の差 0〜400)
+        var kanaOfType = function (k, h) { var g = gapLR(k, h), H = tbH(h); return rowDy(k, h) < 0.8 * H && g > -0.5 * H && g < 3 * H; };
+        var hdrs = T.filter(function (h) { return h.text === 'タイプ' && T.some(function (k) { return /^[ぁ-んァ-ン]$/.test(k.text) && kanaOfType(k, h); }); });
         hdrs.forEach(function (h) {
-          var kana = T.filter(function (k) { return /^[ぁ-んァ-ン]$/.test(k.text) && Math.abs(k.y - h.y) < 150 && h.x - k.x > 0 && h.x - k.x < 400; })[0].text;
+          var kana = T.filter(function (k) { return /^[ぁ-んァ-ン]$/.test(k.text) && kanaOfType(k, h); })[0].text;
           var below = hdrs.filter(function (o) { return o !== h && o.y < h.y && Math.abs(o.x - h.x) < 500; }).map(function (o) { return o.y; });
           var yLow = Math.max.apply(null, [h.y - 5500].concat(below));
           var n = 0;
