@@ -491,27 +491,38 @@ function segsOfPath(path) {
   if (!path.startsWith(base)) return null;
   return path.slice(base.length).split(/[\\/]+/).filter(Boolean);
 }
-// フォルダの中の TDF(下のフォルダは見ない)で、図番が want(zkey)に合うもの。同じ図番は日付の新しいもの
-async function tdfsInDir(dir, want) {
+// 1回の取り込みの間、サーバーのフォルダの一覧と、断面図だけの図面かどうかを覚えておく(2026-12-21。同じフォルダの図面を N 枚取り込むと、
+// 同じ一覧を N 回取っていた)。取り込みの最初に new Map()、最後に null(次の取り込みではサーバーの今の中身を見る)
+let dirCache = null;
+const cached = (key, make) => { if (!dirCache) return make(); if (!dirCache.has(key)) dirCache.set(key, make()); return dirCache.get(key); };
+// フォルダの中の TDF(下のフォルダは見ない)→ [{ name, zuban, date, h }]。フォルダが無ければ null
+function filesInDir(segs) {
+  return cached('dir:' + segs.join('/'), async () => {
+    let dir; try { dir = await dirAt(state.root, segs); } catch (e) { return null; }
+    const out = [];
+    for await (const e of dir.values()) { if (e.kind !== 'file') continue; const z = zubanOf(e.name); if (z) out.push({ name: e.name, zuban: z.zuban, date: z.date, h: e }); }
+    return out;
+  });
+}
+// フォルダの中の TDF で、図番が want に合うもの。同じ図番は日付の新しいもの
+function pickTdfs(files, want) {
   const out = {};
-  for await (const e of dir.values()) {
-    if (e.kind !== 'file') continue;
-    const z = zubanOf(e.name); if (!z || !want(z.zuban)) continue;
-    if (!out[z.zuban] || z.date > out[z.zuban].date) out[z.zuban] = { name: e.name, date: z.date, h: e };
-  }
+  (files || []).forEach(e => { if (want(e.zuban) && (!out[e.zuban] || e.date > out[e.zuban].date)) out[e.zuban] = e; });
   return Object.values(out);
 }
 // 元の図面の同じフォルダの、断面図だけの図面 → [{name, buf}]
 async function kidsInDir(segs, parentZuban, skipNames) {
   if (!state.root || !segs) return [];
-  let dir; try { dir = await dirAt(state.root, segs); } catch (e) { return []; }
   const out = [];
-  for (const c of await tdfsInDir(dir, z => isKidOf(z, parentZuban))) {
+  for (const c of pickTdfs(await filesInDir(segs), z => isKidOf(z, parentZuban))) {
     if (skipNames.includes(c.name)) continue;
-    try {
-      const buf = await (await c.h.getFile()).arrayBuffer();
-      if (KanamonoExtract.extract(buf, c.name).sectionOnly) out.push({ name: c.name, buf });
-    } catch (e) { /* 読めないファイルは飛ばす */ }
+    const k = await cached('kid:' + segs.join('/') + '/' + c.name, async () => {
+      try {
+        const buf = await (await c.h.getFile()).arrayBuffer();
+        return KanamonoExtract.extract(buf, c.name).sectionOnly ? { name: c.name, buf } : null;
+      } catch (e) { return null; }   // 読めないファイルは飛ばす
+    });
+    if (k) out.push(k);
   }
   return out;
 }
@@ -520,10 +531,9 @@ async function findParent(segs, parentZuban) {
   if (!state.root || !segs || !segs.length) return null;
   const want = z => zkey(z) === zkey(parentZuban);
   for (let n = segs.length; n >= 1; n--) {
-    let dir; try { dir = await dirAt(state.root, segs.slice(0, n)); } catch (e) { continue; }
     const out = {};
-    if (n === segs.length) (await tdfsInDir(dir, want)).forEach(c => { out[zkey(parentZuban)] = [{ segs: segs.concat(c.name), date: c.date }]; });
-    else await indexTdfs(dir, segs.slice(0, n), out, () => {}, null, () => !!out[zkey(parentZuban)]);
+    if (n === segs.length) { const fs = await filesInDir(segs); if (!fs) continue; pickTdfs(fs, want).forEach(c => { out[zkey(parentZuban)] = [{ segs: segs.concat(c.name), date: c.date }]; }); }
+    else { let dir; try { dir = await dirAt(state.root, segs.slice(0, n)); } catch (e) { continue; } await indexTdfs(dir, segs.slice(0, n), out, () => {}, null, () => !!out[zkey(parentZuban)]); }
     const c = (out[zkey(parentZuban)] || []).slice().sort((a, b) => b.date.localeCompare(a.date))[0];
     if (c) {
       const file = await (await fileAt(state.root, c.segs)).getFile();
@@ -538,6 +548,7 @@ async function importItems(items) {
   // 1. 全部を読み、断面図だけの図面(kids)と、それ以外(元の図面になりうるもの)に分ける
   if (!loadT0) await startTdfLoading();
   const reads = [];
+  dirCache = new Map();
   try {
     for (const [ri, { file: f, path }] of items.entries()) {
       busy(`TDFを読み込んでいます…\n${ri + 1}/${items.length}枚目 ${f.name}`, ri / items.length);
@@ -611,7 +622,7 @@ async function importItems(items) {
         res.warnings.forEach(w => warns.push(`${f.name}: ${w}`));
       } catch (e) { errors.push(`${f.name}: 読めませんでした(${e.message})`); }
     }
-  } finally { idle(); }
+  } finally { idle(); dirCache = null; }
   render();
   if (infos.length) await notice('断面図だけの図面', infos.join('\n'));
   // 除外することもある金物(サヤ管)を図面から拾えたときは「抽出しました」と出す(2026-11-20 ユーザー指示)。拾えた図面と拾えなかった図面が混ざるときは「一部の図面で」
@@ -1064,10 +1075,12 @@ async function runPlan(plan) {
     else if (!files.has(r.segs.join('/'))) files.set(r.segs.join('/'), { segs: r.segs });
   });
   const list = [...files.values()], total = list.length || 1;
+  dirCache = new Map();
   try {
+    // 1. TDF を読み取り、すぐに長さを頼んでおく(2026-12-21。Python が裏で長さを読む間に、次の TDF を読み取る)
     for (const [i, f] of list.entries()) {
-      const step = (r, msg) => busy(`${msg}\n${i + 1}/${total}枚目 ${f.segs[f.segs.length - 1]}`, (i + r) / total);
-      step(0, 'TDFを読み込んでいます…');
+      busy(`TDFを読み込んでいます…\n${i + 1}/${total}枚目 ${f.segs[f.segs.length - 1]}`, 0.5 * i / total);
+      await paint();
       try {
         const file = await (await fileAt(root, f.segs)).getFile();
         const buf = await file.arrayBuffer();
@@ -1076,12 +1089,18 @@ async function runPlan(plan) {
         const kz = res.zuban || (zubanOf(file.name) || {}).zuban;
         const kids = kz && !res.sectionOnly ? await kidsInDir(f.segs.slice(0, -1), kz, []) : [];
         if (kids.length) { res = KanamonoExtract.extract(buf, file.name, kids.map(k => k.buf)); f.kids = kids.map(k => k.name); }
-        try { await applyMasterLengths(buf, file.name, res, step); } catch (e) { /* 長さは図面の寸法から読んだもの */ }
-        f.fileName = file.name; f.res = res;
+        f.fileName = file.name; f.res = res; f.buf = buf; f.len = prefetchLengths(buf, file.name, res);
         f.dir = [sv.path.replace(/[\\/]+$/, '')].concat(f.segs.slice(0, -1)).join('\\');
       } catch (e) { f.err = 'TDFを開けませんでした'; }
     }
-  } finally { idle(); }
+    // 2. 長さを tdf-master-web と同じ方法で読んだものに置き換える
+    for (const [i, f] of list.entries()) {
+      if (!f.res) continue;
+      const step = (r, msg) => busy(`${msg}\n${i + 1}/${total}枚目 ${f.fileName}`, 0.5 + 0.5 * (i + r) / total);
+      try { await applyMasterLengths(f.buf, f.fileName, f.res, step, f.len); } catch (e) { /* 長さは図面の寸法から読んだもの */ }
+      delete f.buf; delete f.len;
+    }
+  } finally { idle(); dirCache = null; }
   rows.forEach(r => { const f = r.segs && files.get(r.segs.join('/')); r.partEff = r.part || guessPart(r.zuban, !!(f && f.res && f.res.columnDrawing)); });
   // 予定の行ごとに、TDFの中の同じ製品名の製品を使う。枚数は1台あたり × 予定の台数
   const groups = new Map();
