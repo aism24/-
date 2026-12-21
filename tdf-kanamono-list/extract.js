@@ -483,6 +483,46 @@
       .sort(function (a, b) { return a.y0 - b.y0; })[0] || null;
     return s.area;
   }
+  // 引出線の先の断面(2026-12-21): 文字の下線(文字の箱の下 0.45H 以内)か、文字のすぐ上の線(箱の上 0.6H 以内。表記の下線の下に書いた符号)から、
+  // つながる線(端が 1 以内)を3本までたどり、先の端が入っている断面の図の範囲。先が2つ以上の断面に入るときは決めない
+  function leaderSection(t, titles, ok) {
+    var L = titles.length && titles[0].lines; if (!L) return null;
+    var ix = titles.epi;
+    if (!ix) {
+      ix = titles.epi = new Map();
+      L.forEach(function (l, i) { [[l[0], l[1]], [l[2], l[3]]].forEach(function (e) { var k = Math.round(e[0]) + ',' + Math.round(e[1]); (ix.get(k) || ix.set(k, []).get(k)).push(i); }); });
+    }
+    var near = function (x, y) { var r = []; for (var dx = -1; dx <= 1; dx++) for (var dy = -1; dy <= 1; dy++) { var a = ix.get(Math.round(x + dx) + ',' + Math.round(y + dy)); if (a) r = r.concat(a); } return r; };
+    var B = tbBox(t), H = tbH(t);
+    var hz = function (l) { return Math.abs(l[1] - l[3]) < 0.01 && Math.min(Math.max(l[0], l[2]), B.x1) - Math.max(Math.min(l[0], l[2]), B.x0) >= 0.3 * H; };
+    var uls = L.filter(function (l) { var d = B.y0 - l[1]; return hz(l) && d >= -0.03 * H && d <= 0.45 * H; });
+    if (!uls.length) uls = L.filter(function (l) { var d = l[1] - B.y1; return hz(l) && d >= 0 && d <= 0.6 * H; });
+    if (!uls.length) return null;
+    var cand = titles.filter(function (s) { return ok(s) && s.area; }), hit = [];
+    uls.forEach(function (u) {
+      var seen = new Set([L.indexOf(u)]), fr = [[u[0], u[1]], [u[2], u[3]]];
+      for (var hop = 0; hop < 3 && fr.length; hop++) {
+        var nx = [];
+        fr.forEach(function (e) {
+          near(e[0], e[1]).forEach(function (i) {
+            if (seen.has(i)) return; seen.add(i);
+            var l = L[i]; if (Math.abs(l[1] - l[3]) < 0.01) return;   // 横の線(ほかの表記の下線・図の線)はたどらない
+            var far = Math.hypot(l[0] - e[0], l[1] - e[1]) < 2 ? [l[2], l[3]] : [l[0], l[1]];
+            cand.forEach(function (s) { var M = s.area; if (far[0] >= M.x0 && far[0] <= M.x1 && far[1] >= M.y0 && far[1] <= M.y1 && hit.indexOf(s) < 0) hit.push(s); });
+            nx.push(far);
+          });
+        });
+        fr = nx;
+      }
+    });
+    return hit.length === 1 ? hit[0] : null;
+  }
+  // 図と見出しの間の断面(2026-12-21): 文字の箱が断面の図の範囲の下の端より下・見出しの上の端より上にあり、文字の中央が範囲の左右 1H 以内(図の下の寸法・梁の名前)
+  function betweenSection(t, titles, ok) {
+    var B = tbBox(t), H = tbH(t), mx = (B.x0 + B.x1) / 2;
+    var c = titles.filter(function (s) { var M = ok(s) && s.area; return M && mx >= M.x0 - H && mx <= M.x1 + H && B.y1 <= M.y0 && B.y0 >= s.hb.y1; });
+    return c.sort(function (a, b) { return (a.area.y0 - B.y1) - (b.area.y0 - B.y1); })[0] || null;
+  }
   // 断面図の中の表記がどの断面かを決める(見出しは図の下にある)
   // 1. 文字(実際の文字の箱の中央)が断面の図の範囲(sectionArea)に入っていれば、その断面。範囲が重なる断面どうし(2つの図が線でつながっている)は、
   //    見出しの中央に横で近いほう(2026-12-19 ユーザー指示「断面の決め方を作り直す」。26-12 OSR 3G-03 の X断面の左の余白の符号・26-14 N2B-05 の D断面の <ABR1>)
@@ -492,7 +532,10 @@
   //    回帰の198図面で結果が変わらない範囲は 0.25〜6H(3G-03 の右の OGALR27・PL-9 → X断面、2L-65x65x6 → S断面 で L-65x65x6 の備考が ACW下地 だけになる。10H で 3G-08 が変わる)
   //    文字の無い点(線の中点・引出線の先・表記の位置など)も、範囲とのすき間がその断面の見出しの文字の高さ 1H 以内なら、その断面(2026-12-21。
   //    回帰の198図面は 0.25〜25H で結果が変わらない。判定が別の断面に変わる点は4つで、絵で見てすべて引出線の先の図の断面)
-  // 3. どちらでもないときは、従来どおり見出しの中央からの近さ(t.text があれば文字の中央を 左端+文字数×18 で測る)
+  // 3. 範囲から離れた文字は、表記の下線から引出線をたどった先の図の断面(leaderSection)、なければ図の下の端と見出しの間にある文字はその断面(betweenSection)
+  //    (2026-12-21 ユーザー指示「引出線をたどる決まりと図と見出しの間の決まり」。どちらも従来の窓の中の断面だけ。判定が変わったのは11図面・16か所で、
+  //    絵で見てすべて引出線の先の図の断面。回帰の198図面は全件一致)
+  // 4. どれでもないときは、従来どおり見出しの中央からの近さ(t.text があれば文字の中央を 左端+文字数×18 で測る)
   function sectionOf(t, titles) {
     var p = t.text && t.tb ? tbMid(t) : { x: t.x + (t.text ? 18 * t.text.length : 0), y: t.y };
     var ok = function (s) { return sectionArea(s) && p.y > s.hb.y1; };
@@ -526,6 +569,12 @@
         var gapP = function (s) { var M = s.area; return Math.max(0, M.x0 - p.x, p.x - M.x1, M.y0 - p.y, p.y - M.y1); };
         return nearP.sort(function (a, b) { return gapP(a) - gapP(b) || Math.abs(p.x - (a.hb.x0 + a.hb.x1) / 2) - Math.abs(p.x - (b.hb.x0 + b.hb.x1) / 2); })[0];
       }
+    }
+    if (t.text && t.tb) {
+      var cw3 = t.x + 18 * t.text.length;
+      var okw = function (s) { var dw = t.y - s.y; return ok(s) && dw > 0 && dw <= 2800 && Math.abs(cw3 - (s.x + s.sx) / 2) <= 1900; };   // 従来の窓の中の断面だけ
+      var s3 = leaderSection(t, titles, okw) || betweenSection(t, titles, okw);
+      if (s3) return s3;
     }
     var best = null, bs = Infinity, cx = t.x + (t.text ? 18 * t.text.length : 0);
     titles.forEach(function (s) {
