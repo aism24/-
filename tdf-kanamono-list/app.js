@@ -32,7 +32,13 @@ function busy(msg, ratio) {
   if (has) { const pc = Math.max(0, Math.min(100, Math.round(ratio * 100))); $('status-bar').style.width = pc + '%'; $('status-pct').textContent = pc + '%'; }
   $('status-overlay').classList.add('open');
 }
-function idle() { $('status-overlay').classList.remove('open'); }
+function idle() { $('status-overlay').classList.remove('open'); loadT0 = 0; }
+// TDFの取り込み(2026-12-21 ユーザー指示「取り込んでから読み取り開始までにラグがあり、多くの図面ではフリーズしたように見える」):
+// 取り込んだらすぐ「TDFを読み込んでいます…」を出して画面に描かせ、「長さを読んでいます…」に移る前に最低1秒は出しておく
+const paint = () => new Promise(r => requestAnimationFrame(() => setTimeout(r, 0)));   // 出した文を画面に描かせてから次へ
+let loadT0 = 0;
+async function startTdfLoading() { busy('TDFを読み込んでいます…'); loadT0 = performance.now(); await paint(); }
+async function holdTdfLoading() { if (loadT0) { const w = 1000 - (performance.now() - loadT0); if (w > 0) await new Promise(r => setTimeout(r, w)); } }
 // lines: true = 書いた改行の位置だけで改行する(文の途中で折り返さない。枠は文の長さに合わせて広げる。2026-11-20 ユーザー指示)
 function notice(title, body, lines) {
   return new Promise(resolve => {
@@ -447,8 +453,9 @@ async function pickFiles() {
     handles = await window.showOpenFilePicker({ id: 'tdf' + Math.max(0, state.servers.findIndex(x => x.name === state.server.name)), startIn, multiple: true,
       types: [{ description: 'TDFファイル', accept: { 'application/octet-stream': ['.tdf'] } }], excludeAcceptAllOption: false });
   } catch (e) { if (e && e.name !== 'AbortError') toast('ファイルを選ぶ画面を開けませんでした: ' + e.message, 'error'); return; }
+  await startTdfLoading();   // ファイルの場所を調べる間も出す
   const items = [];
-  for (const h of handles) items.push({ file: await h.getFile(), path: await pathOf(h) });
+  try { for (const h of handles) items.push({ file: await h.getFile(), path: await pathOf(h) }); } catch (e) { idle(); throw e; }
   // 前回開いたところを覚える(①進行中工事 の中のファイルだけ。サーバーごとではなく最後の1つ)
   if (handles.length && items[0].path) await idbSet('lastPick', { server: state.server.name, handle: handles[0] });
   await importWithNotice(items);
@@ -466,7 +473,7 @@ async function lastPickDir() {
 }
 async function importWithNotice(items) {
   items = items.filter(it => /\.tdf$/i.test(it.file.name));
-  if (!items.length) return;
+  if (!items.length) { idle(); return; }
   const noLink = items.filter(it => !it.path).map(it => it.file.name);
   await importItems(items);
   if (noLink.length) await notice('リンクを付けられなかったTDF', noLink.join('\n') + '\n\n選んだサーバーの「①進行中工事」の中のファイルではないため、場所が分かりません。図番を押しても実寸法師は開きません(Excelにもリンクは付きません)。\n「リセット」を押してから ① で正しいサーバー(このTDFがあるサーバー)を選び、「② ファイル選択」から選び直してください。');
@@ -531,10 +538,12 @@ async function findParent(segs, parentZuban) {
 async function importItems(items) {
   const errors = [], excluded = new Set(), included = new Set(), warns = [], infos = [];
   // 1. 全部を読み、断面図だけの図面(kids)と、それ以外(元の図面になりうるもの)に分ける
-  busy('TDFを読み込んでいます…', 0);
+  if (!loadT0) await startTdfLoading();
   const reads = [];
   try {
-    for (const { file: f, path } of items) {
+    for (const [ri, { file: f, path }] of items.entries()) {
+      busy(`TDFを読み込んでいます…\n${ri + 1}/${items.length}枚目 ${f.name}`, ri / items.length);
+      await paint();   // 1枚ずつ画面を描き直す(読み取りの計算の間に固まって見えないように)
       try {
         if (state.tdfs.some(t => (t.fileName === f.name || (t.kids || []).includes(f.name)) && t.path === path)) { errors.push(`${f.name}: すでに取り込んでいます`); continue; }
         const buf = await f.arrayBuffer();
@@ -568,6 +577,7 @@ async function importItems(items) {
       const more = await kidsInDir(segsOfPath(m.path), z, m.kids.map(k => k.name).concat(kids.map(k => k.f.name)));
       more.forEach(k => { m.kids.push(k); infos.push(`${m.f.name} の断面図だけの図面 ${k.name} を同じフォルダで見つけ、一緒に読みました`); });
     }
+    await holdTdfLoading();   // 「TDFを読み込んでいます…」は最低1秒出してから長さへ
     // 取り込み済みの図面に断面図を足して読み直す(枚数・備考の手直しは消える)
     for (const t of redo) {
       t.res = KanamonoExtract.extract(t.buf, t.fileName, t.kidBufs.map(k => k.buf));
@@ -616,7 +626,7 @@ async function importItems(items) {
   if (errors.length || warns.length) await notice('取り込めなかったTDF・確認が必要なこと', errors.concat(warns).join('\n'));
 }
 $('btn-files').addEventListener('click', pickFiles);
-$('file-input').addEventListener('change', e => { const fs = Array.from(e.target.files); e.target.value = ''; importWithNotice(fs.map(f => ({ file: f, path: '' }))); });
+$('file-input').addEventListener('change', async e => { const fs = Array.from(e.target.files); e.target.value = ''; if (fs.length) await startTdfLoading(); importWithNotice(fs.map(f => ({ file: f, path: '' }))); });
 let dragDepth = 0;
 document.addEventListener('dragenter', e => { e.preventDefault(); dragDepth++; $('drop-overlay').classList.add('active'); });
 document.addEventListener('dragleave', e => { e.preventDefault(); if (--dragDepth <= 0) { dragDepth = 0; $('drop-overlay').classList.remove('active'); } });
@@ -628,8 +638,9 @@ document.addEventListener('drop', async e => {
   const its = Array.from(e.dataTransfer.items || []).filter(i => i.kind === 'file');
   const pend = its.map(i => ({ file: i.getAsFile(), hp: i.getAsFileSystemHandle ? i.getAsFileSystemHandle() : null }));
   if (state.root) await ensureRootPermission();
+  if (its.length) await startTdfLoading();
   const items = [];
-  for (const x of pend) { const h = x.hp ? await x.hp.catch(() => null) : null; items.push({ file: x.file, path: h && h.kind === 'file' ? await pathOf(h) : '' }); }
+  try { for (const x of pend) { const h = x.hp ? await x.hp.catch(() => null) : null; items.push({ file: x.file, path: h && h.kind === 'file' ? await pathOf(h) : '' }); } } catch (e) { idle(); throw e; }
   await importWithNotice(items);
 });
 
