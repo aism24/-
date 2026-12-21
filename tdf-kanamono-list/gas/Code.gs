@@ -13,7 +13,7 @@
  * 利用記録は利用者に分からないようにする(アプリ側は結果を表示しない)。
  * デプロイ: ウェブアプリ / 次のユーザーとして実行=自分 / アクセスできるユーザー=全員
  */
-const CODE_VERSION = '2026-12-16a';
+const CODE_VERSION = '2026-12-21a';
 const ORDERS_FOLDER_ID = '1Pp68pZl9gki8WfOLmrV1L0UG6-hPjyER';   // ドライブ「切板CSV工事別まとめ」(短管リストと同じフォルダ)
 const SHEET_SETTING = '設定';
 const SHEET_RECORD = '記録';
@@ -31,7 +31,7 @@ function doGet(e) {
   try {
     if (action === 'settings') return json_(Object.assign({ status: 'success' }, readSettings_()));
     if (action === 'trained') return json_({ status: 'success', version: CODE_VERSION, rows: readTrained_() });
-    if (action === 'orders') return json_(Object.assign({ status: 'success', version: CODE_VERSION }, readOrders_(e.parameter.koji)));
+    if (action === 'orders') return json_(Object.assign({ status: 'success', version: CODE_VERSION }, readOrdersCached_(e.parameter.koji)));
     return json_({ status: 'success', version: CODE_VERSION });
   } catch (err) {
     return json_({ status: 'error', message: String(err && err.message || err) });
@@ -131,12 +131,15 @@ function addDataSheet_(rows) {
 // 注文書(切板の手配書)を符号ごとに合計する → {koji, name, updated, marks:{符号:{n:数量の合計, w:ネット重量(1枚当り), nos:[注文番号の末尾]}}}
 // 注文番号 = 工事名の先頭「＜16-2-172＞」(無ければファイル名の先頭の「数字-数字-数字」。「16-2-172TLPLATE.CSV」「11-2-915.CSV」)。末尾 = 最後の「-」より後ろ(172)
 // ファイルが無ければ marks は空(アプリは形鋼の重量だけ入れ、照合はしない)
-function readOrders_(kojiNo) {
+// f・fl = 注文書の CSV・注文番号リスト.csv(readOrdersCached_ が探したもの。省略したらここで探す)
+function readOrders_(kojiNo, f, fl) {
   const koji = String(kojiNo || '').trim();
   if (!/^\d{2}-\d{2}$/.test(koji)) throw new Error('工事番号の形が違います: ' + koji);
-  const it = DriveApp.getFolderById(ORDERS_FOLDER_ID).getFilesByName(koji + '.csv');
-  if (!it.hasNext()) return { koji: koji, name: '', updated: '', marks: {} };
-  const f = it.next();
+  if (!f) {
+    const it = DriveApp.getFolderById(ORDERS_FOLDER_ID).getFilesByName(koji + '.csv');
+    if (!it.hasNext()) return { koji: koji, name: '', updated: '', marks: {} };
+    f = it.next();
+  }
   const rows = Utilities.parseCsv(readCsvText_(f).replace(/^\uFEFF/, ''));
   const head = rows[0] || [], col = function (h) { return head.indexOf(h); };
   const iMark = col('符号'), iN = col('数量'), iNet = col('ネット重量(kg)') + 1, iName = col('工事名'), iFile = col('ファイル名'), iT = col('板厚(mm)');
@@ -157,16 +160,49 @@ function readOrders_(kojiNo) {
     if (last && o.nos.indexOf(last) < 0) o.nos.push(last);
   }
   Object.keys(marks).forEach(function (k) { marks[k].nos.sort(function (a, b) { return (parseFloat(a) - parseFloat(b)) || (a < b ? -1 : 1); }); });
-  return { koji: koji, name: f.getName(), updated: Utilities.formatDate(f.getLastUpdated(), TZ, 'yyyy/MM/dd HH:mm'), marks: marks, orderers: readOrderers_(koji) };
+  return { koji: koji, name: f.getName(), updated: Utilities.formatDate(f.getLastUpdated(), TZ, 'yyyy/MM/dd HH:mm'), marks: marks, orderers: readOrderers_(koji, fl) };
+}
+
+// 注文書の結果を覚えておく(2026-12-21。毎回 CSV 2つを読んで集計していて、返事まで約3.5秒かかった)。
+// 覚える名前 = 工事番号 + 2つの CSV の更新日時なので、CSV が更新されたら自然に読み直す。6時間で消える。
+// 1件100KBまでなので、圧縮(gzip)して90KBずつに分けて入れる(26-16 は圧縮前 185KB)。覚えられない・取り出せないときは毎回読む
+function readOrdersCached_(kojiNo) {
+  const koji = String(kojiNo || '').trim();
+  if (!/^\d{2}-\d{2}$/.test(koji)) throw new Error('工事番号の形が違います: ' + koji);
+  const folder = DriveApp.getFolderById(ORDERS_FOLDER_ID);
+  const it = folder.getFilesByName(koji + '.csv');
+  if (!it.hasNext()) return { koji: koji, name: '', updated: '', marks: {} };
+  const f = it.next();
+  const it2 = folder.getFilesByName('注文番号リスト.csv'), fl = it2.hasNext() ? it2.next() : null;
+  const key = 'ord_' + koji + '_' + f.getLastUpdated().getTime() + '_' + (fl ? fl.getLastUpdated().getTime() : 0);
+  const cache = CacheService.getScriptCache();
+  try {
+    const n = parseInt(cache.get(key) || '0', 10);
+    if (n > 0) {
+      const keys = []; for (let i = 0; i < n; i++) keys.push(key + '_' + i);
+      const got = cache.getAll(keys);
+      if (keys.every(function (k) { return got[k]; })) {
+        const gz = Utilities.newBlob(Utilities.base64Decode(keys.map(function (k) { return got[k]; }).join('')), 'application/x-gzip');
+        return JSON.parse(Utilities.ungzip(gz).getDataAsString('UTF-8'));
+      }
+    }
+  } catch (e) { /* 取り出せなければ読み直す */ }
+  const out = readOrders_(koji, f, fl);
+  try {
+    const b64 = Utilities.base64Encode(Utilities.gzip(Utilities.newBlob(JSON.stringify(out), 'application/json')).getBytes());
+    const parts = {}, CH = 90000; let n = 0;
+    for (let i = 0; i < b64.length; i += CH) parts[key + '_' + n++] = b64.slice(i, i + CH);
+    cache.putAll(parts, 21600); cache.put(key, String(n), 21600);   // 分けたものを入れてから件数を入れる(途中で読まれても使わない)
+  } catch (e) { /* 覚えられなくても返事は返す */ }
+  return out;
 }
 
 // 発注者(2026-11-30 ユーザー指示): 同じフォルダの「注文番号リスト.csv」(工事番号・発注番号・作成者)から、その工事の {注文番号の末尾(先頭の0を取る): 作成者}。
 // 同じ発注番号(14-2-001)が別の工事(25-14 と 26-14)にもあるので、工事番号で絞る。ファイルが無い・読めないときは空(Excel の発注者が空欄になるだけ)
-function readOrderers_(koji) {
+function readOrderers_(koji, fl) {
   try {
-    const it = DriveApp.getFolderById(ORDERS_FOLDER_ID).getFilesByName('注文番号リスト.csv');
-    if (!it.hasNext()) return {};
-    const rows = Utilities.parseCsv(readCsvText_(it.next()).replace(/^\uFEFF/, ''));
+    if (!fl) { const it = DriveApp.getFolderById(ORDERS_FOLDER_ID).getFilesByName('注文番号リスト.csv'); if (!it.hasNext()) return {}; fl = it.next(); }
+    const rows = Utilities.parseCsv(readCsvText_(fl).replace(/^\uFEFF/, ''));
     const head = (rows[0] || []).map(function (h) { return String(h).trim(); });
     const iK = head.indexOf('工事番号'), iNo = head.indexOf('発注番号'), iW = head.indexOf('作成者');
     if (iK < 0 || iNo < 0 || iW < 0) return {};
