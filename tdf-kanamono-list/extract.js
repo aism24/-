@@ -603,7 +603,8 @@
   //    続けて、見出しと同じ行で図の真下の文字(headRowSection)、重ねて書いた文字の引出線の先(stackSection)、図の横に左端をそろえて3行以上書いたかたまり(sideSection)
   //    (2026-12-21 ユーザー指示「残りの文字を『どの断面でもない』にする」。判定が変わったのは図面の絵で見てすべて新しいほうが正しい)
   // 4. 文字の箱のある文字は、どれにも当たらなければ「どの断面でもない」(null。立面図・平面図の文字、製品の行、旗など。2026-12-21 に従来の近さの決め方をやめた)。
-  //    文字の無い点・文字の箱の無い写しだけは、従来どおり見出しの中央からの近さ(t.text があれば文字の中央を 左端+文字数×18 で測る)
+  // 5. 文字の無い点は、文字の書き始めの位置ちょうどならその文字の断面、そうでなければ null(2026-12-21 に従来の近さの決め方をやめた)。
+  //    文字の箱の無い写しだけは、従来どおり見出しの中央からの近さ(文字の中央を 左端+文字数×18 で測る)
   function sectionOf(t, titles) {
     var p = t.text && t.tb ? tbMid(t) : { x: t.x + (t.text ? 18 * t.text.length : 0), y: t.y };
     var ok = function (s) { return sectionArea(s) && p.y > s.hb.y1; };
@@ -644,7 +645,18 @@
       var s3 = leaderSection(t, titles, okw) || betweenSection(t, titles, okw) || headRowSection(t, titles) || stackSection(t, titles, okw) || sideSection(t, titles, okw);
       return s3;   // 文字の箱のある文字は、ここまでの決まりのどれにも当たらなければ「どの断面でもない」(2026-12-21。従来の見出しからの近さはもう使わない)
     }
-    var best = null, bs = Infinity, cx = t.x + (t.text ? 18 * t.text.length : 0);
+    // 文字の無い点は、文字の書き始めの位置ちょうど(板の表記の位置 lb.sx・sy など)ならその文字の断面、そうでなければ「どの断面でもない」
+    // (2026-12-21 ユーザー指示「文字の無い点の古い決め方をやめる」。古い近さで決めていた点 約2,500 のうち、判定が別の断面に変わったのは21か所で、
+    //  どれも表記の位置〈N3G-23・N2G-10 の PL-9x200、4G-08 の PL-6x115、3G-03 の右の PL-9 など〉。絵で見てすべて引出線の先の図の断面。回帰の198図面は全件一致)
+    if (!t.text) {
+      var TT = titles.length && titles[0].texts; if (!TT) return null;
+      var at = TT.startAt || (TT.startAt = new Map());   // 書き始めの位置 → 文字
+      if (!at.size) TT.forEach(function (u) { if (u.tb && u.text) { var k = Math.round(u.x) + ',' + Math.round(u.y); (at.get(k) || at.set(k, []).get(k)).push(u); } });
+      var tx = (at.get(Math.round(t.x) + ',' + Math.round(t.y)) || []).filter(function (u) { return Math.abs(u.x - t.x) < 0.5 && Math.abs(u.y - t.y) < 0.5; })[0];
+      return tx ? sectionOf(tx, titles) : null;
+    }
+    // 文字の箱の無い写しの文字(板の符号の写しなど)だけは、従来どおり見出しの中央からの近さ
+    var best = null, bs = Infinity, cx = t.x + 18 * t.text.length;
     titles.forEach(function (s) {
       var dy = t.y - s.y, dx = Math.abs(cx - (s.x + s.sx) / 2);
       if (dy <= 0 || dy > 2800 || dx > 1900) return;   // 2600 → 2800(2026-11-21、WB3-3G-10 の E・F断面(EV)の上の「GPL-12 MG220」は見出しから2697上。ユーザー指摘「MG220は4枚」)
