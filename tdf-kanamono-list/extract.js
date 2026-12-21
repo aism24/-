@@ -505,12 +505,19 @@
     var near = function (x, y) { var r = []; for (var dx = -1; dx <= 1; dx++) for (var dy = -1; dy <= 1; dy++) { var a = ix.get(Math.round(x + dx) + ',' + Math.round(y + dy)); if (a) r = r.concat(a); } return r; };
     var B = tbBox(t), H = tbH(t);
     var hz = function (l) { return Math.abs(l[1] - l[3]) < 0.01 && Math.min(Math.max(l[0], l[2]), B.x1) - Math.max(Math.min(l[0], l[2]), B.x0) >= 0.3 * H; };
-    var uls = L.filter(function (l) { var d = B.y0 - l[1]; return hz(l) && d >= -0.03 * H && d <= 0.45 * H; });
-    if (!uls.length) uls = L.filter(function (l) { var d = l[1] - B.y1; return hz(l) && d >= 0 && d <= 0.6 * H; });
+    var HZ = titles.hzs || (titles.hzs = L.map(function (l, i) { return i; }).filter(function (i) { return Math.abs(L[i][1] - L[i][3]) < 0.01; }).sort(function (a, b) { return L[a][1] - L[b][1] || a - b; }));
+    var inY = function (y0, y1) {   // 横の線のうち y が y0〜y1 のもの(元の並び順)
+      var lo = 0, hi = HZ.length; while (lo < hi) { var m = (lo + hi) >> 1; if (L[HZ[m]][1] < y0) lo = m + 1; else hi = m; }
+      var r = []; for (var k = lo; k < HZ.length && L[HZ[k]][1] <= y1; k++) r.push(HZ[k]);
+      return r.sort(function (a, b) { return a - b; }).map(function (i) { return L[i]; });
+    };
+    var uls = inY(B.y0 - 0.45 * H - 1e-9, B.y0 + 0.03 * H + 1e-9).filter(function (l) { var d = B.y0 - l[1]; return hz(l) && d >= -0.03 * H && d <= 0.45 * H; });
+    if (!uls.length) uls = inY(B.y1 - 1e-9, B.y1 + 0.6 * H + 1e-9).filter(function (l) { var d = l[1] - B.y1; return hz(l) && d >= 0 && d <= 0.6 * H; });
     if (!uls.length) return [];
     var cand = titles.filter(function (s) { return sectionArea(s); }), hit = [];
     uls.forEach(function (u) {
-      var seen = new Set([L.indexOf(u)]), fr = [[u[0], u[1]], [u[2], u[3]]];
+      var li = titles.lix || (titles.lix = new Map(L.map(function (l, i) { return [l, i]; })));
+      var seen = new Set([li.get(u)]), fr = [[u[0], u[1]], [u[2], u[3]]];
       for (var hop = 0; hop < 3 && fr.length; hop++) {
         var nx = [];
         fr.forEach(function (e) {
@@ -543,14 +550,19 @@
   // 重ねて書いた文字のかたまり(2026-12-21): 文字の箱どうしが横に 0.3H 以上重なり、縦のすき間が 0.8H 以内で上下につながる文字(自分を含む)
   function textStack(t, T) {
     var memo = T.stk || (T.stk = new Map()); if (memo.has(t)) return memo.get(t);
-    var out = [t], q = [t];
+    var ys = T.stkY || (T.stkY = T.filter(function (u) { return u.tb && u.text; }).map(function (u) { return { u: u, b: tbBox(u) }; }).sort(function (a, b) { return a.b.y0 - b.b.y0; }));
+    var maxH = T.stkH || (T.stkH = ys.reduce(function (m, o) { return Math.max(m, o.b.y1 - o.b.y0); }, 0));
+    var out = [t], inOut = new Set([t]), q = [t];
     while (q.length) {
       var a = q.pop(), A = tbBox(a), H = tbH(a);
-      T.forEach(function (u) {
-        if (out.indexOf(u) >= 0 || !u.tb || !u.text) return;
-        var U = tbBox(u), g = Math.max(U.y0 - A.y1, A.y0 - U.y1);
-        if (g >= -0.1 * H && g <= 0.8 * H && Math.min(A.x1, U.x1) - Math.max(A.x0, U.x0) >= 0.3 * H) { out.push(u); q.push(u); }
-      });
+      // 縦のすき間の条件(-0.1H〜0.8H)に入りうるのは、箱の下の端が A の上の端 + 0.8H 以下で、上の端が A の下の端 - 0.8H 以上のものだけ
+      var lo = 0, hi = ys.length, y0min = A.y0 - 0.8 * H - maxH - 1;
+      while (lo < hi) { var m = (lo + hi) >> 1; if (ys[m].b.y0 < y0min) lo = m + 1; else hi = m; }
+      for (var k = lo; k < ys.length && ys[k].b.y0 <= A.y1 + 0.8 * H + 1; k++) (function (u, U) {
+        if (inOut.has(u)) return;
+        var g = Math.max(U.y0 - A.y1, A.y0 - U.y1);
+        if (g >= -0.1 * H && g <= 0.8 * H && Math.min(A.x1, U.x1) - Math.max(A.x0, U.x0) >= 0.3 * H) { out.push(u); inOut.add(u); q.push(u); }
+      })(ys[k].u, ys[k].b);
     }
     out.forEach(function (u) { memo.set(u, out); });   // 同じかたまりの文字は同じ答え(図面ごとに1回だけ数える)
     return out;
@@ -616,6 +628,14 @@
     })[0] || null;
   }
   function sectionOf(t, titles) {
+    if (!(titles.length && titles[0].lines)) return sectionOf0(t, titles);
+    var memo = titles.so || (titles.so = { obj: new Map(), key: new Map() });
+    if (t.tb) { if (memo.obj.has(t)) return memo.obj.get(t); var r = sectionOf0(t, titles); memo.obj.set(t, r); return r; }
+    var k = t.x + ',' + t.y + ',' + (t.text || '');
+    if (memo.key.has(k)) return memo.key.get(k);
+    var r2 = sectionOf0(t, titles); memo.key.set(k, r2); return r2;
+  }
+  function sectionOf0(t, titles) {
     var p = t.text && t.tb ? tbMid(t) : { x: t.x + (t.text ? 18 * t.text.length : 0), y: t.y };
     var ok = function (s) { return sectionArea(s) && p.y > s.hb.y1; };
     var ins = titles.filter(function (s) { var M = ok(s) && s.area; return M && p.x >= M.x0 && p.x <= M.x1 && p.y >= M.y0 && p.y <= M.y1; });
@@ -717,8 +737,8 @@
     // 代わりの符号が1つだけ書いてあり、消した符号が2つあるときは、どちらも代わりの符号の板(ユーザー回答「マークは1つになっているが枚数は2枚」)
     if (allLines) marks = marks.map(function (m) {
       var mc = tbMid(m), H = tbH(m);   // 斜めの線の真ん中が符号の文字の中心のそば(横は高さの1.7倍、縦は高さの0.9倍未満)
-      var struck = allLines.some(function (l) {
-        var n = Math.hypot(l[2] - l[0], l[3] - l[1]); if (n < 200 || n > 700 || Math.abs(l[2] - l[0]) < 100 || Math.abs(l[3] - l[1]) < 50) return false;
+      var dgs = allLines.dgStrike || (allLines.dgStrike = allLines.filter(function (l) { var n = Math.hypot(l[2] - l[0], l[3] - l[1]); return !(n < 200 || n > 700 || Math.abs(l[2] - l[0]) < 100 || Math.abs(l[3] - l[1]) < 50); }));
+      var struck = dgs.some(function (l) {
         return Math.abs((l[0] + l[2]) / 2 - mc.x) < 1.7 * H && Math.abs((l[1] + l[3]) / 2 - mc.y) < 0.9 * H;
       });
       var rep = struck && marks.filter(function (o) { return o.text.length === m.text.length + 1 && o.text.indexOf(m.text) === 0 && /[A-Z]$/.test(o.text) && dist(o, m) < 1500; })[0];
@@ -1502,12 +1522,19 @@
     // 長方形 = 短い辺が w(FB の幅・山形鋼の脚)のもの。見つけ方は次の2つのどちらか(長いほう)。無ければ 0
     //  ① 先端のそば(20以内)の、長さ w の線と、その端から直角に出る線(50〜2000)
     //  ② 先端が乗る線(2以内)と、w だけ離れた、端のそろった平行な線
+    var rlIdx = null;   // 線の長さと、端の位置(四捨五入)→ 線 の索引(rectLenAt 用。総当たりの代わり)
     function rectLenAt(tip, w) {
       var best = 0, tx = tip.x, ty = tip.y;
-      L.forEach(function (a) {
-        var la = Math.hypot(a[2] - a[0], a[3] - a[1]); if (Math.abs(la - w) > 1.5) return;
+      if (!rlIdx) {
+        rlIdx = { len: L.map(function (l) { return Math.hypot(l[2] - l[0], l[3] - l[1]); }), ep: new Map() };
+        L.forEach(function (l, i) { [[l[0], l[1]], [l[2], l[3]]].forEach(function (e) { var k = Math.round(e[0]) + ',' + Math.round(e[1]); (rlIdx.ep.get(k) || rlIdx.ep.set(k, []).get(k)).push(i); }); });
+      }
+      L.forEach(function (a, ia) {
+        var la = rlIdx.len[ia]; if (Math.abs(la - w) > 1.5) return;
         var near = Math.min(Math.hypot(a[0] - tx, a[1] - ty), Math.hypot(a[2] - tx, a[3] - ty));
-        L.forEach(function (b) {
+        var cb = new Set();   // a と端を共有しうる線(端の差が1未満 = 四捨五入の升目で±1)
+        [[a[0], a[1]], [a[2], a[3]]].forEach(function (e) { for (var dx = -1; dx <= 1; dx++) for (var dy = -1; dy <= 1; dy++) { var c = rlIdx.ep.get((Math.round(e[0]) + dx) + ',' + (Math.round(e[1]) + dy)); if (c) c.forEach(function (j) { cb.add(j); }); } });
+        cb.forEach(function (jb) { var b = L[jb];
           var lb = Math.hypot(b[2] - b[0], b[3] - b[1]); if (lb < 50 || lb > 2000) return;
           var sh = [[a[0], a[1]], [a[2], a[3]]].some(function (e) { return [[b[0], b[1]], [b[2], b[3]]].some(function (f) { return Math.hypot(e[0] - f[0], e[1] - f[1]) < 1; }); });
           var perp = Math.abs((a[2] - a[0]) * (b[2] - b[0]) + (a[3] - a[1]) * (b[3] - b[1])) < 0.05 * la * lb;

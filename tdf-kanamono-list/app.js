@@ -165,7 +165,6 @@ $('start-btn').addEventListener('click', () => {
   document.body.classList.add('app-started'); state.started = true;
   renderServer();
   render();
-  preloadPy();
   ordersFor(state.kojiNo).then(() => render());
 });
 $('btn-change').addEventListener('click', () => { $('start-modal').classList.remove('hidden'); });
@@ -199,7 +198,6 @@ document.addEventListener('keydown', e => {
 });
 // ---------- 学習済み図面(2026-12-01 ユーザー指示) ----------
 // スプレッドシートの「学習済み図面」シート(工事番号・工事名・部位・図番・ファイル数・学習日、最終行 = 合計学習済み図面総数)を GAS から読んで表で出す
-const escHtml = t => String(t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 // 表示の段階(2026-12-01 ユーザー指示): 'koji' = 工事名ごと(最初)・'part' = 工事名|部位ごと(見出し「部位」)・'all' = 図番ごと(見出し「図番」、全部の行)。
 // 見出し「工事名」は工事名ごとに戻す(工事名ごとのときは何もしない)。部位・図番の欄が空のときはファイル数を合計する
 let trainedRows = null, trainedLevel = 'koji';
@@ -232,8 +230,8 @@ function renderTrained() {
   const cols = head.map((_, i) => i).filter(i => i !== iDate && i !== iKoji);
   let h = '<table><thead><tr>' + cols.map(i => { const c = head[i]; return lv[c] ? '<th class="lv' + (lv[c] === trainedLevel ? ' on' : '') + '" data-lv="' + lv[c] + '" title="クリックで切り替え">' + escHtml(c) + '</th>' : '<th>' + escHtml(c) + '</th>'; }).join('') + '</tr></thead><tbody>';
   // つないだ欄は「、」の後ろだけで折り返す(図番の途中で切らない)
-  const cell = (g, i) => i === keyLen && i < iNum ? '<td class="joined">' + String(g[i]).split('、').map(x => '<span>' + escHtml(x) + '</span>').join('、') + '</td>'
-    : '<td' + (i === iNum ? ' class="num"' : '') + '>' + escHtml(g[i]) + '</td>';
+  const cell = (g, i) => i === keyLen && i < iNum ? '<td class="joined">' + String(g[i]).split('、').map(x => '<span>' + esc(x) + '</span>').join('、') + '</td>'
+    : '<td' + (i === iNum ? ' class="num"' : '') + '>' + esc(g[i]) + '</td>';
   groups.forEach(g => { h += '<tr>' + cols.map(i => cell(g, i)).join('') + '</tr>'; });
   h += '<tr class="total"><td colspan="' + cols.filter(i => i < iNum).length + '">合計学習済み図面総数</td><td class="num">' + total + '枚</td>' +
     cols.filter(i => i > iNum).map(() => '<td></td>').join('') + '</tr>';
@@ -550,13 +548,13 @@ async function importItems(items) {
         reads.push({ f, path, buf, res0: KanamonoExtract.extract(buf, f.name), kids: [] });
       } catch (e) { errors.push(`${f.name}: 読めませんでした(${e.message})`); }
     }
-    const kidZ = r => r.res0.zuban || (zubanOf(r.f.name) || {}).zuban || '';
+    const zubanOfRead = r => r.res0.zuban || (zubanOf(r.f.name) || {}).zuban || '';
     const parentZ = r => r.res0.parentZuban || KanamonoExtract.parentZubanOf((zubanOf(r.f.name) || {}).zuban || '');
     const kids = reads.filter(r => r.res0.sectionOnly), mains = reads.filter(r => !r.res0.sectionOnly);
     const redo = [];   // 取り込み済みの図面に断面図だけの図面を足したもの
     for (const k of kids) {
       const pz = parentZ(k);
-      const m = mains.find(r => zkey(r.res0.zuban || (zubanOf(r.f.name) || {}).zuban) === zkey(pz));
+      const m = mains.find(r => zkey(zubanOfRead(r)) === zkey(pz));
       if (m) { m.kids.push({ name: k.f.name, buf: k.buf }); continue; }
       const t = state.tdfs.find(x => x.buf && zkey(x.res.zuban) === zkey(pz));
       if (t) { t.kidBufs = (t.kidBufs || []).concat([{ name: k.f.name, buf: k.buf }]); if (!redo.includes(t)) redo.push(t); continue; }
@@ -573,7 +571,7 @@ async function importItems(items) {
     // 元の図面だけを取り込んだとき: 同じフォルダの断面図だけの図面を探して付ける
     for (const m of mains) {
       if (m.res0.sectionOnly || !m.path) continue;
-      const z = m.res0.zuban || (zubanOf(m.f.name) || {}).zuban; if (!z) continue;
+      const z = zubanOfRead(m); if (!z) continue;
       const more = await kidsInDir(segsOfPath(m.path), z, m.kids.map(k => k.name).concat(kids.map(k => k.f.name)));
       more.forEach(k => { m.kids.push(k); infos.push(`${m.f.name} の断面図だけの図面 ${k.name} を同じフォルダで見つけ、一緒に読みました`); });
     }
@@ -755,12 +753,14 @@ function refreshWeights(t0) {
   const k = kojiOf(t0), marks = (ordersOf(k) || {}).marks;
   const ps = allProducts().filter(x => kojiOf(x.t) === k);
   const chk = KanamonoExcel.checkMarks(ps.map(x => x.p), marks);
+  const byId = new Map(state.tdfs.map(x => [String(x.id), x])), done = new Set();   // 製品の重量の小計は表ごとに1回だけ
   document.querySelectorAll('input.qty').forEach(inp => {
-    const t = state.tdfs.find(x => String(x.id) === inp.dataset.t); if (!t || kojiOf(t) !== k) return;
+    const t = byId.get(inp.dataset.t); if (!t || kojiOf(t) !== k) return;
     const p = t.res.products[+inp.dataset.p], it = p.items[+inp.dataset.i], c = chk[it.name], tr = inp.closest('tr');
     inp.classList.toggle('short', !!(c && c.diff < 0));
     const wt = tr.querySelector('.w-total'); if (wt) wt.textContent = weightText(KanamonoExcel.unitWeight(it, marks), it.n);
-    const ws = inp.closest('table.kl').querySelector('.w-sub'); if (ws) ws.textContent = subWeight(p, marks);
+    const tb = inp.closest('table.kl'); if (done.has(tb)) return; done.add(tb);
+    const ws = tb.querySelector('.w-sub'); if (ws) ws.textContent = subWeight(p, marks);
   });
 }
 $('btn-reset').addEventListener('click', async () => {
@@ -844,8 +844,8 @@ async function applyMasterLengths(buf, name, res, step) {
   });
 }
 const PY_VER = '20261209a';
-// 長さを読む Python の部品(約5MB。初回の準備に数秒)を、工場・工事を選んで開始したときに裏で読み始める(2026-11-21)。
-// 最初のTDFを取り込むときの待ちを短くするため。失敗しても何も出さない(取り込むときに読み直す)
+// 長さを読む Python の部品(約5MB。初回の準備に数秒)を裏で読み始める。ページを開いたときに1回だけ呼ぶ(2026-11-25。最初のTDFを取り込むときの待ちを短くするため)。
+// 失敗しても何も出さない(取り込むときに読み直す)
 function preloadPy() { setTimeout(() => { loadPy().catch(() => {}); }, 300); }
 
 let exceljsPromise = null;
@@ -944,7 +944,6 @@ async function startPlan() {
   const kojis = [...new Set(PLAN.rows.map(r => r.kojiNo || r.abbr))];
   kojis.forEach(k => { if (/^\d{2}-\d{2}$/.test(k)) ordersFor(k); });   // 注文書は先に読み始める
   renderServer();
-  preloadPy();
   // サーバーは本社・鳥取のどちらか(鳥取サーバー固定ではない)。① のボタンで選び、毎回「①進行中工事」まで選ぶ(2026-11-20 ユーザー指示)
   await notice('次の加工予定の金物リスト',
     `${PLAN.src ? '「' + PLAN.src + '」の' : ''}次の加工予定(黄色) ${PLAN.rows.length}件\n(工事 ${kojis.join('・')})の金物リストを作ります。\n「① 本社サーバー」か「① 鳥取サーバー」を押し、\nサーバー内の「①進行中工事」を選ぶと、TDFを読み込みます。`, true);
