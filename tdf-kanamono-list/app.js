@@ -545,7 +545,8 @@ async function importItems(items) {
       try {
         if (state.tdfs.some(t => (t.fileName === f.name || (t.kids || []).includes(f.name)) && t.path === path)) { errors.push(`${f.name}: すでに取り込んでいます`); continue; }
         const buf = await f.arrayBuffer();
-        reads.push({ f, path, buf, res0: KanamonoExtract.extract(buf, f.name), kids: [] });
+        const res0 = KanamonoExtract.extract(buf, f.name);
+        reads.push({ f, path, buf, res0, kids: [], len: res0.sectionOnly ? null : prefetchLengths(buf, f.name, res0) });
       } catch (e) { errors.push(`${f.name}: 読めませんでした(${e.message})`); }
     }
     const zubanOfRead = r => r.res0.zuban || (zubanOf(r.f.name) || {}).zuban || '';
@@ -596,7 +597,7 @@ async function importItems(items) {
         const base = state.tdfs[0];
         if (base && base.res.koji !== res.koji) { errors.push(`${f.name}: 工事名が違うため取り込みません(「${res.koji || '不明'}」。取り込み済みは「${base.res.koji}」)`); continue; }
         // 長さは tdf-master-web と同じ方法で求める(2026-11-20 ユーザー指示)。読めなければ図面の寸法から読んだ長さのまま
-        try { await applyMasterLengths(buf, f.name, res, (r, msg) => step(i, r, msg)); }
+        try { await applyMasterLengths(buf, f.name, res, (r, msg) => step(i, r, msg), rd.len); }
         catch (e) { warns.push(`${f.name}: 長さを tdf-master-web と同じ方法で読めませんでした(${e.message})。図面の寸法から読んだ長さを使います`); }
         // 製品は tdf-master-web の読み方でも探したうえで、どちらでも見つからなければ取り込まない(2026-11-27)
         if (!res.products.length) { errors.push(`${f.name}: 製品(「製品名 符号 N台」の行)が見つかりませんでした`); continue; }
@@ -777,54 +778,53 @@ function buildExportProducts() {
   }));
 }
 // ---------- 長さ(tdf-master-web と同じ Python を Pyodide で動かす。py/ は tdf-master-web の写し) ----------
-const PYODIDE_URL = 'https://cdn.jsdelivr.net/pyodide/v0.26.4/full/pyodide.js';   // tdf-master-web と同じ版
+const PYODIDE_URL = 'https://cdn.jsdelivr.net/pyodide/v0.26.4/full/';   // tdf-master-web と同じ版
 const PY_FILES = ['tdf_binary.py', 'tdf_master_extractor.py', 'tdf_master_extractor_multi.py', 'tdf_app.py', 'tdf_column.py'];   // tdf_column = 柱モード(2026-11-20)
-let pyPromise = null;
-// onProgress(0〜1): 準備の段階(部品の読み込み・Python の起動・ファイル4つ・取り込み)ごとに呼ぶ
+const PY_WORKER = 'py-worker.js?v=20261221i';
+// Python は画面とは別の処理の流れ(Web Worker、py-worker.js)で動かす(2026-12-21。TDF の読み取りと並行して長さを読み、計算中も画面が固まらない)
+let pyPromise = null, pyJobId = 0;
+const pyJobs = new Map();   // 長さを頼んだ図面 id → { res, rej }
+// onProgress(0〜1): 準備の段階(部品の読み込み・Python の起動・ファイル5つ・取り込み)ごとに呼ぶ
 let pyProgress = null;
 function loadPy(onProgress) {
   if (onProgress) pyProgress = onProgress;
-  const tick = (k) => { if (pyProgress) pyProgress(k / (PY_FILES.length + 3)); };
   if (!pyPromise) {
     if (!onProgress) pyProgress = null;   // 裏で先に読むとき(preloadPy)は進み具合を出さない。前の取り込みの表示を使わない(2026-11-21)
-    pyPromise = (async () => {
-      tick(0);
-      if (!window.loadPyodide) await new Promise((res, rej) => { const s = document.createElement('script'); s.src = PYODIDE_URL; s.onload = res; s.onerror = () => rej(new Error('Pythonの部品を読み込めませんでした')); document.head.appendChild(s); });
-      tick(1);
-      const py = await window.loadPyodide();
-      tick(2);
-      py.FS.mkdir('/mw');
-      // 5つのファイルは同時に読む(2026-11-25。1つずつだと約0.1秒×5)
-      let got = 0;
-      await Promise.all(PY_FILES.map(async n => {
-        const r = await fetch('py/' + n + '?v=' + PY_VER);
-        if (!r.ok) throw new Error(n + ' を読み込めませんでした');
-        py.FS.writeFile('/mw/' + n, await r.text());
-        tick(3 + got++);
-      }));
-      await py.runPythonAsync("import sys, json\nsys.path.insert(0, '/mw')\nimport tdf_app\nimport tdf_column");
-      tick(PY_FILES.length + 3);
-      pyProgress = null;
-      return py;
-    })();
+    pyPromise = new Promise((res, rej) => {
+      let w;
+      try { w = new Worker(PY_WORKER); } catch (e) { rej(new Error('Pythonを動かせませんでした')); return; }
+      const fail = msg => { w.terminate(); pyJobs.forEach(j => j.rej(new Error(msg))); pyJobs.clear(); rej(new Error(msg)); };
+      w.onmessage = e => {
+        const m = e.data;
+        if (m.type === 'progress') { if (pyProgress) pyProgress(m.k / m.n); }
+        else if (m.type === 'ready') { pyProgress = null; res(w); }
+        else if (m.id) { const j = pyJobs.get(m.id); if (j) { pyJobs.delete(m.id); if (m.type === 'done') j.res(JSON.parse(m.out)); else j.rej(new Error(m.message)); } }
+        else if (m.type === 'error') fail(m.message);
+      };
+      w.onerror = e => { e.preventDefault(); fail('Pythonを動かせませんでした'); };
+      w.postMessage({ type: 'init', url: PYODIDE_URL, files: PY_FILES, ver: PY_VER });
+    });
     pyPromise.catch(() => { pyPromise = null; pyProgress = null; });   // 失敗したら次は読み直す。進み具合の表示も外す
   }
   return pyPromise;
 }
-// [[製品マーク, 長さ(m), サイズ, 本数, 設計符号], …]。柱の図面(column)は tdf-master-web の柱モード(tdf_column)で求める(2026-11-20 ユーザー指摘「長さは？」。EB1-0C-04: 梁モードだと 368.1、柱モードは 3248.1)
+// [[製品マーク, 長さ(m), サイズ, 本数, 設計符号], …]。柱の図面(column)は tdf-master-web の柱モード(tdf_column)で求める(2026-11-20 ユーザー指摘「長さは？」。EB1-0C-04: 梁モードだと 368.1、柱モードは 324
 async function masterLengths(buf, name, onProgress, column) {
-  const py = await loadPy(onProgress);
-  py.FS.writeFile('/input.tdf', new Uint8Array(buf));
-  py.globals.set('tdf_filename', name);
-  const mod = column ? 'tdf_column' : 'tdf_app';
-  const out = await py.runPythonAsync("json.dumps([[r.get('製品マーク'), r.get('長さ'), r.get('サイズ'), r.get('本数'), r.get('設計符号')] for r in " + mod + ".extract_file('/input.tdf', tdf_filename)], ensure_ascii=False)");
-  return JSON.parse(out);
+  const w = await loadPy(onProgress);
+  return new Promise((res, rej) => { const id = ++pyJobId; pyJobs.set(id, { res, rej }); w.postMessage({ type: 'run', id, buf, name, column: !!column }); });
 }
+// TDF を読み取った直後に長さを先に頼んでおく(2026-12-21。Python が裏で読む間に、画面側は次の TDF を読み取る)。失敗は使うときに受け取る
+const isColumn = res => !!(res.columnDrawing || res.columnLength);   // columnLength = 図示の行が無い柱の図面(間柱 N1P-1。2026-12-09)
+function prefetchLengths(buf, name, res) { const p = masterLengths(buf, name, null, isColumn(res)); p.catch(() => {}); return { column: isColumn(res), p }; }
 // 長さを tdf-master-web と同じ方法で読んで、製品の長さを置き換える(TDFの取り込み・次の加工予定で共通)。step(0〜1, 文) = 進み具合
-async function applyMasterLengths(buf, name, res, step) {
+// pre = prefetchLengths で先に頼んだもの(柱かどうかが今の読み取りと同じときだけ使う)
+async function applyMasterLengths(buf, name, res, step, pre) {
   const PREP = '長さを読む準備をしています…(初回だけ数秒かかります)';
   step(0.3, pyPromise ? '長さを読んでいます…' : PREP);
-  const ml = await masterLengths(buf, name, r => step(0.3 + 0.6 * r, PREP), res.columnDrawing || res.columnLength);   // columnLength = 図示の行が無い柱の図面(間柱 N1P-1。2026-12-09)
+  const onPrep = r => step(0.3 + 0.6 * r, PREP);
+  let ml;
+  if (pre && pre.column === isColumn(res)) { if (pyPromise) pyProgress = onPrep; ml = await pre.p; }   // 準備中なら進み具合を出す(新しく準備は始めない)
+  else ml = await masterLengths(buf, name, onPrep, isColumn(res));
   res.products.forEach(p => { const m = ml.find(x => x[0] === p.name); if (m && m[1]) p.length = Math.round(m[1] * 10000) / 10; });
   // 製品名・サイズ・台数・設計符号も tdf-master-web の結果に合わせる(2026-11-27 ユーザー指示「製品名、サイズ、長さ、台数も同じように取り込める方が良い。
   // 片方が取り込めて、もう片方がNGは困る」。26-14 N2G-01 の HY-1000x250x19x28 が金物リストだけ空欄だった)。
