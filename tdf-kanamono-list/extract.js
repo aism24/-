@@ -479,14 +479,24 @@
     var comp = {};
     c.forEach(function (l, i) { var r = root(i), b = comp[r] || (comp[r] = { x0: Infinity, x1: -Infinity, y0: Infinity, y1: -Infinity });
       b.x0 = Math.min(b.x0, l.x0); b.x1 = Math.max(b.x1, l.x1); b.y0 = Math.min(b.y0, l.y0); b.y1 = Math.max(b.y1, l.y1); });
-    s.area = Object.keys(comp).map(function (k) { return comp[k]; }).filter(function (b) { return b.x0 <= hc && b.x1 >= hc; })
-      .sort(function (a, b) { return a.y0 - b.y0; })[0] || null;
+    var cs = Object.keys(comp).map(function (k) { return comp[k]; }), low = function (e) { return cs.filter(function (b) { return b.x0 <= hc + e && b.x1 >= hc - e; }).sort(function (a, b) { return a.y0 - b.y0; })[0]; };
+    s.area = low(0) || low(0.5 * H) || null;   // 真上に無ければ 0.5H まで横にずれたもの(2026-12-21、EB3-3B-13 の「あ SEC」は図の右端 17954・見出しの中央 17955 で1だけ外れていた)
     return s.area;
   }
   // 引出線の先の断面(2026-12-21): 文字の下線(文字の箱の下 0.45H 以内)か、文字のすぐ上の線(箱の上 0.6H 以内。表記の下線の下に書いた符号)から、
   // つながる線(端が 1 以内)を3本までたどり、先の端が入っている断面の図の範囲。先が2つ以上の断面に入るときは決めない
   function leaderSection(t, titles, ok) {
-    var L = titles.length && titles[0].lines; if (!L) return null;
+    var hit = leaderHits(t, titles).filter(ok);
+    return hit.length === 1 ? hit[0] : null;
+  }
+  // 引出線の先の図の範囲が入っている断面の一覧(見出しの窓で絞る前。文字ごとに1回だけたどって覚えておく)
+  function leaderHits(t, titles) {
+    if (!(titles.length && titles[0].lines)) return [];   // 線がまだ無いときは覚えない
+    var memo = titles.lh || (titles.lh = new Map()); if (memo.has(t)) return memo.get(t);
+    var r = leaderHits0(t, titles); memo.set(t, r); return r;
+  }
+  function leaderHits0(t, titles) {
+    var L = titles.length && titles[0].lines; if (!L) return [];
     var ix = titles.epi;
     if (!ix) {
       ix = titles.epi = new Map();
@@ -497,8 +507,8 @@
     var hz = function (l) { return Math.abs(l[1] - l[3]) < 0.01 && Math.min(Math.max(l[0], l[2]), B.x1) - Math.max(Math.min(l[0], l[2]), B.x0) >= 0.3 * H; };
     var uls = L.filter(function (l) { var d = B.y0 - l[1]; return hz(l) && d >= -0.03 * H && d <= 0.45 * H; });
     if (!uls.length) uls = L.filter(function (l) { var d = l[1] - B.y1; return hz(l) && d >= 0 && d <= 0.6 * H; });
-    if (!uls.length) return null;
-    var cand = titles.filter(function (s) { return ok(s) && s.area; }), hit = [];
+    if (!uls.length) return [];
+    var cand = titles.filter(function (s) { return sectionArea(s); }), hit = [];
     uls.forEach(function (u) {
       var seen = new Set([L.indexOf(u)]), fr = [[u[0], u[1]], [u[2], u[3]]];
       for (var hop = 0; hop < 3 && fr.length; hop++) {
@@ -515,13 +525,68 @@
         fr = nx;
       }
     });
-    return hit.length === 1 ? hit[0] : null;
+    return hit;
   }
   // 図と見出しの間の断面(2026-12-21): 文字の箱が断面の図の範囲の下の端より下・見出しの上の端より上にあり、文字の中央が範囲の左右 1H 以内(図の下の寸法・梁の名前)
   function betweenSection(t, titles, ok) {
     var B = tbBox(t), H = tbH(t), mx = (B.x0 + B.x1) / 2;
     var c = titles.filter(function (s) { var M = ok(s) && s.area; return M && mx >= M.x0 - H && mx <= M.x1 + H && B.y1 <= M.y0 && B.y0 >= s.hb.y1; });
     return c.sort(function (a, b) { return (a.area.y0 - B.y1) - (b.area.y0 - B.y1); })[0] || null;
+  }
+  // 見出しと同じ行の断面(2026-12-21): 文字の箱の縦の中央が見出しの行(見出しの箱の縦の中央との差 0.6H 未満)で、文字の中央が図の範囲の左右 1H 以内(見出しの横に書いた梁・部材の名前)
+  function headRowSection(t, titles) {
+    var B = tbBox(t), H = tbH(t), mx = (B.x0 + B.x1) / 2, my = (B.y0 + B.y1) / 2;
+    if (titles.some(function (s) { return t === s.lt || t === s.st; })) return null;
+    var c = titles.filter(function (s) { var M = sectionArea(s); return M && Math.abs(my - (s.hb.y0 + s.hb.y1) / 2) < 0.6 * H && Math.abs(mx - (s.hb.x0 + s.hb.x1) / 2) <= 1900 && mx >= M.x0 - H && mx <= M.x1 + H; });
+    return c.length === 1 ? c[0] : null;
+  }
+  // 重ねて書いた文字のかたまり(2026-12-21): 文字の箱どうしが横に 0.3H 以上重なり、縦のすき間が 0.8H 以内で上下につながる文字(自分を含む)
+  function textStack(t, T) {
+    var memo = T.stk || (T.stk = new Map()); if (memo.has(t)) return memo.get(t);
+    var out = [t], q = [t];
+    while (q.length) {
+      var a = q.pop(), A = tbBox(a), H = tbH(a);
+      T.forEach(function (u) {
+        if (out.indexOf(u) >= 0 || !u.tb || !u.text) return;
+        var U = tbBox(u), g = Math.max(U.y0 - A.y1, A.y0 - U.y1);
+        if (g >= -0.1 * H && g <= 0.8 * H && Math.min(A.x1, U.x1) - Math.max(A.x0, U.x0) >= 0.3 * H) { out.push(u); q.push(u); }
+      });
+    }
+    out.forEach(function (u) { memo.set(u, out); });   // 同じかたまりの文字は同じ答え(図面ごとに1回だけ数える)
+    return out;
+  }
+  // 重ねて書いた文字の引出線の断面(2026-12-21): かたまりの中のほかの文字の引出線の先の断面が1つだけなら、その断面(表記の上・下に書き足した「捨てPL」「(2面取付)」。26-14 N3B-16・N1C-11)
+  function stackSection(t, titles, ok) {
+    var T = titles.length && titles[0].texts, hit = []; if (!T) return null;
+    textStack(t, T).forEach(function (u) { if (u === t) return; var s = leaderSection(u, titles, ok); if (s && hit.indexOf(s) < 0) hit.push(s); });
+    return hit.length === 1 ? hit[0] : null;
+  }
+  // 図の横の書き込みの断面(2026-12-21): 図の範囲の左か右に、左端をそろえて3行以上重ねて書いた文字のかたまり(図の横に並べた部材の説明。26-14 N1P-1・N1P-2 のベースPL)。
+  // かたまりの文字の縦の中央がすべて範囲の上下の中にあり、範囲とのすき間が 8H 以内で、そのすき間を横切る線が無いとき、その断面
+  function sideSection(t, titles, ok) {
+    var T = titles.length && titles[0].texts, L = titles.length && titles[0].lines; if (!T || !L) return null;
+    var B = tbBox(t), H = tbH(t);
+    var all = T.boxes || (T.boxes = T.filter(function (u) { return u.tb && u.text; }).map(function (u) { return { b: tbBox(u), h: tbH(u) }; }));
+    var col = all.filter(function (o) { return Math.abs(o.b.x0 - B.x0) < 0.5 * H && Math.abs(o.h - H) < 0.1 * H; })
+      .map(function (o) { return o.b; }).sort(function (a, b) { return a.y0 - b.y0; });
+    var k = col.findIndex(function (b) { return Math.abs(b.y0 - B.y0) < 0.01 && Math.abs(b.x1 - B.x1) < 0.01; }); if (k < 0) return null;
+    var lo = k, hi = k;
+    while (lo > 0 && col[lo].y0 - col[lo - 1].y1 <= 0.8 * H) lo--;
+    while (hi < col.length - 1 && col[hi + 1].y0 - col[hi].y1 <= 0.8 * H) hi++;
+    if (hi - lo < 2) return null;
+    var blk = col.slice(lo, hi + 1), bx0 = Math.min.apply(null, blk.map(function (b) { return b.x0; })), bx1 = Math.max.apply(null, blk.map(function (b) { return b.x1; }));
+    var c = titles.filter(function (s) {
+      var M = ok(s) && s.area; if (!M) return false;
+      if (!blk.every(function (b) { var my = (b.y0 + b.y1) / 2; return my >= M.y0 && my <= M.y1; })) return false;
+      var gx0 = M.x1 < bx0 ? M.x1 : bx1, gx1 = M.x1 < bx0 ? bx0 : M.x0;
+      if (gx1 - gx0 <= 0 || gx1 - gx0 > 8 * H) return false;
+      var ex = 0.01;
+      return !L.some(function (l) { return blk.some(function (b) {
+        var x0 = Math.min(l[0], l[2]), x1 = Math.max(l[0], l[2]), y0 = Math.min(l[1], l[3]), y1 = Math.max(l[1], l[3]);
+        return x1 > gx0 + ex && x0 < gx1 - ex && y1 >= b.y0 && y0 <= b.y1;
+      }); });
+    });
+    return c.length === 1 ? c[0] : null;
   }
   // 断面図の中の表記がどの断面かを決める(見出しは図の下にある)
   // 1. 文字(実際の文字の箱の中央)が断面の図の範囲(sectionArea)に入っていれば、その断面。範囲が重なる断面どうし(2つの図が線でつながっている)は、
@@ -535,7 +600,10 @@
   // 3. 範囲から離れた文字は、表記の下線から引出線をたどった先の図の断面(leaderSection)、なければ図の下の端と見出しの間にある文字はその断面(betweenSection)
   //    (2026-12-21 ユーザー指示「引出線をたどる決まりと図と見出しの間の決まり」。どちらも従来の窓の中の断面だけ。判定が変わったのは11図面・16か所で、
   //    絵で見てすべて引出線の先の図の断面。回帰の198図面は全件一致)
-  // 4. どれでもないときは、従来どおり見出しの中央からの近さ(t.text があれば文字の中央を 左端+文字数×18 で測る)
+  //    続けて、見出しと同じ行で図の真下の文字(headRowSection)、重ねて書いた文字の引出線の先(stackSection)、図の横に左端をそろえて3行以上書いたかたまり(sideSection)
+  //    (2026-12-21 ユーザー指示「残りの文字を『どの断面でもない』にする」。判定が変わったのは図面の絵で見てすべて新しいほうが正しい)
+  // 4. 文字の箱のある文字は、どれにも当たらなければ「どの断面でもない」(null。立面図・平面図の文字、製品の行、旗など。2026-12-21 に従来の近さの決め方をやめた)。
+  //    文字の無い点・文字の箱の無い写しだけは、従来どおり見出しの中央からの近さ(t.text があれば文字の中央を 左端+文字数×18 で測る)
   function sectionOf(t, titles) {
     var p = t.text && t.tb ? tbMid(t) : { x: t.x + (t.text ? 18 * t.text.length : 0), y: t.y };
     var ok = function (s) { return sectionArea(s) && p.y > s.hb.y1; };
@@ -573,8 +641,8 @@
     if (t.text && t.tb) {
       var cw3 = t.x + 18 * t.text.length;
       var okw = function (s) { var dw = t.y - s.y; return ok(s) && dw > 0 && dw <= 2800 && Math.abs(cw3 - (s.x + s.sx) / 2) <= 1900; };   // 従来の窓の中の断面だけ
-      var s3 = leaderSection(t, titles, okw) || betweenSection(t, titles, okw);
-      if (s3) return s3;
+      var s3 = leaderSection(t, titles, okw) || betweenSection(t, titles, okw) || headRowSection(t, titles) || stackSection(t, titles, okw) || sideSection(t, titles, okw);
+      return s3;   // 文字の箱のある文字は、ここまでの決まりのどれにも当たらなければ「どの断面でもない」(2026-12-21。従来の見出しからの近さはもう使わない)
     }
     var best = null, bs = Infinity, cx = t.x + (t.text ? 18 * t.text.length : 0);
     titles.forEach(function (s) {
