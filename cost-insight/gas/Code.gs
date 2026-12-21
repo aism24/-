@@ -56,7 +56,9 @@
  * コードを直したら CODE_VERSION を更新し、新しいバージョンでデプロイした後に ?action=ping で版を確認する。
  */
 
-const CODE_VERSION = '2026-10-23-ci2';
+const CODE_VERSION = '2026-12-21-ci3';
+// マスターを直接読むとき(importHistory)に数えない部位。生産管理ダッシュボード(production-management/gas/Code.gs)と揃える。
+const EXCLUDED_PARTS = ['部品'];
 
 const PM_API_URL = 'https://script.google.com/macros/s/AKfycbya0wgwbTuBN1laM8tWFGTJhJw--pTAOBAYVyrsOoXbrOXZgs9q3ZsErTSQZwJFT2c2/exec';
 const DR_API_URL = 'https://script.google.com/macros/s/AKfycbyiocXgXi_YEMUUq5BJPe7CUi2V-LJIBvLwceextYV-82hEArRKRaHQ5peVj5oMfTsW/exec';
@@ -410,6 +412,7 @@ function historyToPmWork_(no, h, name) {
 
 // マスターファイル(1シート目)の値から { 'yyyy-MM-dd': { 工場: 重量 } } を作る(生産管理ダッシュボードと同じ読み方:
 // 見出し「部位」「加工先」「加工」「重量」、部位・加工先・加工日がある行だけ。期間の絞り込みはしない)。
+// 部位が「部品」の行は数えない(2026-12-21 ユーザー指示。生産管理ダッシュボードの EXCLUDED_PARTS と同じ)。
 // toYmd: Date → 'yyyy-MM-dd'(JST)
 function byDateFromValues(values, toYmd) {
   const byDate = {};
@@ -421,6 +424,7 @@ function byDateFromValues(values, toYmd) {
     const r = values[i];
     const site = String(r[col.site] || '').trim(), part = String(r[col.part] || '').trim(), dv = r[col.date];
     if (!site || !part || !(dv instanceof Date) || isNaN(dv.getTime())) continue;
+    if (EXCLUDED_PARTS.indexOf(part) >= 0) continue;
     const wt = col.weight >= 0 ? (Number(r[col.weight]) || 0) : 0;
     if (!wt) continue;
     const k = toYmd(dv);
