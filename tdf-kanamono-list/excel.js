@@ -277,7 +277,7 @@
   var FORMATS = { '本社': buildStandard, '夢前': buildStandard, '鳥取': buildStandard };
   function build(ExcelJS, factory, head, products, multi, orders) { return (FORMATS[factory] || buildStandard)(ExcelJS, head, products, multi, orders); }
 
-  var api = { layout: layout, toValues: toValues, build: build, buildPlan: buildPlan, unitWeight: unitWeight, checkMarks: checkMarks, kgPerM: kgPerM };
+  var api = { layout: layout, toValues: toValues, build: build, buildPlan: buildPlan, unitWeight: unitWeight, checkMarks: checkMarks };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.KanamonoExcel = api;
 })(typeof window !== 'undefined' ? window : this);
