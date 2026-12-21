@@ -41,11 +41,13 @@
 // ========== 設定 ==========
 
 // コードの版。Code.gsを直したら更新し、貼り替え・デプロイ後に ?action=ping で版を確かめる。
-const CODE_VERSION = '2026-11-18a';
+const CODE_VERSION = '2026-12-21a';
 
 const IGNORE_WORK_NO = '00-00';
 const MAIN_PARTS = ['柱', '大梁', '小梁'];
 const OTHER_PART = '他';
+// 集計しない部位(重量・本数・明細のどれにも入れない)。2026-12-21 ユーザー指示「部位が「部品」の行はカウントしない」。
+const EXCLUDED_PARTS = ['部品'];
 const CACHE_FILE_NAME = '_cache_dashboard.json';
 const RECORDS_CACHE_FILE_NAME = '_records_cache.json';
 // _cache_dashboard.json のファイルIDを覚えておくスクリプトプロパティの名前(getDataのたびに
@@ -54,7 +56,7 @@ const CACHE_FILE_ID_PROP = 'CACHE_FILE_ID';
 // records(案件ごとの読み込み結果キャッシュ)の形式を変える際にインクリメントする。
 // 保存済みキャッシュのバージョンがこれと違えば、mtimeが同じでも再解析する(古い形式の
 // recordsを誤って使い回して、新しく追加したフィールドが欠けたまま表示されるのを防ぐ)。
-const RECORDS_CACHE_VERSION = 2;
+const RECORDS_CACHE_VERSION = 3; // 3: 部位「部品」を除外(保存済みの読み取り結果を作り直させる)
 const WORK_COPY_PREFIX = '_作業用_';
 const TIMEZONE = 'Asia/Tokyo';
 
@@ -417,6 +419,7 @@ function parseMasterSheet_(convertedSheetId, calendarMinKey, calendarMaxKey) {
     const part = String(row[col.part] || '').trim();
     const dateVal = row[col.workDate];
     if (!site || !part || !isValidDateCell_(dateVal)) continue;
+    if (EXCLUDED_PARTS.indexOf(part) >= 0) continue; // 部位「部品」は集計しない
 
     const dateKey = dateToYmdJst_(dateVal);
     if (dateKey < calendarMinKey || dateKey > calendarMaxKey) continue; // カレンダー範囲外は除外
