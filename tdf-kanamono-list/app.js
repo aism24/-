@@ -53,6 +53,7 @@ function confirm2(title, body, okLabel, cancelLabel) {
   return new Promise(resolve => {
     $('notice-title').textContent = title; $('notice-body').textContent = body;
     $('notice-ok').textContent = okLabel; $('notice-cancel').textContent = cancelLabel; $('notice-cancel').style.display = '';
+    $('notice-modal').querySelector('.dialog').classList.remove('lines');   // 前のお知らせの改行の設定を残さない
     $('notice-modal').classList.add('open');
     const done = v => { $('notice-modal').classList.remove('open'); $('notice-ok').textContent = 'OK'; $('notice-cancel').style.display = 'none'; resolve(v); };
     $('notice-ok').onclick = () => done(true); $('notice-cancel').onclick = () => done(false);
@@ -165,7 +166,7 @@ $('start-btn').addEventListener('click', () => {
   document.body.classList.add('app-started'); state.started = true;
   renderServer();
   render();
-  ordersFor(state.kojiNo).then(() => render());
+  ordersFor(state.kojiNo).then(() => renderKeepFocus());
 });
 $('btn-change').addEventListener('click', () => { $('start-modal').classList.remove('hidden'); });
 $('start-cancel-btn').addEventListener('click', () => { $('start-modal').classList.add('hidden'); });
@@ -453,7 +454,7 @@ async function pickFiles() {
   } catch (e) { if (e && e.name !== 'AbortError') toast('ファイルを選ぶ画面を開けませんでした: ' + e.message, 'error'); return; }
   await startTdfLoading();   // ファイルの場所を調べる間も出す
   const items = [];
-  try { for (const h of handles) items.push({ file: await h.getFile(), path: await pathOf(h) }); } catch (e) { idle(); throw e; }
+  try { for (const h of handles) items.push({ file: await h.getFile(), path: await pathOf(h) }); } catch (e) { idle(); toast('選んだファイルを開けませんでした: ' + e.message, 'error'); return; }
   // 前回開いたところを覚える(①進行中工事 の中のファイルだけ。サーバーごとではなく最後の1つ)
   if (handles.length && items[0].path) await idbSet('lastPick', { server: state.server.name, handle: handles[0] });
   await importWithNotice(items);
@@ -500,7 +501,8 @@ function filesInDir(segs) {
   return cached('dir:' + segs.join('/'), async () => {
     let dir; try { dir = await dirAt(state.root, segs); } catch (e) { return null; }
     const out = [];
-    for await (const e of dir.values()) { if (e.kind !== 'file') continue; const z = zubanOf(e.name); if (z) out.push({ name: e.name, zuban: z.zuban, date: z.date, h: e }); }
+    try { for await (const e of dir.values()) { if (e.kind !== 'file') continue; const z = zubanOf(e.name); if (z) out.push({ name: e.name, zuban: z.zuban, date: z.date, h: e }); } }
+    catch (e) { return null; }   // 一覧を読めないフォルダは、無いフォルダと同じに扱う(以前は取り込み全体が黙って止まった)
     return out;
   });
 }
@@ -566,9 +568,9 @@ async function importItems(items) {
     const redo = [];   // 取り込み済みの図面に断面図だけの図面を足したもの
     for (const k of kids) {
       const pz = parentZ(k);
-      const m = mains.find(r => zkey(zubanOfRead(r)) === zkey(pz));
+      const m = pz ? mains.find(r => zkey(zubanOfRead(r)) === zkey(pz)) : null;   // 元の図番が分からないときは、図番の無い図面と組み合わせない
       if (m) { m.kids.push({ name: k.f.name, buf: k.buf }); continue; }
-      const t = state.tdfs.find(x => x.buf && zkey(x.res.zuban) === zkey(pz));
+      const t = pz ? state.tdfs.find(x => x.buf && zkey(x.res.zuban) === zkey(pz)) : null;
       if (t) { t.kidBufs = (t.kidBufs || []).concat([{ name: k.f.name, buf: k.buf }]); if (!redo.includes(t)) redo.push(t); continue; }
       busy(`${k.f.name} は断面図だけの図面です。元の図面(${pz})をサーバーで探しています…`, 0);
       let found = null;
@@ -591,7 +593,8 @@ async function importItems(items) {
     // 取り込み済みの図面に断面図を足して読み直す(枚数・備考の手直しは消える)
     for (const t of redo) {
       t.res = KanamonoExtract.extract(t.buf, t.fileName, t.kidBufs.map(k => k.buf));
-      try { await applyMasterLengths(t.buf, t.fileName, t.res, (r, msg) => busy(`${msg}\n${t.fileName}`, r)); } catch (e) { /* 長さは図面の寸法から読んだもの */ }
+      try { await applyMasterLengths(t.buf, t.fileName, t.res, (r, msg) => busy(`${msg}\n${t.fileName}`, r)); }
+      catch (e) { warns.push(`${t.fileName}: 長さを tdf-master-web と同じ方法で読めませんでした(${e.message})。図面の寸法から読んだ長さを使います`); }
       t.res.products.forEach(p => p.items.forEach(it => { it.n0 = it.n; }));
       t.kids = t.kidBufs.map(k => k.name);
       infos.push(`${t.fileName} に断面図だけの図面 ${t.kids.join('・')} を付けて読み直しました(この図面の枚数・備考の手直しは元に戻ります)`);
@@ -650,7 +653,7 @@ document.addEventListener('drop', async e => {
   if (state.root) await ensureRootPermission();
   if (its.length) await startTdfLoading();
   const items = [];
-  try { for (const x of pend) { const h = x.hp ? await x.hp.catch(() => null) : null; items.push({ file: x.file, path: h && h.kind === 'file' ? await pathOf(h) : '' }); } } catch (e) { idle(); throw e; }
+  try { for (const x of pend) { const h = x.hp ? await x.hp.catch(() => null) : null; items.push({ file: x.file, path: h && h.kind === 'file' ? await pathOf(h) : '' }); } } catch (e) { idle(); toast('ドロップしたファイルを開けませんでした: ' + e.message, 'error'); return; }
   await importWithNotice(items);
 });
 
@@ -664,6 +667,15 @@ function allProducts() {
   // 次の加工予定から作ったときは 工事 → 柱 → 大梁 → 小梁 → 製品番号順(runPlan が付けた ord。2026-11-21 ユーザー指示)
   if (out.length && out.every(x => typeof x.p.ord === 'number')) out.sort((a, b) => a.p.ord - b.p.ord);
   return out;
+}
+// 表全体を描き直しても、入力中の欄(枚数・備考)の値とカーソルを残す(2026-12-21。注文書の返事が入力中に届くと消えていた)
+function renderKeepFocus() {
+  const a = document.activeElement;
+  if (!a || !a.dataset || !a.dataset.t || !$('result').contains(a)) { render(); return; }
+  a.dispatchEvent(new Event('change', { bubbles: true }));   // 入力中の値を先に確定する(Tab・Enter と同じ)
+  const sel = `input.${a.classList.contains('qty') ? 'qty' : 'note-in'}[data-t="${a.dataset.t}"][data-p="${a.dataset.p}"][data-i="${a.dataset.i}"]`;
+  render();
+  const b = document.querySelector(sel); if (b) { b.focus(); if (b.select) b.select(); }
 }
 function render() {
   const has = state.tdfs.length > 0;
@@ -770,6 +782,7 @@ function refreshWeights(t0) {
     const t = byId.get(inp.dataset.t); if (!t || kojiOf(t) !== k) return;
     const p = t.res.products[+inp.dataset.p], it = p.items[+inp.dataset.i], c = chk[it.name], tr = inp.closest('tr');
     inp.classList.toggle('short', !!(c && c.diff < 0));
+    if (c) inp.title = `手配総数 ${c.ord}・リスト全体で ${c.used}`; else inp.removeAttribute('title');   // 説明も今の枚数で(以前は描き直すまで古いまま)
     const wt = tr.querySelector('.w-total'); if (wt) wt.textContent = weightText(KanamonoExcel.unitWeight(it, marks), it.n);
     const tb = inp.closest('table.kl'); if (done.has(tb)) return; done.add(tb);
     const ws = tb.querySelector('.w-sub'); if (ws) ws.textContent = subWeight(p, marks);
@@ -1097,7 +1110,7 @@ async function runPlan(plan) {
     for (const [i, f] of list.entries()) {
       if (!f.res) continue;
       const step = (r, msg) => busy(`${msg}\n${i + 1}/${total}枚目 ${f.fileName}`, 0.5 + 0.5 * (i + r) / total);
-      try { await applyMasterLengths(f.buf, f.fileName, f.res, step, f.len); } catch (e) { /* 長さは図面の寸法から読んだもの */ }
+      try { await applyMasterLengths(f.buf, f.fileName, f.res, step, f.len); } catch (e) { f.lenErr = e.message; }   // 長さは図面の寸法から読んだもの(最後にお知らせ)
       delete f.buf; delete f.len;
     }
   } finally { idle(); dirCache = null; }
@@ -1146,6 +1159,9 @@ async function runPlan(plan) {
   await downloadPlanExcel(state.planCtx, gs);
   const miss = rows.filter(r => !/^作成/.test(r.status));
   if (miss.length) await notice('金物リストに入れなかった製品', miss.map(r => `${r.abbr} ${r.mark}(${r.zuban || '図番なし'}): ${r.status}`).join('\n') + '\n\n「次の加工予定」のシートには載せています。');
+  // 長さを tdf-master-web と同じ方法で読めなかった TDF(通常の取り込みと同じお知らせ。2026-12-21)
+  const lenNg = list.filter(f => f.lenErr && f.res);
+  if (lenNg.length) await notice('取り込めなかったTDF・確認が必要なこと', lenNg.map(f => `${f.fileName}: 長さを tdf-master-web と同じ方法で読めませんでした(${f.lenErr})。図面の寸法から読んだ長さを使います`).join('\n'));
 }
 
 // 次の加工予定のExcel(シート１=一覧、シート２以降=工事ごと)を作ってダウンロードする
