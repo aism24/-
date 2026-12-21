@@ -490,6 +490,8 @@
   //    図の横・上下に書いた寸法の数字や、引出線で図を指す表記・その下の符号。すき間が一番小さい範囲、同じなら見出しの中央に横で近いほう。
   //    従来の窓(見出しから上へ2800・横1900)の中の文字だけ(図の範囲が立面図までつながった断面〈3G-08 の B・3B-13 の R〉が、立面図の寸法を拾うため)。
   //    回帰の198図面で結果が変わらない範囲は 0.25〜6H(3G-03 の右の OGALR27・PL-9 → X断面、2L-65x65x6 → S断面 で L-65x65x6 の備考が ACW下地 だけになる。10H で 3G-08 が変わる)
+  //    文字の無い点(線の中点・引出線の先・表記の位置など)も、範囲とのすき間がその断面の見出しの文字の高さ 1H 以内なら、その断面(2026-12-21。
+  //    回帰の198図面は 0.25〜25H で結果が変わらない。判定が別の断面に変わる点は4つで、絵で見てすべて引出線の先の図の断面)
   // 3. どちらでもないときは、従来どおり見出しの中央からの近さ(t.text があれば文字の中央を 左端+文字数×18 で測る)
   function sectionOf(t, titles) {
     var p = t.text && t.tb ? tbMid(t) : { x: t.x + (t.text ? 18 * t.text.length : 0), y: t.y };
@@ -513,6 +515,16 @@
         var gap = function (s) { var M = s.area; return Math.max(0, M.x0 - B.x1, B.x0 - M.x1, M.y0 - B.y1, B.y0 - M.y1); };
         var hx = function (s) { return (s.hb.x0 + s.hb.x1) / 2; };
         return near.sort(function (a, b) { return gap(a) - gap(b) || Math.abs(p.x - hx(a)) - Math.abs(p.x - hx(b)); })[0];
+      }
+    }
+    if (!t.text) {
+      var nearP = titles.filter(function (s) {
+        var M = ok(s) && s.area, dw = t.y - s.y, gp = tbH(s.st);
+        return M && dw > 0 && dw <= 2800 && Math.abs(t.x - (s.x + s.sx) / 2) <= 1900 && p.x >= M.x0 - gp && p.x <= M.x1 + gp && p.y >= M.y0 - gp && p.y <= M.y1 + gp;
+      });
+      if (nearP.length) {
+        var gapP = function (s) { var M = s.area; return Math.max(0, M.x0 - p.x, p.x - M.x1, M.y0 - p.y, p.y - M.y1); };
+        return nearP.sort(function (a, b) { return gapP(a) - gapP(b) || Math.abs(p.x - (a.hb.x0 + a.hb.x1) / 2) - Math.abs(p.x - (b.hb.x0 + b.hb.x1) / 2); })[0];
       }
     }
     var best = null, bs = Infinity, cx = t.x + (t.text ? 18 * t.text.length : 0);
