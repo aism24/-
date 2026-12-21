@@ -604,7 +604,17 @@
   //    (2026-12-21 ユーザー指示「残りの文字を『どの断面でもない』にする」。判定が変わったのは図面の絵で見てすべて新しいほうが正しい)
   // 4. 文字の箱のある文字は、どれにも当たらなければ「どの断面でもない」(null。立面図・平面図の文字、製品の行、旗など。2026-12-21 に従来の近さの決め方をやめた)。
   // 5. 文字の無い点は、文字の書き始めの位置ちょうどならその文字の断面、そうでなければ null(2026-12-21 に従来の近さの決め方をやめた)。
-  //    文字の箱の無い写しだけは、従来どおり見出しの中央からの近さ(文字の中央を 左端+文字数×18 で測る)
+  //    文字の箱の無い写しも、同じ位置の同じ文字があればその文字の断面(2026-12-21)。見つからない写しだけ従来どおり見出しの中央からの近さ
+  // 点・写しと同じ書き始めの位置にある文字の箱のある文字(文字の無い点はどの文字でも、写しは同じ文字か <文字>)
+  function textAtStart(t, titles) {
+    if (t.tb) return null;
+    var TT = titles.length && titles[0].texts; if (!TT) return null;
+    var at = TT.startAt || (TT.startAt = new Map());   // 書き始めの位置 → 文字
+    if (!at.size) TT.forEach(function (u) { if (u.tb && u.text) { var k = Math.round(u.x) + ',' + Math.round(u.y); (at.get(k) || at.set(k, []).get(k)).push(u); } });
+    return (at.get(Math.round(t.x) + ',' + Math.round(t.y)) || []).filter(function (u) {
+      return Math.abs(u.x - t.x) < 0.5 && Math.abs(u.y - t.y) < 0.5 && (!t.text || u.text === t.text || u.text === '<' + t.text + '>');
+    })[0] || null;
+  }
   function sectionOf(t, titles) {
     var p = t.text && t.tb ? tbMid(t) : { x: t.x + (t.text ? 18 * t.text.length : 0), y: t.y };
     var ok = function (s) { return sectionArea(s) && p.y > s.hb.y1; };
@@ -648,14 +658,14 @@
     // 文字の無い点は、文字の書き始めの位置ちょうど(板の表記の位置 lb.sx・sy など)ならその文字の断面、そうでなければ「どの断面でもない」
     // (2026-12-21 ユーザー指示「文字の無い点の古い決め方をやめる」。古い近さで決めていた点 約2,500 のうち、判定が別の断面に変わったのは21か所で、
     //  どれも表記の位置〈N3G-23・N2G-10 の PL-9x200、4G-08 の PL-6x115、3G-03 の右の PL-9 など〉。絵で見てすべて引出線の先の図の断面。回帰の198図面は全件一致)
-    if (!t.text) {
-      var TT = titles.length && titles[0].texts; if (!TT) return null;
-      var at = TT.startAt || (TT.startAt = new Map());   // 書き始めの位置 → 文字
-      if (!at.size) TT.forEach(function (u) { if (u.tb && u.text) { var k = Math.round(u.x) + ',' + Math.round(u.y); (at.get(k) || at.set(k, []).get(k)).push(u); } });
-      var tx = (at.get(Math.round(t.x) + ',' + Math.round(t.y)) || []).filter(function (u) { return Math.abs(u.x - t.x) < 0.5 && Math.abs(u.y - t.y) < 0.5; })[0];
-      return tx ? sectionOf(tx, titles) : null;
-    }
-    // 文字の箱の無い写しの文字(板の符号の写しなど)だけは、従来どおり見出しの中央からの近さ
+    var tx = textAtStart(t, titles);
+    if (!t.text) return tx ? sectionOf(tx, titles) : null;
+    // 文字の箱の無い写しの文字(板の符号の写し {x, y, text: lb.mark})は、同じ位置の同じ文字(<符号> の書き方も)があれば、その文字の断面
+    // (2026-12-21 ユーザー指示「板の符号の写しに文字の箱を付ける」。写し 2,888か所のうち判定が別の断面に変わったのは39か所で、#2060 で絵で確かめた符号の文字と同じ。
+    //  結果が変わったのは 26-12 OSR 3B-14 の PL-6 OBRY79 だけ: DK1断面〈デッキ受け〉の数で5枚 → A断面の1枚。ユーザー回答「OBRY79 は1枚。5枚が間違い。
+    //  DK1断面はリブPLの断面で OBBY6 が5枚」)
+    if (tx) return sectionOf(tx, titles);
+    // 元の文字が見つからない写し(書き始めからずらした写し。回帰の198図面で7か所)だけは、従来どおり見出しの中央からの近さ
     var best = null, bs = Infinity, cx = t.x + 18 * t.text.length;
     titles.forEach(function (s) {
       var dy = t.y - s.y, dx = Math.abs(cx - (s.x + s.sx) / 2);
@@ -1639,7 +1649,8 @@
       });
       if (!tips.length) return false;
       // 板が大きいと孔は引出線の先から離れる(B1M2G-01 の KG35・2G-01 の OG113 は約500)ので700まで。ただしウェブの反対側の孔(別の板)は見ない(先が断面の中心から100以内なら左右は見ない=D1M3G-01 の KGEVG1)
-      var s0 = sectionOf({ x: lb.x, y: lb.y, text: lb.mark }, titles);
+      // 符号で断面が決まらなければ板の表記の位置で(2026-12-21、EB3-RG-07 の NGR23: 符号の文字は B断面の図から離れ、表記 GPL-16 の引出線が B断面を指す)
+      var s0 = sectionOf({ x: lb.x, y: lb.y, text: lb.mark }, titles) || sectionOf({ x: lb.sx, y: lb.sy, text: '' }, titles);
       var c = s0 ? (s0.x + s0.sx + 54) / 2 : null;
       return !tips.some(function (p) {
         return holeMarks.some(function (m) { return Math.hypot(m.x - p[0], m.y - p[1]) <= 700 && (c === null || Math.abs(p[0] - c) < 100 || (m.x - c) * (p[0] - c) > 0); });
