@@ -486,7 +486,11 @@
   // 断面図の中の表記がどの断面かを決める(見出しは図の下にある)
   // 1. 文字(実際の文字の箱の中央)が断面の図の範囲(sectionArea)に入っていれば、その断面。範囲が重なる断面どうし(2つの図が線でつながっている)は、
   //    見出しの中央に横で近いほう(2026-12-19 ユーザー指示「断面の決め方を作り直す」。26-12 OSR 3G-03 の X断面の左の余白の符号・26-14 N2B-05 の D断面の <ABR1>)
-  // 2. どの範囲にも入らないときは、従来どおり見出しの中央からの近さ(t.text があれば文字の中央を 左端+文字数×18 で測る)
+  // 2. 範囲のすぐ外(文字の箱と範囲のすき間が文字の高さ 1H 以内)の文字は、その断面(2026-12-21 ユーザー指示「断面の範囲に入らない文字を減らす」)。
+  //    図の横・上下に書いた寸法の数字や、引出線で図を指す表記・その下の符号。すき間が一番小さい範囲、同じなら見出しの中央に横で近いほう。
+  //    従来の窓(見出しから上へ2800・横1900)の中の文字だけ(図の範囲が立面図までつながった断面〈3G-08 の B・3B-13 の R〉が、立面図の寸法を拾うため)。
+  //    回帰の198図面で結果が変わらない範囲は 0.25〜6H(3G-03 の右の OGALR27・PL-9 → X断面、2L-65x65x6 → S断面 で L-65x65x6 の備考が ACW下地 だけになる。10H で 3G-08 が変わる)
+  // 3. どちらでもないときは、従来どおり見出しの中央からの近さ(t.text があれば文字の中央を 左端+文字数×18 で測る)
   function sectionOf(t, titles) {
     var p = t.text && t.tb ? tbMid(t) : { x: t.x + (t.text ? 18 * t.text.length : 0), y: t.y };
     var ok = function (s) { return sectionArea(s) && p.y > s.hb.y1; };
@@ -498,6 +502,18 @@
       }); });
       var hcx = function (s) { return (s.hb.x0 + s.hb.x1) / 2; };
       return set.sort(function (a, b) { return Math.abs(p.x - hcx(a)) - Math.abs(p.x - hcx(b)) || (p.y - a.hb.y1) - (p.y - b.hb.y1); })[0];
+    }
+    if (t.text && t.tb) {
+      var B = tbBox(t), g = tbH(t), cw = t.x + 18 * t.text.length;
+      var near = titles.filter(function (s) {
+        var M = ok(s) && s.area, dw = t.y - s.y;
+        return M && dw > 0 && dw <= 2800 && Math.abs(cw - (s.x + s.sx) / 2) <= 1900 && B.x1 >= M.x0 - g && B.x0 <= M.x1 + g && B.y1 >= M.y0 - g && B.y0 <= M.y1 + g;
+      });
+      if (near.length) {
+        var gap = function (s) { var M = s.area; return Math.max(0, M.x0 - B.x1, B.x0 - M.x1, M.y0 - B.y1, B.y0 - M.y1); };
+        var hx = function (s) { return (s.hb.x0 + s.hb.x1) / 2; };
+        return near.sort(function (a, b) { return gap(a) - gap(b) || Math.abs(p.x - hx(a)) - Math.abs(p.x - hx(b)); })[0];
+      }
     }
     var best = null, bs = Infinity, cx = t.x + (t.text ? 18 * t.text.length : 0);
     titles.forEach(function (s) {
@@ -6216,12 +6232,9 @@
           // 断面図の表記の引出線の先に、山形鋼を横から見た絵(同じ長さの平行な2本の線で、間が板厚)があればその長さ
           // (2026-11-27、N1C-6 c断面 デッキ受け L-75x75x6: 397。旗 c は C断面の中にあり、旗のそばの線では長さが分からない)
           var thk = parseFloat((/^L-[0-9.]+x[0-9.]+x([0-9.]+)$/.exec(shape) || [])[1]);
-          // 表記の断面 = 表記の下(2800以内)の見出しで一番近いもの(N1C-12: h断面の L-75x75x6 が sectionOf では隣の g断面になる)
-          var secOfLab = function (t) {
-            var c = titles.filter(function (ps) { var dy = t.y - ps.y; return dy > 0 && dy <= 2800 && Math.abs(t.x - ps.x) <= 1900; })
-              .sort(function (a, b) { return (t.y - a.y + 2 * Math.abs(t.x - a.x)) - (t.y - b.y + 2 * Math.abs(t.x - b.x)); })[0];
-            return c ? c.letter : (sectionOf(t, titles) || {}).letter;
-          };
+          // 表記の断面 = sectionOf(2026-12-21。前は「表記の下の一番近い見出し」で決め直していた〈N1C-12 の g・h断面の L-75x75x6 が両方 h断面になっていた〉。
+          // 範囲のすぐ外の文字も断面の図で決めるようになり、g断面の表記が g断面に入る。決め直すと g断面の山形鋼を g・h の両方で数えるため、sectionOf だけにした)
+          var secOfLab = function (t) { return (sectionOf(t, titles) || {}).letter; };
           var sideOf = function (t) { return angleSideLen(t, shape); };
           // 表記1つずつ: 長さ = その表記の絵、本数 = その表記の断面の旗の数(N1C-12: g断面 369.3・h断面 453.2 が secInfo では同じ h断面に入る)
           var labs = thk ? T.filter(function (t) { return t.text === shape && ((sectionOf(t, titles) || {}).letter === L1 || secOfLab(t) === L1); }) : [];
