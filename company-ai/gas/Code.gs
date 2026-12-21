@@ -6,7 +6,7 @@
  * 純粋な処理(条文分割・検索・名簿の合体・質問の解釈・集計・文章づくり)は Logic.gs。
  */
 var MODEL = 'gemini-3.5-flash-lite'; // 固定。明示の指示があるときだけ変える(自動選択・可変にしない)
-var CODE_VERSION = '2026-10-21-day'; // デプロイ後に doGet(URLをGETで開く)の version で、反映を確認する。コードを変えたら更新する
+var CODE_VERSION = '2026-12-21-parts'; // デプロイ後に doGet(URLをGETで開く)の version で、反映を確認する。コードを変えたら更新する
 var SHEET = { OPERATOR: 'Operator', ADMIN: '管理者', RULES: '規則', STAGE: '規則_取込', HIST: '規則履歴',
               LOG: '質問ログ', CAL: 'CompanyCalendar', CONS: 'Construction', META: '設定', INFO: '諸情報', ABS: '有給欠勤',
               WORK: '日報', WORKP: '日報_過去', CONT: '作業内容', CONS5: '工事_建設', PROD: '生産重量', PRODS: '生産重量_状態' };
@@ -402,6 +402,9 @@ function readMasterTable_(ss) {
     return idx.map(function (ci, n) { var v = ci >= 0 ? row[ci] : ''; return n === 2 ? plain_([[v]])[0][0] : v; });
   }));
 }
+// 生産重量の読み方の版。読み方(数える行の条件など)を変えたら上げる。「生産重量_状態」の更新日時の後ろに付け、版が違うマスターは更新日時が同じでも読み直す。
+// p2: 部位「部品」を数えない(2026-12-21)
+var PROD_PARSE_VER = 'p2';
 function syncProduction() {
   var t0 = Date.now(), BUDGET = 240000, notes = [];
   try {
@@ -417,7 +420,7 @@ function syncProduction() {
     masters.forEach(function (m) {
       var ent = state[m.no] || {};
       try {
-        var file = DriveApp.getFileById(m.fileId), mt = String(file.getLastUpdated().getTime());
+        var file = DriveApp.getFileById(m.fileId), mt = String(file.getLastUpdated().getTime()) + '/' + PROD_PARSE_VER;
         if (ent.mt === mt && byNo[m.no] !== undefined && ent.id === m.fileId && !ent.memo) return; // 変わっていない
         if (Date.now() - t0 > BUDGET) { pending++; return; }
         var ss, tmp = null;

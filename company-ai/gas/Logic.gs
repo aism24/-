@@ -771,6 +771,7 @@ var AI_LOGIC = (function () {
   var PROD_HEADER = ['工事番号', '工事名', '加工先', '部位', '加工日', '重量', '本数', '点数', 'マスター'];
   var MAIN_PARTS = ['柱', '大梁', '小梁'];
   var PROD_SITES = ['本社', '夢前', '鳥取']; // 加工先はこの3つだけ(「中止」「にしわき」など他は除外)
+  var EXCLUDED_PARTS = ['部品']; // 数えない部位(2026-12-21 ユーザー指示。生産管理ダッシュボード・コストインサイトと同じ)
   // 案件マスターの1シート分(Code.gsが必要な列だけ取り出した表)を、「同じ生産日・加工先・部位」ごとに足し合わせた行に直す。
   // reduced: 先頭行=見出し(部位・加工先・加工・本数・重量)。加工が日付(年つき)の行だけ=加工完了。「*」(不要)・空欄(未了)・年の無い文字は数えない。
   // meta: {key(ドライブ:マスタNo), workNo, workName}。戻り値の行 = PROD_HEADER の並び(点数=製品の行数)
@@ -781,7 +782,7 @@ var AI_LOGIC = (function () {
     for (var k = 1; k < reduced.length; k++) {
       var r = reduced[k], site = String(r[ix['加工先']] == null ? '' : r[ix['加工先']]).trim(), part = String(r[ix['部位']] == null ? '' : r[ix['部位']]).trim();
       var raw = r[ix['加工']], d = normDate(raw);
-      if (PROD_SITES.indexOf(site) < 0 || !part) continue;
+      if (PROD_SITES.indexOf(site) < 0 || !part || EXCLUDED_PARTS.indexOf(part) >= 0) continue;
       if (!d) { if (raw !== '' && raw != null && String(raw).trim() !== '*') undated++; continue; }
       var w = parseFloat(nfkc(r[ix['重量']])); if (isNaN(w)) w = 0;
       var q = parseFloat(nfkc(r[ix['本数']])); if (isNaN(q)) q = 0;
