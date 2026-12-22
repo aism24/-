@@ -61,6 +61,11 @@ export function compareOrder(appRows, orderRows) {
     take((a, o) => sameDrawn(a, o) && sameSize(a, o));
     take((a, o) => sameDrawn(a, o) && sameName(a, o));                       // サイズが違う
     take((a, o) => filled(o) && sameSize(a, o) && sameName(a, o));          // 長さが違う
+    // 長さが空欄の行は手がかりが少ないので、材質も同じものを先に組にする
+    const sameMaterial = (a, o) => plain(a.material) === plain(o.material);
+    take((a, o) => !filled(o) && sameMaterial(a, o) && sameSize(a, o) && sameName(a, o), out.blank);
+    take((a, o) => !filled(o) && sameMaterial(a, o) && sameSize(a, o) && sameKind(a, o), out.blank);
+    take((a, o) => !filled(o) && sameMaterial(a, o) && sameSize(a, o), out.blank);
     take((a, o) => !filled(o) && sameSize(a, o) && sameName(a, o), out.blank);
     take((a, o) => !filled(o) && sameSize(a, o) && sameKind(a, o), out.blank);
     take((a, o) => !filled(o) && sameSize(a, o), out.blank);
