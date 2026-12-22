@@ -871,7 +871,7 @@ async function applyMasterLengths(buf, name, res, step, pre) {
     if (m[4]) p.fugo = m[4];
   });
 }
-const PY_VER = '20261209a';
+const PY_VER = '20261222a';
 // 長さを読む Python の部品(約5MB。初回の準備に数秒)を裏で読み始める。ページを開いたときに1回だけ呼ぶ(2026-11-25。最初のTDFを取り込むときの待ちを短くするため)。
 // 失敗しても何も出さない(取り込むときに読み直す)
 function preloadPy() { setTimeout(() => { loadPy().catch(() => {}); }, 300); }

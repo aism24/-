@@ -8,7 +8,11 @@ tdfファイルはオフセットベースの可変長レコード形式。本�
    ヘッダー52バイト([pre_field:4][X,Y,H,W,rot:各8]*5[pad:4][id_field:4])の後に
    マーカー(4)+val1,val2(4*2)+文字列(cp932)が続く。
    同じ文字列が図面内に複数回現れることがあり、実体をもつ「本体」と、本体の
-   id_fieldを指すだけで自分では文字列を持たない「参照」に分かれる。
+   id_fieldを指すだけで自分では文字列を持たない「参照」に分かれる。参照も位置・高さ・
+   文字幅・角度・基準の位置は自分の記録の値を使う(写し元と違う角度で置かれることが多い)。
+   X,Y は文字の基準の位置(9つから選べる。種類は記録の11バイト前の1バイト)。
+   使う側は実際の文字の箱(_set_box: left・right・bottom・top・cx・cy・ox・oy)で位置を測る
+   (2026-12-22。以前は X,Y を文字の左下として扱っていた)。
 
 2. 直線要素: サイズヘッダー0x80000038(56バイト)、val=1、その後
    [ref:4]*3 + [x1,y1,x2,y2: double]*4。
@@ -62,6 +66,7 @@ class TextRecord:
     rot: float
     id_field: int
     text: str | None
+    anchor: int = -1  # 基準の位置の1バイト(記録の11バイト前)。読めないときは -1
 
 
 @dataclass
@@ -96,17 +101,11 @@ class TdfData:
     arcs: list[ArcRecord] = field(default_factory=list)
     polylines: list = field(default_factory=list)  # [(offset, [(x, y), ...]), ...]
     body_text_by_id: dict[int, str] = field(default_factory=dict)
-    body_rot_by_id: dict[int, float] = field(default_factory=dict)
 
     def resolve_text(self, rec: TextRecord) -> str | None:
         if rec.text is not None:
             return rec.text
         return self.body_text_by_id.get(rec.id_field)
-
-    def resolve_rot(self, rec: TextRecord) -> float:
-        if rec.text is not None:
-            return rec.rot
-        return self.body_rot_by_id.get(rec.id_field, 0.0)
 
 
 def _occurrences(data: bytes, pat: bytes, end: int):
@@ -155,7 +154,8 @@ def _parse_texts(data: bytes) -> list[TextRecord]:
                 except UnicodeDecodeError:
                     text = None
 
-        records.append(TextRecord(idx, rec_start, x, y, h, w, rot, id_field, text))
+        anchor = data[rec_start - 11] if rec_start >= 12 and data[rec_start - 12] in (1, 5) else -1
+        records.append(TextRecord(idx, rec_start, x, y, h, w, rot, id_field, text, anchor))
     return records
 
 
@@ -220,6 +220,36 @@ def _parse_polylines(data: bytes) -> list:
     return out
 
 
+def _set_box(r: TextRecord, text: str | None) -> None:
+    """文字の実際の箱を r に入れる(2026-12-22)。
+
+    実寸法師は文字の基準の位置を9つ(左上・上中央・右上・左中央・中央・右中央・左下・下中央・右下)
+    から選べ、記録の x・y はその基準の位置。基準の種類は記録の11バイト前の1バイト(anchor。その前の
+    1バイトが 1〈ふつうの文字〉か 5〈寸法の文字〉のとき)で、横 = (値>>4)&3: 0左・1中央・2右、
+    縦 = 値>>6: 0下・1中・2上。それ以外の値・読めないときは左下とみなす。
+    文字の幅 = 2 × 文字幅の値(記録の +28 = w)× 文字数(全角も同じ。値がおかしいときだけ 高さ×0.7×文字数)。
+    角度は参照の文字も自分の記録の値(写し元の角度ではない。寸法線と照合して確認)。
+    tdf-kanamono-list/extract.js の textBox と同じ計算。
+      ox, oy = 実際の文字の左下(回転前の文字の書き始め)、cx, cy = 箱の中央、
+      left, right, bottom, top = 箱の範囲(回転も入れる)、width = 文字の幅、hx・vy = 基準の横・縦
+    """
+    a = r.anchor
+    ok = a >= 0 and (a & 15) == 0 and ((a >> 4) & 3) < 3 and (a >> 6) < 3
+    r.hx = (a >> 4) & 3 if ok else 0
+    r.vy = a >> 6 if ok else 0
+    n = len(text) if text else 0
+    r.width = 2 * r.w * n if 0 < r.w < 2 * r.h else r.h * 0.7 * n
+    cs, sn = math.cos(r.rot), math.sin(r.rot)
+    u0, v0 = -r.hx * r.width / 2, -r.vy * r.h / 2
+    pts = [(r.x + u * cs - v * sn, r.y + u * sn + v * cs)
+           for u, v in ((u0, v0), (u0 + r.width, v0), (u0, v0 + r.h), (u0 + r.width, v0 + r.h))]
+    r.ox, r.oy = pts[0]
+    xs = [p[0] for p in pts]
+    ys = [p[1] for p in pts]
+    r.left, r.right, r.bottom, r.top = min(xs), max(xs), min(ys), max(ys)
+    r.cx, r.cy = (r.left + r.right) / 2, (r.bottom + r.top) / 2
+
+
 def load(path: str) -> TdfData:
     """tdfファイルを読み取り専用で解析する。"""
     with open(path, "rb") as f:
@@ -231,28 +261,41 @@ def load(path: str) -> TdfData:
     polylines = _parse_polylines(raw)
 
     body_text_by_id: dict[int, str] = {}
-    body_rot_by_id: dict[int, float] = {}
     for r in texts:
         if r.text is not None:
             body_text_by_id.setdefault(r.id_field, r.text)
-            body_rot_by_id.setdefault(r.id_field, r.rot)
 
     tdf = TdfData(
         path=path, raw=raw, texts=texts, lines=lines, arcs=arcs, polylines=polylines,
-        body_text_by_id=body_text_by_id, body_rot_by_id=body_rot_by_id,
+        body_text_by_id=body_text_by_id,
     )
+    for r in texts:
+        _set_box(r, tdf.resolve_text(r))
     # 同じ文字が同じ位置・同じ向きに2つ重ねて書かれているときは1つにする(2026-11-20、26-17 D2ML-01。
     # 図面全体が同じ位置に2回重ねて描かれていて、製品マークの行が2つずつになり、製品マークが取れなかった)
     seen = set()
     uniq = []
     for r in texts:
-        key = (tdf.resolve_text(r), round(r.x, 1), round(r.y, 1), round(tdf.resolve_rot(r), 4))
+        # 位置は実際の文字の書き始め(左下)、角度は参照の文字も自分の記録の値(2026-12-22 から。以前は記録の座標・写し元の角度)
+        key = (tdf.resolve_text(r), round(r.ox, 1), round(r.oy, 1), round(r.rot, 4))
         if key in seen:
             continue
         seen.add(key)
         uniq.append(r)
     tdf.texts = uniq
     return tdf
+
+
+def same_row(a: TextRecord, b: TextRecord, tol: float) -> bool:
+    """2つの文字が同じ行か(表のセル)。上ぞろえ・中央ぞろえ・下ぞろえのどれかで、差が tol 未満(2026-12-22)。
+    表の文字は上の基準(左上・上中央)で書かれることが多いが、基準の種類と高さが違っても同じ行と分かるように、
+    実際の箱の上端・中央・下端で比べる。"""
+    return abs(a.top - b.top) < tol or abs(a.cy - b.cy) < tol or abs(a.bottom - b.bottom) < tol
+
+
+def same_col(a: TextRecord, b: TextRecord, tol: float) -> bool:
+    """2つの文字が同じ列か(表のセル)。左ぞろえ・中央ぞろえ・右ぞろえのどれかで、差が tol 未満(2026-12-22)。"""
+    return abs(a.left - b.left) < tol or abs(a.cx - b.cx) < tol or abs(a.right - b.right) < tol
 
 
 def is_dai_cell(text: str | None) -> bool:
