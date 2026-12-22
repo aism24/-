@@ -4753,7 +4753,14 @@
           var k = Math.round(a[0]); if (seen[k]) return; seen[k] = 1; n++;   // 上下に分けて描いた1本(135 + 250 = 385)は1本
         });
         if (!n) return false;
-        add(shape, len, n, si.title.sub); doneShape[shape] = 1; return true;
+        add(shape, len, n, si.title.sub); doneShape[shape] = 1;
+        // 旗より多く数えたときは、同じ断面の板も同じ数にする(下の平面図の読み方と同じ。U断面の [-100 2本の下の PL-9 OBRY28 も2枚)
+        var nFl = flagsBySec[L1] ? flagsBySec[L1].matched.length + flagsBySec[L1].unmatched : 0;
+        if (nFl && n > nFl && !doneShape['#plates' + L1]) {
+          doneShape['#plates' + L1] = 1;
+          Object.keys(si.plates).forEach(function (m) { var pl = si.plates[m]; add(pl.size, m, (n - nFl) * pl.n, pl.note || si.title.sub || ''); });
+        }
+        return true;
       }
       Object.keys(secInfo).forEach(function (L1) {
         var si = secInfo[L1];
