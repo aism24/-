@@ -32,7 +32,6 @@ from __future__ import annotations
 import math
 import re
 import struct
-import unicodedata
 from dataclasses import dataclass, field
 
 HEADER_LEN = 52
@@ -44,8 +43,6 @@ _SIZE_ARC_ANGLE = -2147483616   # 0x80000020 = 32
 _PAT_LINE = struct.pack("<i", _SIZE_LINE)
 _PAT_ARC_CENTER = struct.pack("<i", _SIZE_ARC_CENTER)
 _PAT_VAL16 = struct.pack("<i", 16)
-
-DAI_PATTERN = re.compile(r"^[0-9]+台$")
 
 # 直線・円弧の座標として読む値の上限(壊れた値を除くため)。当初1,000,000だったが、
 # N2B-40〜42等(26-14 N棟の小梁、23ファイル)はx=1,000,000を超える位置に描かれており、
@@ -124,16 +121,21 @@ def _find_all_text_markers(data: bytes) -> list[int]:
     """「00 N (2*N) 00」(N は 1〜MAX_N)の位置を小さい順に返す。
     以前は N ごとにファイル全体を探していた(63回)。1回の正規表現の走査で、重なりも含めて
     同じ位置を同じ順番で返す(2026-11-16)。"""
-    return [m.start() for m in _TEXT_MARKER_RE.finditer(data)]
+    return _markers(_TEXT_MARKER_RE, data)
 
 
-_TEXT_MARKER_RE = re.compile(b"(?=\x00(?:" + b"|".join(re.escape(bytes((n, n * 2))) for n in range(1, MAX_N + 1)) + b")\x00)")
-_TEXT_MARKER_FLAG_RE = re.compile(b"(?=[\x01-\xff](?:" + b"|".join(re.escape(bytes((n, n * 2))) for n in range(1, MAX_N + 1)) + b")\x00)")
+def _markers(rx, data: bytes) -> list[int]:
+    return [i for i in (m.start() for m in rx.finditer(data)) if data[i + 2] == 2 * data[i + 1]]
+
+
+_TEXT_MARKER_RE = re.compile(rb"\x00(?=[\x01-\x3f][\x02-\x7e]\x00)")
+_TEXT_MARKER_FLAG_RE = re.compile(rb"[\x01-\xff](?=[\x01-\x3f][\x02-\x7e]\x00)")
+_LINE_STRUCT = struct.Struct("<2i12x4d")
 
 
 def _parse_texts(data: bytes, flagged: bool = False) -> list[TextRecord]:
     records = []
-    for idx in (_find_all_text_markers(data) if not flagged else [m.start() for m in _TEXT_MARKER_FLAG_RE.finditer(data)]):
+    for idx in (_find_all_text_markers(data) if not flagged else _markers(_TEXT_MARKER_FLAG_RE, data)):
         rec_start = idx - HEADER_LEN
         if rec_start < 0:
             continue
@@ -166,14 +168,9 @@ def _parse_texts(data: bytes, flagged: bool = False) -> list[TextRecord]:
 def _parse_lines(data: bytes) -> list[LineRecord]:
     lines = []
     for i in _occurrences(data, _PAT_LINE, len(data) - 56):
-        val = struct.unpack_from("<i", data, i + 4)[0]
+        val, ref0, x1, y1, x2, y2 = _LINE_STRUCT.unpack_from(data, i + 4)   # i < len(data) - 56 なので必ず読める
         if val == 1:
-            try:
-                ref0 = struct.unpack_from("<i", data, i + 8)[0]
-                x1, y1, x2, y2 = struct.unpack_from("<4d", data, i + 24)
-            except struct.error:
-                continue
-            if all(v == v and abs(v) < _COORD_LIMIT for v in (x1, y1, x2, y2)):
+            if -_COORD_LIMIT < x1 < _COORD_LIMIT and -_COORD_LIMIT < y1 < _COORD_LIMIT and -_COORD_LIMIT < x2 < _COORD_LIMIT and -_COORD_LIMIT < y2 < _COORD_LIMIT:
                 lines.append(LineRecord(i, ref0, x1, y1, x2, y2))
     return lines
 
@@ -268,10 +265,11 @@ def _set_box(r: TextRecord, text: str | None) -> None:
     r.cx, r.cy = (r.left + r.right) / 2, (r.bottom + r.top) / 2
 
 
-def load(path: str) -> TdfData:
-    """tdfファイルを読み取り専用で解析する。"""
-    with open(path, "rb") as f:
-        raw = f.read()
+def load(path: str, raw: bytes | None = None) -> TdfData:
+    """tdfファイルを読み取り専用で解析する。raw = 読み込み済みの中身(あれば読み直さない)"""
+    if raw is None:
+        with open(path, "rb") as f:
+            raw = f.read()
 
     texts = _parse_texts(raw)
     lines = _parse_lines(raw)
@@ -321,25 +319,3 @@ def load(path: str) -> TdfData:
         if key not in seen:
             seen.add(key); tdf.flagged_texts.append(text_tuple(r, t))
     return tdf
-
-
-def same_row(a: TextRecord, b: TextRecord, tol: float) -> bool:
-    """2つの文字が同じ行か(表のセル)。上ぞろえ・中央ぞろえ・下ぞろえのどれかで、差が tol 未満(2026-12-22)。
-    表の文字は上の基準(左上・上中央)で書かれることが多いが、基準の種類と高さが違っても同じ行と分かるように、
-    実際の箱の上端・中央・下端で比べる。"""
-    return abs(a.top - b.top) < tol or abs(a.cy - b.cy) < tol or abs(a.bottom - b.bottom) < tol
-
-
-def same_col(a: TextRecord, b: TextRecord, tol: float) -> bool:
-    """2つの文字が同じ列か(表のセル)。左ぞろえ・中央ぞろえ・右ぞろえのどれかで、差が tol 未満(2026-12-22)。"""
-    return abs(a.left - b.left) < tol or abs(a.cx - b.cx) < tol or abs(a.right - b.right) < tol
-
-
-def is_dai_cell(text: str | None) -> bool:
-    """「N台」形式のセルかどうか(全角/半角ゆれを吸収)。"""
-    if not text:
-        return False
-    # 前後の空白は無視する(2026-11-13、26-17 B2M4B-05 の B2M4TH489-5A。本数が「 1台」と
-    # 先頭に空白付きで書かれていて、行ごと抜けていた)
-    normalized = unicodedata.normalize("NFKC", text).strip()
-    return bool(DAI_PATTERN.match(normalized))

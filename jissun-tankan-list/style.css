@@ -80,49 +80,24 @@ main { flex: 1; display: flex; flex-direction: column; gap: 14px; padding: 16px 
 .big-btn.server:disabled { background: #bbb; color: #666; border-color: #999; cursor: not-allowed; }
 .big-btn.files { border-style: solid; border-color: #6cc06c; background: #d8f5d8; }
 .big-btn { background: #fff; color: #222; border: 2px dashed #4285f4; border-radius: 8px; padding: 12px 18px; font-size: 15px; font-weight: bold; cursor: pointer; }
-.big-btn.folder { border-style: solid; background: #eaf2fe; }
 
-#tdf-list:empty { display: none; }
-/* 幅は下の表に合わせる(一覧自身は幅を広げない。width:0 + min-width:100%)。長いフォルダ名は折り返す */
-#tdf-list { background: #fff; border-radius: 8px; padding: 10px 14px; font-size: 13px; width: 0; min-width: 100%; }
-#tdf-list td.path { white-space: normal; word-break: break-all; }
-#tdf-list table { border-collapse: collapse; }
-#tdf-list th, #tdf-list td { padding: 4px 10px; border-bottom: 1px solid #eee; text-align: left; white-space: nowrap; }
-.rm-btn { border: 1px solid #e0a0a0; color: #c0392b; background: #fff; border-radius: 4px; cursor: pointer; padding: 2px 8px; }
 
 #content { align-self: center; width: fit-content; min-width: min(640px, 100%); max-width: 100%; display: flex; flex-direction: column; gap: 16px; }
 #result { display: flex; flex-direction: column; align-items: stretch; gap: 16px; }
 #result:empty { display: none; }
-.prod-card table.kl, #tdf-list table { width: 100%; }
+.prod-card table.kl { width: 100%; }
 .prod-card { background: #fff; border-radius: 8px; padding: 10px; box-shadow: 0 1px 4px rgba(0,0,0,.12); }
 table.kl { border-collapse: collapse; font-size: 13px; min-width: 620px; }
 table.kl th, table.kl td { border: 1px solid #999; padding: 4px 12px; text-align: center; white-space: nowrap; }
-table.kl tr.phead td { background: #ffffcc; }
-table.kl tr.pval td { background: #ffffcc; height: 34px; font-weight: normal; }
-table.kl tr.pval a { color: #0000ff; font-weight: bold; text-decoration: underline; }
-/* リンクが無いときは普通の文字(リンクに見えないように) */
-table.kl tr.pval .nolink { color: #222; font-weight: bold; text-decoration: none; cursor: default; }
-table.kl tr.lhead td, table.kl tr.shead td { background: #ddebf7; font-weight: bold; }
-table.kl tr.gpl td.b { font-weight: bold; }
-table.kl tr.sub td { background: #f2f2f2; font-weight: bold; }
-table.kl tr.sitem td { background: #fff2cc; }
+table.kl tr.lhead td { background: #ddebf7; font-weight: bold; }
 table.kl td.note { text-align: left; }
-table.kl input.qty { width: 64px; text-align: right; font-size: 13px; padding: 2px 4px; }
-table.kl input.qty.changed { background: #ffe0e0; }
-table.kl input.note-in { width: 160px; font-size: 13px; padding: 2px 4px; }
-.sum-title { color: #fff; font-size: 16px; font-weight: bold; align-self: center; margin-top: 10px; }
-.cat-title { font-weight: bold; margin: 4px 0; }
-.empty-msg { color: #ccc; text-align: center; margin-top: 40px; line-height: 1.9; }
 
 .overlay { display: none; position: fixed; inset: 0; z-index: 3000; background: rgba(20,30,40,0.55); align-items: center; justify-content: center; }
 .overlay.open { display: flex; }
 .dialog { background: #fff; border-radius: 12px; padding: 24px 28px; width: 92%; max-width: 560px; box-shadow: 0 12px 40px rgba(0,0,0,.35);
   max-height: 90vh; display: flex; flex-direction: column; box-sizing: border-box; }   /* 文が長くても画面に収め、OKボタンを常に見せる(本文だけスクロール) */
 .dialog-title { font-size: 16px; font-weight: bold; margin-bottom: 12px; }
-.dialog-note { font-size: 12px; color: #555; margin: 8px 0; line-height: 1.7; }
 .dialog-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 16px; }
-.server-btn { padding: 12px 24px; font-size: 16px; font-weight: bold; border: none; border-radius: 8px; background: #1a73e8; color: #fff; cursor: pointer; }
-.dialog.wide { max-width: 760px; }
 /* 工事名の選択(アプリ・図面・テキスト入力) */
 #koji-body { font-size: 14px; line-height: 1.8; }
 .koji-lead { margin-bottom: 10px; }
@@ -136,13 +111,6 @@ table.kl input.note-in { width: 160px; font-size: 13px; padding: 2px 4px; }
 .dialog.lines #notice-body { white-space: pre; }
 #notice-body { flex: 1 1 auto; min-height: 0; overflow: auto; }
 .dialog-title, .dialog-actions { flex: 0 0 auto; }
-.pick-tools { display: flex; gap: 8px; margin: 6px 0; }
-#pick-list { max-height: 55vh; overflow: auto; border: 1px solid #ddd; border-radius: 6px; padding: 6px 10px; font-size: 13px; }
-#pick-list details { border-bottom: 1px solid #eee; padding: 4px 0; }
-#pick-list summary { cursor: pointer; }
-#pick-list .pick-dir { font-weight: bold; }
-#pick-list .pick-count { color: #777; margin-left: 8px; font-weight: normal; }
-#pick-list .pick-file { display: block; margin-left: 28px; }
 #notice-body { font-size: 14px; line-height: 1.9; white-space: pre-wrap; word-break: auto-phrase; }  /* 文節の途中で改行しない(Chrome・Edge 119〜。2026-11-24) */
 .status-box { background: #fff; border-radius: 10px; padding: 20px 28px; display: flex; align-items: center; gap: 14px; }
 .spinner { width: 22px; height: 22px; border: 3px solid #ddd; border-top-color: #1a73e8; border-radius: 50%; animation: spin 1s linear infinite; }
@@ -166,7 +134,6 @@ table.kl input.note-in { width: 160px; font-size: 13px; padding: 2px 4px; }
   .side-icon { display: none; }
   table.kl { min-width: 0; }
 }
-.big-btn .btn-sub { display: block; font-size: 12px; font-weight: normal; }
 #repick-row { text-align: right; margin-top: -8px; }
 .link-btn { background: none; border: none; color: #8ab4f8; text-decoration: underline; cursor: pointer; font-size: 12px; }
 

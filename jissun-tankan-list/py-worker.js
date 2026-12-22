@@ -8,15 +8,15 @@ function ensure(m) {
     pyP = (async () => {
       const tick = k => postMessage({ type: 'tick', id: m.id, r: k / (m.files.length + 3) });
       tick(0);
+      const src = m.files.map(n => fetch('py/' + n + '?v=' + m.ver).then(r => { if (!r.ok) throw new Error(n + ' を読み込めませんでした'); return r.text(); }));
+      src.forEach(p => p.catch(() => {}));
       importScripts(m.url);
       tick(1);
       const py = await loadPyodide();
       tick(2);
       py.FS.mkdir('/tk'); py.FS.mkdir('/tdf');
       for (const [k, n] of m.files.entries()) {
-        const r = await fetch('py/' + n + '?v=' + m.ver);
-        if (!r.ok) throw new Error(n + ' を読み込めませんでした');
-        py.FS.writeFile('/tk/' + n, await r.text());
+        py.FS.writeFile('/tk/' + n, await src[k]);
         tick(3 + k);
       }
       await py.runPythonAsync("import sys, json\nsys.path.insert(0, '/tk')\nimport tankan_core");
