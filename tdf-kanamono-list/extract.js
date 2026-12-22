@@ -3843,15 +3843,29 @@
       };
       var RE_PL3 = /^PL-([0-9.]+)x([0-9.]+)x([0-9.]+)$/;
       elevLabels.forEach(function (lb) {
+        // BT の下線の右の符号(lb.btH)は、符号ではなく BT の表記の位置で図を決める(2026-12-22 ユーザー指摘「OBBY148,149 は 58M-1 製品の金物」、桜島 3B-29:
+        // 表記 BT-250x300x9x16 は -1 の図の中、線の右の端の上の符号は -1・-2 の図の境目より 81 右に書かれ、-2 に入っていた)
+        var btAt = lb.btH ? { x: lb.sx, y: lb.sy } : lb;
         var fg = figOf(lb);
         if (fg) { if (fg.v !== v) return; } else
-        if ((!inView(v, lb) && !((lb.xbox || lb.kanaFig) && views.length === 1)) || (named && amb && named.used.has(lb))) return;
+        if ((!inView(v, btAt) && !((lb.xbox || lb.kanaFig) && views.length === 1)) || (named && amb && named.used.has(lb))) return;
         var c = lb.cnt;
         if (lb.xbox) { var dn = detailCount(lb); if (dn >= 2) c = dn * bhBoth(); }
         var m3 = RE_PL3.exec(lb.size);
         // BT の下線の右の符号(lb.btH): 図の中の✕の箱(高さ = BT のせい、またはせい − フランジ厚。±2)の数(2026-12-16、桜島 3B-07: BT-250 の箱 149x244 が A・B 断面の2か所)
         if (lb.btH && views.xBoxes) {
-          var nbt = views.xBoxes.filter(function (b) { return inView(v, b) && lb.btH.some(function (hh) { return Math.abs(b.h - hh) < 2; }); }).length;
+          // 同じ高さの箱に当てはまる BT の種類が図の中に2つ以上あれば、箱に一番近い BT の表記の種類が同じものだけ数える(2026-12-22、桜島 3B-29 の 3Sb58M-1:
+          // 高さ 234 の箱が DK1〈幅 464.5。そばに BT-250x300x9x16〉と DK2〈幅 1176.5。そばに BT-250x300x12x16〉の2つで、9x16 の OBBY148・149 を2と数えていた)
+          var btOf = function (u) { var q = /^BT-([0-9.]+)x[0-9.]+x[0-9.]+x([0-9.]+)$/.exec(u.text); return q ? [parseFloat(q[1]), parseFloat(q[1]) - parseFloat(q[2])] : null; };
+          var btSrc = T.find(function (u) { return Math.abs(u.x - lb.sx) < 1 && Math.abs(u.y - lb.sy) < 1; });
+          var btTs = T.filter(function (u) { return btOf(u) && inView(v, u); });
+          var nbt = views.xBoxes.filter(function (b) {
+            if (!inView(v, b) || !lb.btH.some(function (hh) { return Math.abs(b.h - hh) < 2; })) return false;
+            var cs = btTs.filter(function (u) { return btOf(u).some(function (hh) { return Math.abs(b.h - hh) < 2; }); });
+            if (!btSrc || cs.every(function (u) { return u.text === btSrc.text; })) return true;
+            var nr = cs.slice().sort(function (p, q) { return Math.hypot(p.x - b.x, p.y - b.y) - Math.hypot(q.x - b.x, q.y - b.y); })[0];
+            return nr.text === btSrc.text;
+          }).length;
           if (nbt >= 1) c = nbt;
         }
         if (m3 && c === 1 && !lb.xbox) { var sg3 = flangeSegs(lb.sx, lb.sy, parseFloat(m3[2])); if (sg3 && sg3.n >= 2) c = sg3.n; }
