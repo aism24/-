@@ -629,6 +629,10 @@ async function importItems(items) {
   render();
   if (infos.length) await notice('断面図だけの図面', infos.join('\n'));
   // 除外することもある金物(サヤ管)を図面から拾えたときは「抽出しました」と出す(2026-11-20 ユーザー指示)。拾えた図面と拾えなかった図面が混ざるときは「一部の図面で」
+  await importNotices(excluded, included, errors, warns);
+}
+// 取り込みの最後のお知らせ(通常の取り込みと次の加工予定で共通。2026-12-21)
+async function importNotices(excluded, included, errors, warns) {
   const msg = [];
   const exOnly = Array.from(excluded).filter(x => !included.has(x)), both = Array.from(excluded).filter(x => included.has(x));
   // 文言(2026-11-21 ユーザー指示「サヤ管は金物リストに入れました/吊りピース・ネット受けピースは対象外のため入れていません」)
@@ -964,7 +968,7 @@ async function startPlan() {
   document.body.classList.add('app-started'); state.started = true;
   moveManualButtonToHeader();
   $('koji-label').textContent = `鳥取工場 / 次の加工予定(${PLAN.rows.length}件)`;
-  apiPostQuiet({ action: 'start', koji: '次の加工予定', factory: '鳥取' });
+  apiPostQuiet({ action: 'start', koji: '加工予定', factory: '鳥取' });   // 次の加工予定の工事名は「加工予定」で記録する(2026-12-21 ユーザー指示)
   const kojis = [...new Set(PLAN.rows.map(r => r.kojiNo || r.abbr))];
   kojis.forEach(k => { if (/^\d{2}-\d{2}$/.test(k)) ordersFor(k); });   // 注文書は先に読み始める
   renderServer();
@@ -1075,6 +1079,7 @@ function guessPart(zuban, columnDrawing) {
 const partRank = part => { const i = PLAN_PARTS.indexOf(part); return i < 0 ? PLAN_PARTS.length : i; };
 const kojiKeyOf = r => r.kojiNo || r.abbr || '工事番号なし';
 const cmpText = (a, b) => a < b ? -1 : a > b ? 1 : 0;
+const gs0 = groups => [...new Set([...groups.values()].flatMap(g => g.tdfs))];   // 予定で使った TDF
 async function runPlan(plan) {
   const sv = state.server, root = state.root;
   if (!sv || !root) return;
@@ -1088,7 +1093,10 @@ async function runPlan(plan) {
     else if (!files.has(r.segs.join('/'))) files.set(r.segs.join('/'), { segs: r.segs });
   });
   const list = [...files.values()], total = list.length || 1;
+  // 通常の取り込みと同じお知らせ・確認をする(2026-12-21 ユーザー指示「次の加工予定の読み方を、通常の取り込みに揃える」)
+  const excluded = new Set(), included = new Set(), warns = [], infos = [];
   dirCache = new Map();
+  await startTdfLoading();
   try {
     // 1. TDF を読み取り、すぐに長さを頼んでおく(2026-12-21。Python が裏で長さを読む間に、次の TDF を読み取る)
     for (const [i, f] of list.entries()) {
@@ -1098,20 +1106,40 @@ async function runPlan(plan) {
         const file = await (await fileAt(root, f.segs)).getFile();
         const buf = await file.arrayBuffer();
         let res = KanamonoExtract.extract(buf, file.name);
+        f.dir = [sv.path.replace(/[\\/]+$/, '')].concat(f.segs.slice(0, -1)).join('\\');
+        if (res.sectionOnly) {
+          // 断面図だけの図面: 通常の取り込みと同じく、元の図面を同じフォルダ → 上のフォルダの順に探して、一緒に読む
+          const pz = res.parentZuban || KanamonoExtract.parentZubanOf(res.zuban || (zubanOf(file.name) || {}).zuban || '');
+          let found = null;
+          try { found = pz ? await findParent(f.segs.slice(0, -1), pz) : null; } catch (e) { found = null; }
+          if (!found) { f.err = `断面図だけの図面です。元の図面(${pz || '図番不明'})が見つかりません`; continue; }
+          const pbuf = await found.file.arrayBuffer();
+          res = KanamonoExtract.extract(pbuf, found.file.name, [buf]);
+          infos.push(`${file.name}(断面図だけの図面)の元の図面 ${found.file.name} をサーバーで見つけ、一緒に読みました`);
+          f.kids = [file.name]; f.fileName = found.file.name; f.dir = found.path; f.res = res; f.buf = pbuf; f.len = prefetchLengths(pbuf, found.file.name, res);
+          continue;
+        }
         // 同じフォルダに断面図だけの図面(図番 + A など)があれば付けて読む(2026-12-09)
         const kz = res.zuban || (zubanOf(file.name) || {}).zuban;
-        const kids = kz && !res.sectionOnly ? await kidsInDir(f.segs.slice(0, -1), kz, []) : [];
+        const kids = kz ? await kidsInDir(f.segs.slice(0, -1), kz, []) : [];
         if (kids.length) { res = KanamonoExtract.extract(buf, file.name, kids.map(k => k.buf)); f.kids = kids.map(k => k.name); }
         f.fileName = file.name; f.res = res; f.buf = buf; f.len = prefetchLengths(buf, file.name, res);
-        f.dir = [sv.path.replace(/[\\/]+$/, '')].concat(f.segs.slice(0, -1)).join('\\');
       } catch (e) { f.err = 'TDFを開けませんでした'; }
     }
+    await holdTdfLoading();   // 「TDFを読み込んでいます…」は最低1秒出してから長さへ
     // 2. 長さを tdf-master-web と同じ方法で読んだものに置き換える
     for (const [i, f] of list.entries()) {
       if (!f.res) continue;
       const step = (r, msg) => busy(`${msg}\n${i + 1}/${total}枚目 ${f.fileName}`, 0.5 + 0.5 * (i + r) / total);
-      try { await applyMasterLengths(f.buf, f.fileName, f.res, step, f.len); } catch (e) { f.lenErr = e.message; }   // 長さは図面の寸法から読んだもの(最後にお知らせ)
+      try { await applyMasterLengths(f.buf, f.fileName, f.res, step, f.len); }
+      catch (e) { warns.push(`${f.fileName}: 長さを tdf-master-web と同じ方法で読めませんでした(${e.message})。図面の寸法から読んだ長さを使います`); }
       delete f.buf; delete f.len;
+      // 製品が無い図面は使わない(通常の取り込みと同じ。tdf-master-web の読み方でも探したうえで)
+      if (!f.res.products.length) { f.err = '製品(「製品名 符号 N台」の行)が見つかりませんでした'; f.res = null; continue; }
+      // 図面の工事番号が予定の工事番号と違うとき(通常の取り込みは選んだ工事と比べる)
+      const nos = [...new Set(rows.filter(r => r.segs && r.segs.join('/') === f.segs.join('/') && /^\d{2}-\d{2}$/.test(r.kojiNo || '')).map(r => r.kojiNo))];
+      if (f.res.kojiNo && nos.length && !nos.includes(f.res.kojiNo)) warns.push(`${f.fileName}: 図面内の工事番号が相違(図番 ${f.res.zuban || '不明'}: 図面 ${f.res.kojiNo}・予定の工事 ${nos.join('・')})`);
+      f.res.warnings.forEach(w => warns.push(`${f.fileName}: ${w}`));
     }
   } finally { idle(); dirCache = null; }
   rows.forEach(r => { const f = r.segs && files.get(r.segs.join('/')); r.partEff = r.part || guessPart(r.zuban, !!(f && f.res && f.res.columnDrawing)); });
@@ -1132,6 +1160,7 @@ async function runPlan(plan) {
       items: p.items.map(it => Object.assign({ size: it.size, name: it.name, n: it.n * qty, note: it.note }, it.bh ? { bh: true } : {}, it.tOpts ? { tOpts: it.tOpts.slice() } : {})), src: p, f });
     if (!g.tdfs.includes(f)) g.tdfs.push(f);
   });
+  gs0(groups).forEach(f => { f.res.excluded.forEach(x => excluded.add(x)); (f.res.included || []).forEach(x => included.add(x)); });   // サヤ管などは使った図面の分
   // 並び: 工事 → 柱 → 大梁 → 小梁 → その他 → 製品番号順(1枚目の一覧の行も同じ)
   rows.sort((a, b) => cmpText(kojiKeyOf(a), kojiKeyOf(b)) || partRank(a.partEff) - partRank(b.partEff) || KanamonoExtract.cmpNat(nk(a.mark), nk(b.mark)));
   const gs = [...groups.keys()].sort(cmpText).map(k => groups.get(k));
@@ -1149,7 +1178,7 @@ async function runPlan(plan) {
   const minOrd = t => Math.min(...t.res.products.map(p => p.ord));
   state.tdfs.sort((a, b) => minOrd(a) - minOrd(b));
   render();
-  if (!groups.size) { await notice('金物リストを作れませんでした', rows.map(r => `${r.abbr} ${r.mark}: ${r.status}`).join('\n')); return; }
+  if (!groups.size) { await notice('金物リストを作れませんでした', rows.map(r => `${r.abbr} ${r.mark}: ${r.status}`).join('\n')); await importNotices(excluded, included, [], warns); return; }
   // 注文書(工事ごと。startPlan で読み始めている)が届いてから Excel を作る
   await Promise.all(gs.map(g => ordersFor(g.head.kojiNo)));
   gs.forEach(g => { g.orders = ordersOf(g.head.kojiNo); g.products.forEach(x => { setOrderThick(x.items, (g.orders || {}).marks); markBh(x.items, (g.orders || {}).marks); }); });
@@ -1159,9 +1188,8 @@ async function runPlan(plan) {
   await downloadPlanExcel(state.planCtx, gs);
   const miss = rows.filter(r => !/^作成/.test(r.status));
   if (miss.length) await notice('金物リストに入れなかった製品', miss.map(r => `${r.abbr} ${r.mark}(${r.zuban || '図番なし'}): ${r.status}`).join('\n') + '\n\n「次の加工予定」のシートには載せています。');
-  // 長さを tdf-master-web と同じ方法で読めなかった TDF(通常の取り込みと同じお知らせ。2026-12-21)
-  const lenNg = list.filter(f => f.lenErr && f.res);
-  if (lenNg.length) await notice('取り込めなかったTDF・確認が必要なこと', lenNg.map(f => `${f.fileName}: 長さを tdf-master-web と同じ方法で読めませんでした(${f.lenErr})。図面の寸法から読んだ長さを使います`).join('\n'));
+  if (infos.length) await notice('断面図だけの図面', infos.join('\n'));
+  await importNotices(excluded, included, [], warns);
 }
 
 // 次の加工予定のExcel(シート１=一覧、シート２以降=工事ごと)を作ってダウンロードする
@@ -1172,7 +1200,7 @@ async function downloadPlanExcel(ctx, groups) {
     await loadExcelJS();
     const { wb, layouts } = KanamonoExcel.buildPlan(window.ExcelJS, ctx.rows, groups);
     saveXlsx(await wb.xlsx.writeBuffer(), `次の加工予定_金物リスト_${stamp(new Date())}.xlsx`); saved = true;
-    layouts.forEach(l => apiPostQuiet({ action: 'download', koji: l.sheet, factory: '鳥取', rows: KanamonoExcel.toValues(l.layout) }));
+    layouts.forEach(l => apiPostQuiet({ action: 'download', koji: '加工予定', factory: '鳥取', rows: KanamonoExcel.toValues(l.layout) }));
   } catch (e) { toast('Excelを作れませんでした: ' + e.message, 'error'); }
   finally { idle(); }
   if (saved) await linkNotice();
