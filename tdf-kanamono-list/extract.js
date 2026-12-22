@@ -1319,6 +1319,41 @@
       var c2 = cands(-300, 450, m); if (c2.length < 2) c2 = cands(-400, 450, m);
       push2(c2, m, bt);
     });
+    // 立面図の BT の✕の箱のすぐ横に、符号が縦に2つ並ぶもの(2026-12-22、桜島 3B-34 の 3Sb582-6: 右端の表記は「BT-250x300x9x9」「BT-250x300x12x12」の2段で、
+    // 符号は表記から離れた箱の横〈OBBY152・153 は 199x238 の箱の左、OBBY158・159 は 174.5x241 の箱の右〉。前は拾っていなかった):
+    // 箱の高さが せい − フランジ厚(±0.6)に合う BT が図面に1種類だけなら、その BT のウェブ・フランジ各1枚
+    (function () {
+      var bts = {};
+      T.forEach(function (u) { var m = /^BT-([0-9.]+)x[0-9.]+x([0-9.]+)x([0-9.]+)$/.exec(u.text); if (m) (bts[u.text] = bts[u.text] || { m: m, ts: [] }).ts.push(u); });
+      if (!Object.keys(bts).length) return;
+      var dg = L.filter(function (l) { return Math.abs(l[2] - l[0]) > 20 && Math.abs(l[3] - l[1]) > 20; }), boxes = [];
+      dg.forEach(function (a, i) {
+        var w = Math.abs(a[2] - a[0]), h = Math.abs(a[3] - a[1]), x = (a[0] + a[2]) / 2, y = (a[1] + a[3]) / 2;
+        var ks = Object.keys(bts).filter(function (k) { return Math.abs(parseFloat(bts[k].m[1]) - parseFloat(bts[k].m[3]) - h) < 0.6; });
+        if (ks.length !== 1) return;
+        if (dg.some(function (c, j) { return j > i && Math.abs((c[0] + c[2]) / 2 - x) < 1 && Math.abs((c[1] + c[3]) / 2 - y) < 1 && Math.abs(Math.abs(c[2] - c[0]) - w) < 1 && Math.abs(Math.abs(c[3] - c[1]) - h) < 1 &&
+          (a[2] - a[0]) * (a[3] - a[1]) * (c[2] - c[0]) * (c[3] - c[1]) < 0; })) boxes.push({ x0: x - w / 2, x1: x + w / 2, y0: y - h / 2, y1: y + h / 2, bt: bts[ks[0]] });
+      });
+      if (!boxes.length) return;
+      var free = T.filter(function (u) { return u.tb && /^GEN$/.test(P.layers[u.lay - 1] || '') && RE_MARK.test(u.text) && !RE_NOT_MARK.test(u.text) && !RE_SECKEY.test(u.text) && !RE_PLATE.test(u.text) &&
+        !labels.some(function (lb) { return lb.mark === u.text && Math.abs(lb.x - u.x) < 1 && Math.abs(lb.y - u.y) < 1; }); });
+      // 符号の文字の箱と✕の箱の横のすき間(縦は文字の中ほどが箱の高さの中。上下50まで)
+      var gapOf = function (u, b) {
+        var q = tbBox(u), my = tbMid(u).y; if (my < b.y0 - 50 || my > b.y1 + 50) return 1e9;
+        return Math.max(b.x0 - q.x1, q.x0 - b.x1);
+      };
+      var got = boxes.map(function (b) {
+        return free.filter(function (u) { var g = gapOf(u, b); return g > -1 && g < 700 && boxes.every(function (c) { return c === b || gapOf(u, c) > g; }); });
+      });
+      boxes.forEach(function (b, i) {
+        var ms = got[i]; if (ms.length !== 2 || Math.abs(ms[0].x - ms[1].x) > 30 || Math.abs(ms[0].y - ms[1].y) > 250 || ms[0].text === ms[1].text) return;
+        var m = b.bt.m, src = b.bt.ts.slice().sort(function (p, q) { return Math.hypot(p.x - b.x0, p.y - b.y0) - Math.hypot(q.x - b.x0, q.y - b.y0); })[0];
+        ms.forEach(function (u) {
+          labels.push({ size: m[2] === m[3] ? 'PL-' + m[2] : 'PL-' + m[2] + '/' + m[3], cnt: 1, mark: u.text, x: u.x, y: u.y, sx: src.x, sy: src.y, mekki: false });
+          if (m[2] !== m[3]) btOpts[u.text] = [parseFloat(m[2]), parseFloat(m[3])];
+        });
+      });
+    })();
     // 引出線が2本以上に分かれて2枚の板を指す表記の下に、符号が2つ縦に並ぶもの(2026-12-10、桜島 3G-01 W・X断面「PL-12x75」→ OGALR52・OGALR51K):
     // 組になった符号のすぐ下(200以内・横60以内)の組になっていない符号も、同じ表記の板1枚
     labels.slice().forEach(function (lb) {
