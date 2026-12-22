@@ -59,10 +59,15 @@ header .header-logo { width: 36px; height: 36px; object-fit: contain; flex-shrin
 .start-btn:disabled { background: #bbb; color: #555; cursor: not-allowed; }
 #start-cancel-btn { display: none; margin-top: 12px; }
 body.app-started #start-cancel-btn { display: inline-block; }
+/* 開始画面が出ている間は、上の「← アプリ一覧へ」が後ろに隠れて押せないため、ここにも置く */
+#start-launcher { display: inline-block; margin-top: 16px; padding: 7px 16px; border-radius: 999px; background: #8f0c2b; color: #fff; font-size: 13px; font-weight: bold; text-decoration: none; }
+#start-launcher:hover { filter: brightness(1.2); }
+#start-launcher:focus-visible { outline: 3px solid #1a73e8; outline-offset: 2px; }
 main { flex: 1; display: flex; flex-direction: column; gap: 14px; padding: 16px 20px 40px; }
 #import-bar { display: flex; gap: 12px; width: 0; min-width: 100%; }
 #server-btns { display: contents; }
 #import-bar .big-btn { flex: 1 1 0; min-width: 0; padding: 12px 6px; font-size: 14px; }
+#import-bar .big-btn.server { flex: 0 0 auto; padding: 8px 14px; white-space: nowrap; } /* ①は文字に合わせた幅。残りの幅は②③で分ける */
 .big-btn.server { border-style: solid; background: #eaf2fe; }
 .big-btn.server.selected { background: #1a73e8; color: #fff; border-color: #1a73e8; }
 #server-btns.busy .big-btn.server { cursor: progress; }
