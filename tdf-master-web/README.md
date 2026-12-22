@@ -1,11 +1,11 @@
-# 最新図(tdf)で情報抽出＆チェック：GAS × GitHub Pages 分離構成
+# 最新図(tdf)で情報抽出＆チェック：GAS × Vercel 分離構成
 
 実寸法師(.tdf)の鉄骨図面ファイルから製品マスタ情報(図番・製品マーク・設計符号・サイズ・
 本数・長さ・重量・左継手・右継手)を抽出し、Excelダウンロードとスプレッド
 シート記録までを行うWebアプリです。種別(普通梁/斜め梁)・製品段はPython側の抽出結果には
 含まれるが、画面表示・Excel出力には含めていない(ユーザー要望により2026-09-15に列を
 削除)。リポジトリ直下の他アプリ(`kozai-toriai/`、`hot-heart/`、
-`unso-check/`、`weld-heat-management/`、`taikai-unei/`)と同じ構成(**GitHub Pagesでフロント
+`unso-check/`、`weld-heat-management/`、`taikai-unei/`)と同じ構成(**Vercelでフロント
 エンド配信 + Google Apps ScriptでJSON API + スプレッドシートをデータストア**)を採用してい
 ます。
 
@@ -99,7 +99,8 @@ tdf-master-web/
 7. **このURLをClaudeとのチャットに貼り付けてください。** `app.js` の `GAS_API_URL` に反映して
    GitHubにpushします。
 8. コードを修正した場合は、この新規デプロイを編集し「新バージョン」として更新すればURLは
-   変わりません。
+   変わりません。`Code.gs` を変えたら `CODE_VERSION` も更新し、更新後に `/exec?action=ping` を開いて
+   返ってくる `version` が一致することを確認します。
 
 ### 注意点
 
@@ -112,13 +113,13 @@ tdf-master-web/
 
 ---
 
-## 3. フロントエンド(GitHub Pages)のセットアップ
+## 3. フロントエンド(Vercel)のセットアップ
 
 1. `tdf-master-web/app.js` の先頭にある `GAS_API_URL` を、手順2で取得したウェブアプリのURLに
    書き換えます。
 2. 変更をリポジトリにコミット・プッシュし、mainブランチに反映します。
-3. リポジトリの GitHub Pages が有効になっていれば(他アプリと同じ設定、`main`ブランチ
-   `/ (root)`)、数分後に `https://aism24.github.io/-/tdf-master-web/` で公開されます。
+3. 公開はVercel(Root Directory=`tdf-master-web`、Framework=Other)です。mainへのマージだけでは
+   本番に反映されず、デプロイの指示があったときに反映します(ルートの `CLAUDE.md` 3章)。
 
 ---
 

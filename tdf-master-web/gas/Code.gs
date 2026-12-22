@@ -6,7 +6,7 @@
  * SpreadsheetApp.getActiveSpreadsheet()で自分自身のスプレッドシートを参照するため、
  * SPREADSHEET_IDの設定は不要です。
  *
- * このアプリ本体(index.html / app.js、GitHub Pagesで配信)は、.tdfバイナリの解析処理
+ * このアプリ本体(index.html / app.js、Vercelで配信)は、.tdfバイナリの解析処理
  * そのものはPyodide(ブラウザ内Python実行)で完全にクライアントサイドで完結します。
  * GASが担うのは「記録シートへのログ追記」「重量表・工事番号一覧の読み書き」
  * 「利用ログ」という付随機能のみです。GAS側が不調でも、抽出・Excel出力といった
@@ -20,6 +20,9 @@
  *        アクセスできるユーザー: 「全員」(フロントエンドから匿名でアクセスするため必須)
  *   4. 発行された /exec で終わるURLを、app.js の GAS_API_URL に反映してpush。
  */
+
+// 貼り替え・デプロイの確認用。ping がこの値を返す。コードを変えたら更新する。
+const CODE_VERSION = "2026-12-22a";
 
 const SHEET_RECORD = "記録";
 const SHEET_SETTING = "設定";
@@ -199,6 +202,7 @@ function errRes_(message) { return jsonResponse_({ status: "error", message: mes
 function doGet(e) {
   try {
     const p = e.parameter;
+    if (p.action === "ping") return ok_({ pong: true, version: CODE_VERSION });
     if (p.action === "getWeightTable") return ok_(getWeightTable());
     if (p.action === "getKojiList") return ok_(getKojiList());
     if (p.action === "getServerPaths") return ok_(getServerPaths());
