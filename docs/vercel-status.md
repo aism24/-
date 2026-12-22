@@ -96,7 +96,7 @@ Vercelの状況確認のたびに、GitHubの容量も一緒に確認して報�
 
 **最新の確認**: 2026-11-25、`list_projects`(repoUrl=aism24/-)は0件(jissun-tankan-list の作成・解除の後)。
 
-**`vercel.json` の `git.deploymentEnabled=false` が無いフォルダ**(2026-10-19時点。2026-10-21に production-management・unso-check へ追加済み): pdf-diff-app(functionsの設定だけ)・tdf-master-web・jissun-master-jidokinyu・kozai-toriai・weld-heat-management。連携は0件なので今は自動デプロイされないが、これらのVercelプロジェクトを `aism24/-` に連携し直す前に、必ずそのフォルダへ置くこと(特に pdf-diff-app は1デプロイごとにFunctions Storageを消費する)。
+**`vercel.json` の `git.deploymentEnabled=false` が無いフォルダ**(2026-10-19時点。2026-10-21に production-management・unso-check、2026-12-22に tdf-master-web へ追加済み): pdf-diff-app(functionsの設定だけ)・jissun-master-jidokinyu・kozai-toriai・weld-heat-management。連携は0件なので今は自動デプロイされないが、これらのVercelプロジェクトを `aism24/-` に連携し直す前に、必ずそのフォルダへ置くこと(特に pdf-diff-app は1デプロイごとにFunctions Storageを消費する)。
 
 ### 連携・デプロイの経緯(履歴)
 - 2026-09-24: ユーザーが全プロジェクトの連携を解除(0件確認)。PR #306(関数を`api/diff.py`1本に統合・scipy除去)を本番デプロイ(1件のみ、3モードとも正解値一致を本番APIで確認)し、再解除して0件を確認。
@@ -385,3 +385,4 @@ Previewデプロイが発生する)
 - 2026-12-22 11:38 JST: tdf-kanamono-list を、ユーザーの「デプロイして引き継ぎ書を更新して保存して」で main=8b560f9(#2101 桜島 3B-29: BT の表記が下線から浮いた書き方の符号 OBBY148・149〈PL-9/16、注文書で PL-16・PL-9〉、LGS下地の箱を列から外れたものも数える〈3Sb58M-2 7→9〉。extract.js?v=20261222f)を create_deployment(dpl_9fx4pTzVSmZNtNjhb1nuWn7LahRp、READY)。直前に main の取り出しで回帰 205図面・画面6場面 全件一致。本番の index.html が extract.js?v=20261222f を返し、本番の index.html・extract.js・app.js が main と SHA1 一致。直近24時間のデプロイはデプロイ前10回・今回1回(計11回)。Git連携は0件のまま。
 - 2026-12-22 14:00 JST: tdf-kanamono-list を、ユーザーの「デプロイして引き継ぎ書を更新して保存して」で main=c179a03(#2105 桜島 3B-30・3B-31 の確認、#2108 know-how)を create_deployment(dpl_9X82CDku1LN8VhJD7fYLxcJ21sqD、READY)。直前に回帰207図面・画面の通しテスト 全件一致。本番の index.html が extract.js?v=20261222j を返し、index.html・extract.js・app.js が main と SHA1 一致。直近24時間のデプロイはデプロイ前9回(今回で10回)。
 - 2026-12-22 14:37 JST: tdf-kanamono-list を、ユーザーの「デプロイして引き継ぎ書を更新して保存して」で main=82a02aa(#2110 桜島 3B-33 の OBRY94 2→1、#2111 3B-31 の OBRY28 6→5)を create_deployment(dpl_FN1LvgxkYRNsjV4cFnbhSeMtCx85、READY)。直前に回帰208図面・画面の通しテスト 全件一致。本番の index.html が extract.js?v=20261222l を返し、index.html・extract.js・app.js が main と SHA1 一致。直近24時間のデプロイはデプロイ前10回(今回で11回)。
+- 2026-12-22 15:10 JST: -tdf-master-web を、ユーザーの「デプロイして引き継ぎ書を更新して保存して」で main=79c69ba(#2114 抽出と起動の高速化・コードの整理・帳票チェックの誤表示・二度押し・図番リンクの「#」「%」)を create_deployment(dpl_4Vd1d3zCvjLkswS3mRfsiChPd2yy、READY)。test-tdf 209図面×梁・柱=418通りで抽出の差0。正解Excel全件の回帰確認はクラウドでは未実施。本番の index.html・app.js・check.js・style.css・input-append.js が main と一致。GAS はバージョン8(CODE_VERSION 2026-12-22a、ping で確認)。直近24時間のデプロイは今回を含め11回。Git連携は0件のまま。
