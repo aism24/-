@@ -11,7 +11,9 @@
   var LOCATE_SIDE = 2000;   // 場所を探すための全体画像の長辺(px)
   var READ_DPI = 300;       // 読み取り用の切り出し画像の解像度
   var CORNER_SIDE = 2000;   // 右下(図面番号欄のあたり)だけを拡大して図面番号の位置を探すときの、その画像の横幅(px)
-  var MAX_CALLS_PER_MIN = 12;   // Geminiの無料枠は1分あたりの呼び出し回数に上限がある(429)ので、それを超えないよう間隔をあける
+  // Geminiの無料枠は1分あたりの呼び出し回数に上限がある(429)ので、それを超えないよう間隔をあける。上限はキー(プロジェクト)ごとなので、GASが応答で返すキーの数(keys)を掛ける。
+  // 返さない旧GAS(20261106a 以前)では従来どおり1分12回
+  var CALLS_PER_KEY = 12, CALLS_MAX = 48;
   var TABLE_TRIES = 2;          // 製品表の読み取りで製品名が一致しなかったとき、同じ画像を読む回数の上限(最初の1回を含む)
   var RETRY_429 = 3;            // 429が返ったときの再試行の回数(そのつど少し待つ)
   var HALF_SIDE = 2400;     // 製品表を見落としたとき、上下に分けて探し直す画像の横幅(px)
@@ -82,8 +84,8 @@
   // 1. 文字の中心から上下にいちばん近い、ほぼ全幅に渡る横線 → セルの上端・下端
   // 2. 上端〜下端のほぼ全高に渡る縦線 → 列の区切り。opt.idx があれば、上の罫線をたどって見つけた表の端から数えて idx 番目と次の区切りを左右の端にする
   //    (無ければ、文字の中心を挟む2本)
-  function cellFromLines(canvas, tbl, cb, opt) {
-    var w = canvas.width, h = canvas.height, d = canvas.getContext('2d').getImageData(0, 0, w, h).data;
+  function cellFromLines(canvas, tbl, cb, opt, pixels) {   // pixels(省略可): 取り出し済みの canvas 全体の画素
+    var w = canvas.width, h = canvas.height, d = pixels || canvas.getContext('2d').getImageData(0, 0, w, h).data;
     function dark(x, y) { x = clamp(Math.round(x), 0, w - 1); y = clamp(Math.round(y), 0, h - 1); var i = (y * w + x) * 4; return (d[i] + d[i + 1] + d[i + 2]) / 3 < 170; }
     var xc = (cb.x0 + cb.x1) / 2, yc = (cb.y0 + cb.y1) / 2, tw = tbl.x1 - tbl.x0, T = null, B = null;
     function hFrac(y, xa, xb) { var n = 0, t = 0, x; for (x = xa; x <= xb; x += 2) { t++; if (dark(x, y - 1) || dark(x, y) || dark(x, y + 1)) n++; } return t ? n / t : 0; }
@@ -174,7 +176,7 @@
     }
     var xc = (cb.x0 + cb.x1) / 2, yc = (cb.y0 + cb.y1) / 2;
     // 1. 従来の方法で見つけたセルが製品表の行の中にあれば、その行を使う
-    var c0 = cellFromLines(canvas, tbl, cb, opt);
+    var c0 = cellFromLines(canvas, tbl, cb, opt, d);
     if (c0.snapped) {
       var r0 = rowAt(Math.round(c0.y0), Math.round(c0.y1), (c0.x0 + c0.x1) / 2);
       if (r0) return chooseCol(r0, xc);
@@ -261,7 +263,7 @@
       var ord = it.slice().sort(function (p, q) { return (p.y0 + p.y1) - (q.y0 + q.y1); }), c = ord.map(function (b) { return (b.y0 + b.y1) / 2; });
       var dif = function (a) { var r = []; for (var k = 1; k < a.length; k++) r.push(a[k] - a[k - 1]); return r; };
       var spb = m > 1 ? med(dif(bc)) : 20, spp = n > 2 ? med(dif(c)) : spb, sc = spp > 0 ? spb / spp : 1;
-      var cs = null, O = Math.round(h * 0.3), bestO = 0, bestS = sc, bestC = Infinity, j, i2, o, CAP = 3 * spb;   // 外れの上限は3行分(遠い行ほど外れを大きく数える)
+      var O = Math.round(h * 0.3), bestO = 0, bestS = sc, bestC = Infinity, j, i2, o, CAP = 3 * spb;   // 外れの上限は3行分(遠い行ほど外れを大きく数える)
       // 幅の食い違いの重み。Gemini の語の幅は実際の文字の幅と一定の比になるので、その比(中央値どうし)でそろえてから比べる。文字数が1つ違えば約1割の差になる
       var iws = ord.map(function (b) { return Math.max(1, b.x1 - b.x0); }), kx = med(bw.filter(function (v) { return v > 0; })) / Math.max(1, med(iws));
       var wc = iws.map(function (iw) { var ew = kx * iw; return bw.map(function (v) { return 2 * spb * Math.min(1, Math.abs(v - ew) / ew); }); });
@@ -278,7 +280,7 @@
           if (prev[m] < bestC) { bestC = prev[m]; bestO = o; bestS = scs; }
         }
       }
-      cs = c.map(function (v) { return v * bestS; });
+      var cs = c.map(function (v) { return v * bestS; });
       // 対応を取り出す
       var dp = [], a2, b2;
       for (a2 = 0; a2 <= n; a2++) { dp.push(new Float64Array(m + 1)); if (a2) dp[a2][0] = Infinity; }
@@ -297,26 +299,35 @@
     return changed;
   }
 
+  // 図番 → その図番の製品名の一覧(byZ)、製品名 → それが登録されている図番の一覧(byName)。どちらも比較用にそろえた形で引く。同じマスタなら使い回す
+  var indexCache = new WeakMap();
+  function masterIndex(links) {
+    var ix = indexCache.get(links);
+    if (ix) return ix;
+    ix = { byZ: {}, byName: {} };
+    Object.keys(links).forEach(function (k) {
+      var p = k.split('\t'), z = fold(p[0]), fn = fold(p[1]);
+      (ix.byZ[z] = ix.byZ[z] || []).push({ zuban: p[0], name: p[1], f: fn, v: links[k] });
+      (ix.byName[fn] = ix.byName[fn] || []).push(p[0]);
+    });
+    indexCache.set(links, ix);
+    return ix;
+  }
+
   // links: { "図番\t製品名": url | [url,...] } / ask(kind, base64Jpeg) → Promise<{ok, data|error}> / opts.mapUri(url): PDFに入れるリンク先の変換(省略可) / opts.onProgress(済ページ数, 全ページ数): 進捗(省略可)
   async function linkDrawing(pdfjsLib, PDFLib, data, links, ask, opts) {
     var mapUri = (opts && opts.mapUri) || function (u) { return u; };
     var doc = await pdfjsLib.getDocument({ data: new Uint8Array(data.slice(0)) }).promise;
     var out = await PDFLib.PDFDocument.load(data, { ignoreEncryption: true });
     var stats = { pages: doc.numPages, linked: 0, dup: 0, ng: 0, partial: [] };
-    // 図番 → その図番の製品名の一覧(比較用にそろえた形)
-    var byZ = {}, byName = {};   // byName: 製品名(比較用の形) → その製品名が登録されている図番の一覧
-    Object.keys(links).forEach(function (k) {
-      var p = k.split('\t'), z = fold(p[0]), fn = fold(p[1]);
-      (byZ[z] = byZ[z] || []).push({ zuban: p[0], name: p[1], f: fn, v: links[k] });
-      (byName[fn] = byName[fn] || []).push(p[0]);
-    });
+    var ix = masterIndex(links), byZ = ix.byZ, byName = ix.byName, perMin = CALLS_PER_KEY;
     var sent = [];   // 直近1分に送った時刻
     async function throttle() {   // 1分あたりの回数を超えないよう、空くまで待つ
       for (;;) {
         var now = Date.now();
         sent = sent.filter(function (t) { return now - t < 60000; });
-        if (sent.length < MAX_CALLS_PER_MIN) { sent.push(now); return; }
-        await sleep(60000 - (now - sent[0]) + 200);
+        if (sent.length < perMin) { sent.push(now); return; }
+        await sleep(60000 - (now - sent[sent.length - perMin]) + 200);
       }
     }
     async function call(kind, r, keep) {   // keep=true: 送ったあとも画像を使い続けるので手放さない
@@ -325,6 +336,7 @@
       for (var attempt = 0; ; attempt++) {
         await throttle();
         var res = await ask(kind, img);
+        if (res && res.keys > 1) perMin = Math.min(CALLS_MAX, CALLS_PER_KEY * res.keys);
         if (res && res.ok) return res.data;
         var msg = (res && res.error) || '読み取りに失敗しました';
         if (attempt < RETRY_429 && /429|quota/i.test(msg)) { await sleep(8000 * (attempt + 1)); continue; }   // 上限に当たったときは待って再試行
@@ -706,7 +718,7 @@
       stats.partial.sort(function (a, b) { return a.page - b.page; });
       await markNumberCells(numCands);
     } finally { doc.destroy(); }   // pdf.js のworker・ページ資源を解放
-    return { bytes: await out.save(), stats: stats };
+    return { bytes: stats.linked ? await out.save() : null, stats: stats };   // リンク0件ならダウンロードしないので、出力PDFは作らない
   }
 
   var api = { linkDrawing: linkDrawing };

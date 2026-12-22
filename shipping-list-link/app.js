@@ -7,7 +7,11 @@
   var OPEN_BASE = 'https://shipping-list-link.vercel.app/open.html';
   var $ = function (id) { return document.getElementById(id); };
   var links = null, working = false, cur = null, refreshing = false;
-  pdfjsLib.GlobalWorkerOptions.workerSrc = 'vendor/pdf.worker.min.js?v=20261015a';
+  // PDF・Excelの部品(index.html の defer のスクリプト)は、マスタの表示を待たせないように後から読み込む。ファイルの処理は読み込みが終わるのを待ってから始める
+  var partsReady = new Promise(function (ok) { if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', ok); else ok(); }).then(function () {
+    pdfjsLib.GlobalWorkerOptions.workerSrc = 'vendor/pdf.worker.min.js?v=20261015a';
+  });
+  partsReady.catch(function () {});   // 読み込みの失敗は、ファイルを入れたときに表示する
 
   // 日時は日本時間の「10/7 06:55」形式で表示する
   var jst = new Intl.DateTimeFormat('ja-JP', { timeZone: 'Asia/Tokyo', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false });
@@ -129,7 +133,6 @@
     try {
       var j = null;
       try { j = await (await fetch(GAS_URL + '?action=rebuild', { cache: 'no-store' })).json(); } catch (e) { j = null; }
-      if (j && j.links) { msg.className = 'small warn'; msg.textContent = 'GAS側が未更新のため、再生成できません(管理者へ連絡してください)。'; return; }   // 旧GASは action=rebuild を知らず、リンク表そのものを返す
       if (!j || (j.ok === undefined)) j = await waitRebuilt(prev && prev.updated, startedAt);
       if (!j) { msg.className = 'small warn'; msg.textContent = '取得できませんでした。少し待ってからもう一度押してください。'; return; }
       if (j.rejected) {
@@ -187,7 +190,6 @@
     $('modal').className = '';
     $('msg').textContent = '';
     $('stage').classList.remove('busy');
-    inp.value = '';
     $('ngList').style.display = 'none'; $('mbox').classList.remove('wide');
   }
   $('modalOk').onclick = resetApp;
@@ -234,14 +236,7 @@
     return (await pdf.save()).buffer;
   }
   var MAX_PDF_PAGES = 20;
-  // PDFのページ数。読めないPDFは0を返し、これまでどおりの処理(エラー表示など)に任せる
-  async function pdfPages(buf) {
-    var d = null;
-    try { d = await pdfjsLib.getDocument({ data: new Uint8Array(buf.slice(0)) }).promise; return d.numPages; }
-    catch (e) { return 0; }
-    finally { if (d) d.destroy(); }
-  }
-  function mapOpt() { return LINK_MODE === 'web' ? { mapUri: function (u) { return ShippingCore.toOpenUrl(OPEN_BASE, u); } } : null; }
+  function mapOpt() { return LINK_MODE === 'web' ? { mapUri: function (u) { return ShippingCore.toOpenUrl(OPEN_BASE, u); } } : {}; }
   async function handle(file) {
     if (!file || modalOpen || working) return;
     if (/\.xls$/i.test(file.name)) { $('msg').textContent = '古い形式(.xls)は未対応です。Excelで「.xlsx」として保存し直してください。'; return; }
@@ -250,25 +245,26 @@
     $('msg').textContent = ''; $('stage').classList.add('busy');
     busy(true, 'ファイルを処理中…');   // ダウンロードが終わるまで、画面を操作できないポップアップを出す
     try {
+      await partsReady;
       var isXlsx = /\.xls[xm]$/i.test(file.name), isImg = !isXlsx && isImage(file);
       var buf = isImg ? await imageToPdf(file) : await file.arrayBuffer();
       // PDFは20ページまで(2026-11-05〜)。21ページ以上は時間がかかるので、解析せず(保存・記録もしない)分割を案内する
-      if (!isXlsx && !isImg && await pdfPages(buf) > MAX_PDF_PAGES) {
-        $('msg').textContent = '';
+      var po = mapOpt();
+      po.maxPages = MAX_PDF_PAGES;
+      var r = isXlsx ? await ShippingXlsx.linkXlsx(JSZip, buf, links, po) : await ShippingCore.linkPdf(pdfjsLib, PDFLib, buf, links, po);
+      if (r.tooMany) {
         popup(['２０枚を超えたPDFは、時間がかかる為分割してください'], false, null, '');
         return;
       }
-      var r = isXlsx ? await ShippingXlsx.linkXlsx(JSZip, buf, links, mapOpt()) : await ShippingCore.linkPdf(pdfjsLib, PDFLib, buf, links, mapOpt());
       // 詳細図(図番・製品名が線で描かれたCAD図面。寸法などの文字データだけ入っていることもある): 文字データでリンクが1つも付かなかったときは、画像として読み取る。
       // NGがあっても読む(2026-11-13〜。図面の注記「WA2-1G-05A図へ移動」などの文字が図番としてNGになり、画像読み取りに進まずリンク0件で終わっていたため)
       if (!isXlsx && GAS_URL && r.stats.linked === 0) {
-        var po = mapOpt() || {}, pt = '図面を画像として読み取り中…';
+        var pt = '図面を画像として読み取り中…';
         busy(true, pt, 0);
         po.onProgress = function (done, total) { busy(true, pt + '\n' + done + '/' + total + 'ページ', done / (total + 1)); };
         r = await ShippingDrawing.linkDrawing(pdfjsLib, PDFLib, buf, links, askGas, po);
       }
       var s = r.stats;
-      $('msg').textContent = '';
       if (s.linked > 0) {
         var base = file.name.replace(isImg ? /\.(jpe?g|png|heic|heif)$/i : /\.(pdf|xls[xm])$/i, '');
         var a = document.createElement('a');

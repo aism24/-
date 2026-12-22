@@ -5,7 +5,7 @@
  *            ?action=rebuild は前回の再生成後に更新されたExcelだけを読み直す(他は「Excelごとの抜き出し結果」を流用)。毎朝は全件読み直す
  *            / 版の確認(?action=ping → {ok, version})
  *  - doPost: 取り込んだ元PDF・Excelを PENDING_FOLDER_ID へ保存し、スプレッドシート「記録」の2行目に日時/枚数(Excelはシート数)/URL/リンク付与/NGを挿入(最新が上)。作成から KEEP_DAYS 日超は trashOldFiles(毎日3時。setupTrash で作る)でゴミ箱へ
- *            / {action:'ocr', kind, image}: 詳細図PDFの切り出し画像、または手書き・スキャンの一覧表(kind=list。読む前の向きの確認は kind=orient4、旧は orient)をGeminiで読む(モデル名は「情報」シートのB列。APIキーは見出し「APIキー」の表を上から1キー1日400回ずつ。表が無ければB列のAPIKEYを1日400回まで)。?action=ocrcheck で設定の確認
+ *            / {action:'ocr', kind, image}: 詳細図PDFの切り出し画像、または手書き・スキャンの一覧表(kind=list。読む前の向きの確認は kind=orient4、旧は orient)をGeminiで読む(モデル名は「情報」シートのB列。APIキーは見出し「APIキー」の表を順番に、1キー1日400回まで。表が無ければB列のAPIKEYを1日400回まで)。?action=ocrcheck で設定の確認
  *
  * 【初回セットアップ】 ①このコードを貼り付け ②setupDaily を1回実行(権限を承認) ③buildMaster を1回実行
  *  ④デプロイ → ウェブアプリ(実行ユーザー=自分 / アクセス=全員)→ URLを app.js の GAS_URL に設定
@@ -18,7 +18,7 @@ var SHEET_ID = '19l9P9C15wQ0jIcjIc_czZCiyDbnesQbq-Q88ttndMfs';
 var SHEET_NAME = '記録';
 var LINKS_FILE_NAME = '_リンク表.json';
 var STORE_FILE_NAME = '_リンク表_Excel別.json'; // Excelごとの抜き出し結果(ボタンの再生成で、変更の無いExcelを読み直さないため)
-var CODE_VERSION = '20261106a';                // コードを変えたら更新する(?action=ping で確認)
+var CODE_VERSION = '20261222a';                // コードを変えたら更新する(?action=ping で確認)
 var COL_ZUBAN = 'F', COL_NAME = 'G'; // 図番列 / 製品名(製品マーク)列
 
 /* ===== 純粋関数(GAS API非依存・Nodeでテスト可能) ===== */
@@ -223,7 +223,6 @@ function expandLinks_(c) {
   return links;
 }
 function compactMaster_(m) {
-  if (m.d) return m;
   var c = compactLinks_(m.links);
   return { updated: m.updated, sources: m.sources, d: c.d, links: c.links };
 }
@@ -253,28 +252,33 @@ function loadLinksJson_() {
   if (hit) return hit;
   var folder = DriveApp.getFolderById(SAVE_FOLDER_ID), ex = folder.getFilesByName(LINKS_FILE_NAME);
   if (!ex.hasNext()) { buildMaster(); ex = folder.getFilesByName(LINKS_FILE_NAME); }
-  var file = ex.next(), json = file.getBlob().getDataAsString('UTF-8');
-  if (json.indexOf('"d":[') < 0) { json = JSON.stringify(compactMaster_(JSON.parse(json))); file.setContent(json); }   // 従来形式のファイルは、最初の1回だけ圧縮形式に変換して保存し直す
+  var json = ex.next().getBlob().getDataAsString('UTF-8');
   cachePut_(json);
   return json;
 }
 function json_(o) { return ContentService.createTextOutput(typeof o === 'string' ? o : JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON); }
 
 var REBUILD_MIN_INTERVAL_MS = 60000; // 手動の再生成は1分以内に続けて実行しない
+var REBUILD_MAX_MS = 390000;         // 再生成中の印(rebuildingAt)の有効時間。GASの実行時間の上限(6分)で途中終了しても、これを過ぎれば次を実行できる
 
-/** 画面の「最新のリンク付きマスタを取得」ボタン用。連打は1分で制限し、同時に走らないようロックする */
+/** 画面の「最新のリンク付きマスタを取得」ボタン用。連打は1分で制限し、同時に走らないようにする。
+ *  スクリプトのロックは画像読み取り(キーの回数)・記録と共通なので、再生成の間(約30秒)は持ち続けず、「再生成中」の印を付ける間だけ持つ */
 function rebuildNow_() {
   var props = PropertiesService.getScriptProperties(), meta = JSON.parse(props.getProperty('meta') || 'null');
   var last = Number(props.getProperty('lastRebuildAt') || 0);
   if (Date.now() - last < REBUILD_MIN_INTERVAL_MS && meta) return { ok: true, throttled: true, updated: meta.updated, count: meta.count, excelModified: meta.excelModified };
   var lock = LockService.getScriptLock();
-  if (!lock.tryLock(1000)) return { ok: true, busy: true };
+  if (!lock.tryLock(5000)) return { ok: true, busy: true };
+  try {
+    if (Date.now() - Number(props.getProperty('rebuildingAt') || 0) < REBUILD_MAX_MS) return { ok: true, busy: true };
+    props.setProperty('rebuildingAt', String(Date.now()));
+  } finally { lock.releaseLock(); }
   try {
     // マスタExcelに変更がなければ(名前+更新日時が前回の再生成時と同じ)、約30秒かかる再生成を省く
     if (meta && meta.sig && signature_(masterFiles_()) === meta.sig) return { ok: true, unchanged: true, updated: meta.updated, count: meta.count, excelModified: meta.excelModified };
     props.setProperty('lastRebuildAt', String(Date.now()));
     return build_(false, true);   // 前回の再生成後に更新されたExcelだけを読み直す
-  } finally { lock.releaseLock(); }
+  } finally { props.deleteProperty('rebuildingAt'); }
 }
 /** 軽い状態確認(Driveを読まない)。画面が再生成の完了を待つときに使う */
 function info_() {
@@ -297,7 +301,8 @@ function doGet(e) {
  * モデル名・APIKEYはスプレッドシート「情報」シート(A列=項目名、B列=値)から項目名で探して読む。空なら別モデルに切り替えずエラーにする。
  * 画面からは kind(locate/number/table)と画像だけを受け取り、プロンプトはここで固定する(任意の質問に使われないように)。 */
 var OCR_DAILY_LIMIT = 400;   // 1キーあたりの1日(日本時間)の呼び出し上限(誰でも呼べるdoPostの乱用でGeminiの無料枠を使い切られないように)
-// APIキーの切り替え(2026-11-06、ユーザー指示): 情報シートの見出し「APIキー」(左隣「名前」)の下のキーを上から使い、1キー1日400回で次のキーへ。全部使い切ったら「本日の上限に達しました」。
+// APIキーの切り替え(2026-11-06、ユーザー指示): 情報シートの見出し「APIキー」(左隣「名前」)の下のキーを使う。1キー1日400回まで。
+// 2026-12-22〜 上から使い切るのをやめ、今日の回数がいちばん少ないキーから順番に使う(1分あたりの上限もキーごとなので、画面が1分に呼べる回数を増やせる)。全部使い切ったら「本日の上限に達しました」。
 // キーは別々のGoogle Cloudプロジェクトで作ったもの(Geminiの上限はキーではなくプロジェクトごと)。回数はスクリプトプロパティ OCR_USE_PREFIX+日付 に {キーのSHA-256先頭16文字: 回数}(キーの値は置かない)。
 // Googleが429で1日の上限(本文に PerDay)を返したキーは、その日は使い切りにする。1分あたりの429は、その回だけ次のキーで読み直す(全部429なら、そのエラーを返す=画面が待って再試行)。
 var OCR_USE_PREFIX = 'ocrkeys_';
@@ -391,14 +396,14 @@ function ocrCheck_() {
   try {
     var st = ocrSettings_();
     geminiCall_(st, [{ text: '{"ok":true} をそのままJSONで返してください。' }], { type: 'OBJECT', properties: { ok: { type: 'BOOLEAN' } } });
-    return { ok: true, model: st.model };
+    return { ok: true, model: st.model, keys: st.keys.length };
   } catch (err) { return { ok: false, error: String(err) }; }
 }
 function keyId_(key) {
   return Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, key, Utilities.Charset.UTF_8)
     .slice(0, 8).map(function (b) { return ('0' + (b & 255).toString(16)).slice(-2); }).join('');
 }
-/** 今日(日本時間)の回数表 {keyId: 回数} を、ロックの中で fn に渡して書き換え・保存する。前の日の表(旧方式の ocr_yyyyMMdd も)は消す。 */
+/** 今日(日本時間)の回数表 {keyId: 回数} を、ロックの中で fn に渡して書き換え・保存する。前の日の表は、その日の最初の1回で消す。 */
 function withKeyUse_(fn) {
   var lock = LockService.getScriptLock();
   lock.waitLock(20000);
@@ -406,21 +411,22 @@ function withKeyUse_(fn) {
     var props = PropertiesService.getScriptProperties(), name = OCR_USE_PREFIX + Utilities.formatDate(new Date(), 'Asia/Tokyo', 'yyyyMMdd'), use = {};
     try { use = JSON.parse(props.getProperty(name) || '{}') || {}; } catch (err) { use = {}; }
     var ret = fn(use);
+    var first = props.getProperty(name) === null;
     props.setProperty(name, JSON.stringify(use));
-    Object.keys(props.getProperties()).forEach(function (p) { if ((p.indexOf(OCR_USE_PREFIX) === 0 && p !== name) || /^ocr_\d{8}$/.test(p)) props.deleteProperty(p); });
+    if (first) Object.keys(props.getProperties()).forEach(function (p) { if (p.indexOf(OCR_USE_PREFIX) === 0 && p !== name) props.deleteProperty(p); });
     return ret;
   } finally { lock.releaseLock(); }
 }
-/** skip 以外で、今日400回に達していない一番上のキーを選び、回数を1つ進める。無ければ null。 */
+/** skip 以外で、今日400回に達していないキーのうち、今日の回数がいちばん少ないもの(同じなら上)を選び、回数を1つ進める。無ければ null。 */
 function takeKey_(keys, skip) {
   return withKeyUse_(function (use) {
-    for (var i = 0; i < keys.length; i++) {
-      var id = keyId_(keys[i].key);
-      if (skip[id] || (use[id] || 0) >= OCR_DAILY_LIMIT) continue;
-      use[id] = (use[id] || 0) + 1;
-      return { key: keys[i].key, id: id };
-    }
-    return null;
+    var best = null;
+    keys.forEach(function (k) {
+      var id = keyId_(k.key), n = use[id] || 0;
+      if (!skip[id] && n < OCR_DAILY_LIMIT && (!best || n < best.n)) best = { key: k.key, id: id, n: n };
+    });
+    if (best) use[best.id] = best.n + 1;
+    return best;
   });
 }
 /** キーを切り替えながら Gemini を呼ぶ。エラー文のキーの値は *** にする。 */
@@ -453,7 +459,8 @@ function ocrRead_(d) {
     var k = OCR_KINDS[d.kind];
     if (!k) throw new Error('kind が不正です');
     if (!d.image || String(d.image).length > 6000000) throw new Error('画像が無い、または大きすぎます');
-    return { ok: true, data: geminiRotate_(ocrSettings_(), [{ text: k.prompt }, { inline_data: { mime_type: 'image/jpeg', data: d.image } }], k.schema) };
+    var st = ocrSettings_();
+    return { ok: true, keys: st.keys.length, data: geminiRotate_(st, [{ text: k.prompt }, { inline_data: { mime_type: 'image/jpeg', data: d.image } }], k.schema) };
   } catch (err) { return { ok: false, error: String(err) }; }
 }
 
@@ -464,7 +471,6 @@ function doPost(e) {
   if (d0 && d0.action === 'ocr') return json_(ocrRead_(d0));   // 読み取りはロック不要(並列で呼ばれる)
   var lock = LockService.getScriptLock();
   try {
-    lock.waitLock(20000);
     var d = d0, now = new Date();
     var stamp = Utilities.formatDate(now, 'Asia/Tokyo', 'yyyyMMdd_HHmmss');
     var blob;
@@ -475,6 +481,7 @@ function doPost(e) {
       blob = Utilities.newBlob(Utilities.base64Decode(d.pdf), 'application/pdf', sanitizeName_(d.name) + '_' + stamp + '.pdf');
     }
     var file = DriveApp.getFolderById(PENDING_FOLDER_ID).createFile(blob);
+    lock.waitLock(20000);   // ロックは記録シートに書く間だけ(ファイルの保存中に、画像読み取りを待たせない)
     // 2行目に挿入(最新が常に2行目、古い記録ほど下へ)。列: 日時 / 枚数 / PDFのURL / リンク付与 / NG
     var sh = SpreadsheetApp.openById(SHEET_ID).getSheetByName(SHEET_NAME);
     sh.insertRowAfter(1);

@@ -36,8 +36,7 @@
   function norm(s) { return String(s).normalize('NFKC').replace(/\s+/g, ' ').trim(); }
   function shape(t) { return t.replace(/[0-9]/g, '9').replace(/[A-Z]/g, 'A').replace(/[a-z]/g, 'a'); }
 
-  function inRange(ref, rng) {
-    if (rng.indexOf(':') < 0) return false;
+  function inRange(ref, rng) {   // rng は「A1:B2」の形だけを渡す
     var pr = rng.split(':'), c = colIndex(ref), r = +/\d+/.exec(ref)[0], c0 = colIndex(pr[0]), c1 = colIndex(pr[1]), r0 = +/\d+/.exec(pr[0])[0], r1 = +/\d+/.exec(pr[1])[0];
     return c >= c0 && c <= c1 && r >= r0 && r <= r1;
   }
@@ -91,6 +90,21 @@
     return out;
   }
 
+  // マスタの索引。比較は全角半角・空白をそろえた形で行う(nidx: 「図番\t製品名」→ 値、zset/nset: 図番・製品名として存在する文字、shapes: 図番の「形」)。同じマスタなら使い回す
+  var indexCache = new WeakMap();
+  function masterIndex(links) {
+    var ix = indexCache.get(links);
+    if (ix) return ix;
+    ix = { nidx: {}, zset: {}, nset: {}, shapes: {} };
+    Object.keys(links).forEach(function (key) {
+      var p0 = key.split('\t'), z = norm(p0[0]), n = norm(p0[1]);
+      ix.nidx[z + '\t' + n] = links[key];
+      ix.zset[z] = 1; ix.nset[n] = 1; ix.shapes[shape(z)] = 1;
+    });
+    indexCache.set(links, ix);
+    return ix;
+  }
+
   // links: { "図番\t製品名": url | [url,...](重複) }
   // 戻り値 { bytes, stats:{ sheets, rows, linked, dup, ng, partial:[{page,zuban,name,reason}] } }
   async function linkXlsx(JSZip, data, links, opts) {
@@ -103,14 +117,7 @@
     while ((m = re.exec(relsXml))) { var ra = attrs(m[0]); if (ra.Id) rels[ra.Id] = ra.Target; }
     var sst = parseSharedStrings(await rd('xl/sharedStrings.xml'));
 
-    // マスタの索引。比較は全角半角・空白をそろえた形で行う(nidx: 「図番\t製品名」→ 値、zset/nset: 図番・製品名として存在する文字、shapes: 図番の「形」)
-    var nidx = {}, zset = {}, nset = {}, shapes = {};
-    Object.keys(links).forEach(function (key) {
-      var p0 = key.split('\t'), z = norm(p0[0]), n = norm(p0[1]);
-      nidx[z + '\t' + n] = links[key];
-      zset[z] = 1; nset[n] = 1; shapes[shape(z)] = 1;
-    });
-    var idx = { z: zset, n: nset };
+    var ix = masterIndex(links), nidx = ix.nidx, zset = ix.zset, shapes = ix.shapes, idx = { z: zset, n: ix.nset };
     function lookup(z, n) { return nidx[z + '\t' + n]; }
     function zubanLike(t) { return t.indexOf('-') >= 0 && shapes[shape(t)]; }
 
@@ -168,20 +175,20 @@
       var rangeRefs = existing.filter(function (e) { return e.a.ref && e.a.ref.indexOf(':') >= 0; }).map(function (e) { return e.a.ref; });   // 範囲リンクだけ(単一セルのリンクは inRange が常に false)
       readRows(xml, sst).forEach(function (row) {
         stats.rows++;
-        var pairs = pairRow(row.cells, idx, lookup), linkedHere = 0, loc = sa.name + '!' + row.row;
+        var pairs = pairRow(row.cells, idx, lookup), loc = sa.name + '!' + row.row;
         pairs.forEach(function (c) {
-          if (Array.isArray(c.v)) { stats.dup++; stats.partial.push({ page: loc, zuban: c.z.text, name: c.n.text, reason: '重複' }); return; }
+          if (Array.isArray(c.v)) { stats.dup++; stats.ng++; stats.partial.push({ page: loc, zuban: c.z.text, name: c.n.text, reason: '重複' }); return; }
           if (rangeRefs.some(function (rg) { return inRange(c.n.ref, rg); })) {
-            stats.partial.push({ page: loc, zuban: c.z.text, name: c.n.text, reason: '既存のリンク範囲内のため付けず' }); return;
+            stats.ng++; stats.partial.push({ page: loc, zuban: c.z.text, name: c.n.text, reason: '既存のリンク範囲内のため付けず' }); return;
           }
           adds.push({ ref: c.n.ref, uri: mapUri(c.v), s: c.n.s });
-          linkedHere++; stats.linked++;
+          stats.linked++;
         });
-        if (!linkedHere) {
+        if (!pairs.length) {
           var z = row.cells.filter(function (c) { return zubanLike(c.text); })[0];
           if (z) {
             stats.ng++;
-            if (!pairs.length) stats.partial.push({ page: loc, zuban: z.text, name: '', reason: zset[z.text] ? '製品名が不一致' : 'マスタに無い図番' });
+            stats.partial.push({ page: loc, zuban: z.text, name: '', reason: zset[z.text] ? '製品名が不一致' : 'マスタに無い図番' });
           }
         }
       });
@@ -198,13 +205,24 @@
         return '<c' + at2 + sl + '>';
       });
       // 同じセルの既存リンクを外す
-      existing.forEach(function (e) { if (addRef[e.a.ref]) xml = xml.replace(e.tag, ''); });
+      var oldIds = [];
+      existing.forEach(function (e) { if (addRef[e.a.ref]) { xml = xml.replace(e.tag, ''); if (e.a['r:id']) oldIds.push(e.a['r:id']); } });
       // リレーション(外部リンク)
       var rp = path.replace(/([^/]+)$/, '_rels/$1.rels'), rx = await rd(rp), n = 0, hl = '';
       if (!rx) rx = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"></Relationships>';
+      // 外したリンクのリレーションは、ほかで使われていなければ消す。残っているIDとは重ならない番号を付ける
+      // (2026-12-22〜。本アプリで出力したExcelをもう一度入れると rIdSL1… が重複し、不正なファイルになっていた)
+      var usedIds = {};
+      rx = rx.replace(/<Relationship\b[^>]*?(?:\/>|>\s*<\/Relationship>)/g, function (tag) {
+        var id = attrs(tag).Id;
+        if (oldIds.indexOf(id) >= 0 && xml.indexOf('"' + id + '"') < 0) return '';
+        usedIds[id] = 1;
+        return tag;
+      });
       var rl = '';
       adds.forEach(function (a) {
-        var id = 'rIdSL' + (++n);
+        var id;
+        do { id = 'rIdSL' + (++n); } while (usedIds[id]);
         rl += '<Relationship Id="' + id + '" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="' + encodeXml(a.uri) + '" TargetMode="External"/>';
         hl += '<hyperlink ref="' + a.ref + '" r:id="' + id + '"/>';
       });
