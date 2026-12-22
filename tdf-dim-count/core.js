@@ -127,13 +127,33 @@
         // 後方に印がない(ファイル末尾に近い)場合は、直前100バイト内の最後の印を使う(2026-10-14、TBの7020.2で確認)
         if (lay < 0) { for (var q = rs - 4; q >= rs - 100 && q >= 0; q--) { if (isTag(u8, q)) { lay = u8[q + 2]; break; } } }
         var rec = { text: tx, layer: lay, id: dv.getUint32(rs + 48, true),
-          x: dv.getFloat64(rs + 4, true), y: dv.getFloat64(rs + 12, true) };
+          x: dv.getFloat64(rs + 4, true), y: dv.getFloat64(rs + 12, true),
+          h: dv.getFloat64(rs + 20, true), w: dv.getFloat64(rs + 28, true), rot: dv.getFloat64(rs + 36, true),
+          // 基準の位置(記録の11バイト前。その前の1バイトが 1=文字・5=寸法の文字のときだけ)
+          anchor: rs >= 12 && (u8[rs - 12] === 1 || u8[rs - 12] === 5) ? u8[rs - 11] : -1 };
         if (tx !== null) { texts.push(rec); if (!(rec.id in bodyById)) bodyById[rec.id] = tx; } else cands.push(rec);
       }
     }
     // 参照(文字列なし)は、同じid_fieldを持つ本体の文字列を引き継ぐ
     cands.forEach(function (r) { if (r.id in bodyById) { r.text = bodyById[r.id]; texts.push(r); } });
+    texts.forEach(setCenter);
     return { layers: layers, texts: texts, lines: lines };
+  }
+
+  // 文字の実際の箱の中央 cx・cy(2026-12-22)。実寸法師は文字の基準の位置を9つから選べ、記録の x・y はその基準の位置。
+  // 基準の種類 anchor: 横 = (値>>4)&3 で 0左・1中央・2右、縦 = 値>>6 で 0下・1中・2上(それ以外・読めないときは左下)。
+  // 文字の幅 = 2 × 文字幅の値(記録の +28)× 文字数(値がおかしいときだけ 高さ×0.7×文字数)。回転も入れる。
+  // tdf-master-web/scripts/tdf_binary.py の _set_box と同じ計算(中央だけ使う)
+  function setCenter(r) {
+    var a = r.anchor;
+    var ok = a >= 0 && (a & 15) === 0 && ((a >> 4) & 3) < 3 && (a >> 6) < 3;
+    var hx = ok ? (a >> 4) & 3 : 0, vy = ok ? a >> 6 : 0;
+    var n = Array.from(r.text || '').length;
+    var h = isFinite(r.h) ? r.h : 0, rot = isFinite(r.rot) ? r.rot : 0;
+    var width = r.w > 0 && r.w < 2 * h ? 2 * r.w * n : h * 0.7 * n;
+    var u = (1 - hx) * width / 2, v = (1 - vy) * h / 2;   // 基準の位置から箱の中央まで(文字の向きで)
+    r.cx = r.x + u * Math.cos(rot) - v * Math.sin(rot);
+    r.cy = r.y + u * Math.sin(rot) + v * Math.cos(rot);
   }
 
   var NUM = /^[0-9]+(\.[0-9]+)?$/;
@@ -223,7 +243,8 @@
     });
     function nearest(a, list) {
       var best = -1, bd = Infinity;
-      list.forEach(function (b, k) { var d = Math.hypot(b.x - a.x, b.y - a.y); if (d < bd) { bd = d; best = k; } });
+      // 寸法の数字と製品名は、文字の箱の中央どうしの距離で組にする(2026-12-22 から。以前は記録の座標 = 基準の位置)
+      list.forEach(function (b, k) { var d = Math.hypot(b.cx - a.cx, b.cy - a.cy); if (d < bd) { bd = d; best = k; } });
       return best;
     }
     var nameToDim = names.map(function (m) { return nearest(m, dims); });
