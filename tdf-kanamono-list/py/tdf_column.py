@@ -488,7 +488,7 @@ def _outline_pairs(by_x, widths: list[float], min_body: float = MIN_BODY):
     pairs = []
     for w in widths:
         for i, x1 in enumerate(xs):
-            for x2 in xs[i + 1:]:
+            for x2 in xs[bisect.bisect_left(xs, x1 + w - WIDTH_TOL - 1e-6, i + 1):]:
                 if x2 - x1 > w + WIDTH_TOL:
                     break
                 if abs(x2 - x1 - w) <= WIDTH_TOL:
@@ -582,9 +582,14 @@ def _is_chain(ln) -> bool:
 
 def _solid_at(tdf: tb.TdfData, y: float, xa: float, xb: float) -> bool:
     """高さ y に、xa〜xb を覆う実線(一点鎖線でない直線か、折れ線の辺)があるか。"""
-    if any(abs((ln.y1 + ln.y2) / 2 - y) <= VERT_TOL and abs(ln.y1 - ln.y2) <= VERT_TOL
-           and min(ln.x1, ln.x2) <= xa and max(ln.x1, ln.x2) >= xb and not _is_chain(ln)
-           for ln in tdf.lines):
+    got = tdf.__dict__.get("_solid_hlines")
+    if got is None:
+        recs = sorted(((ln.y1 + ln.y2) / 2, min(ln.x1, ln.x2), max(ln.x1, ln.x2))
+                      for ln in tdf.lines if abs(ln.y1 - ln.y2) <= VERT_TOL and not _is_chain(ln))
+        got = tdf._solid_hlines = ([r[0] for r in recs], recs)
+    ys, recs = got
+    near = recs[bisect.bisect_left(ys, y - VERT_TOL - 1e-6):bisect.bisect_right(ys, y + VERT_TOL + 1e-6)]
+    if any(a <= xa and b >= xb and abs(yy - y) <= VERT_TOL for yy, a, b in near):
         return True
     for _off, pts in getattr(tdf, "polylines", []):
         for (ax, ay), (bx, by) in zip(pts, pts[1:]):
@@ -1196,12 +1201,15 @@ def _stub_top_y(by_x, x1: float, x2: float, hi: float):
     その縦線の上端のY。無ければ None。"""
     cx, half = (x1 + x2) / 2, (x2 - x1) / 2
 
+    # 柱の上端から上へ伸びる縦線だけを先に集める
+    from_end = [(k, [b for a, b in ivs if abs(a - hi) <= 2.0 and b - a > STUB_MIN]) for k, ivs in by_x.items()]
+    from_end = [(k, bs) for k, bs in from_end if bs]
+
     def tops_from_end(x):
-        return [b for k, ivs in by_x.items() if abs(k - x) <= WIDTH_TOL
-                for a, b in ivs if abs(a - hi) <= 2.0 and b - a > STUB_MIN]
+        return [b for k, bs in from_end if abs(k - x) <= WIDTH_TOL for b in bs]
 
     tops = []
-    for k in by_x:
+    for k in (by_x if from_end else ()):
         d = k - cx
         if not (1.0 < d < half - WIDTH_TOL):
             continue
@@ -1446,6 +1454,7 @@ def extract_column(tdf: tb.TdfData, filename: str | None = None) -> list[dict]:
     measured = {}
     out = []
     leaders = None
+    leader_bodies = {}  # (サイズ, 短い部材か) → _bodies の結果。同じサイズを何度も調べ直さない
     plates = _plate_thicknesses(tdf)
 
     def leader_size(row):
@@ -1466,8 +1475,10 @@ def extract_column(tdf: tb.TdfData, filename: str | None = None) -> list[dict]:
                 widths = _widths_from_size(sz)
                 if not widths:
                     continue
-                kw = {"min_body": widths[0]} if short else {}
-                for b in _bodies(tdf, widths, by_x, body_caps, _flange_thickness(sz), **kw):
+                if (sz, short) not in leader_bodies:
+                    kw = {"min_body": widths[0]} if short else {}
+                    leader_bodies[(sz, short)] = _bodies(tdf, widths, by_x, body_caps, _flange_thickness(sz), **kw)
+                for b in leader_bodies[(sz, short)]:
                     if multi and unit.get(_owner_row(b, rows)) != unit[id(row)]:
                         continue
                     # 先端は外形線か、その内側の板厚の線(外形線から8: D1M1P-04 の D1M1P340-2)

@@ -30,6 +30,7 @@ tdfファイルはオフセットベースの可変長レコード形式。本�
 """
 from __future__ import annotations
 
+import functools
 import math
 import re
 import struct
@@ -44,6 +45,7 @@ _SIZE_ARC_CENTER = -2147483600  # 0x80000030 = 48
 _SIZE_ARC_ANGLE = -2147483616   # 0x80000020 = 32
 _PAT_LINE = struct.pack("<i", _SIZE_LINE)
 _PAT_ARC_CENTER = struct.pack("<i", _SIZE_ARC_CENTER)
+_LINE_STRUCT = struct.Struct("<2i12x4d")
 _PAT_VAL16 = struct.pack("<i", 16)
 
 DAI_PATTERN = re.compile(r"^[0-9]+台$")
@@ -57,8 +59,6 @@ _COORD_LIMIT = 10_000_000
 
 @dataclass
 class TextRecord:
-    idx: int
-    rec_start: int
     x: float
     y: float
     h: float
@@ -78,7 +78,7 @@ class LineRecord:
     x2: float
     y2: float
 
-    @property
+    @functools.cached_property
     def length(self) -> float:
         return math.hypot(self.x2 - self.x1, self.y2 - self.y1)
 
@@ -94,8 +94,6 @@ class ArcRecord:
 
 @dataclass
 class TdfData:
-    path: str
-    raw: bytes
     texts: list[TextRecord] = field(default_factory=list)
     lines: list[LineRecord] = field(default_factory=list)
     arcs: list[ArcRecord] = field(default_factory=list)
@@ -121,10 +119,10 @@ def _find_all_text_markers(data: bytes) -> list[int]:
     """「00 N (2*N) 00」(N は 1〜MAX_N)の位置を小さい順に返す。
     以前は N ごとにファイル全体を探していた(63回)。1回の正規表現の走査で、重なりも含めて
     同じ位置を同じ順番で返す(2026-11-16)。"""
-    return [m.start() for m in _TEXT_MARKER_RE.finditer(data)]
+    return [i for i in (m.start() for m in _TEXT_MARKER_RE.finditer(data)) if data[i + 2] == 2 * data[i + 1]]
 
 
-_TEXT_MARKER_RE = re.compile(b"(?=\x00(?:" + b"|".join(re.escape(bytes((n, n * 2))) for n in range(1, MAX_N + 1)) + b")\x00)")
+_TEXT_MARKER_RE = re.compile(rb"\x00(?=[\x01-\x3f][\x02-\x7e]\x00)")
 
 
 def _parse_texts(data: bytes) -> list[TextRecord]:
@@ -155,21 +153,17 @@ def _parse_texts(data: bytes) -> list[TextRecord]:
                     text = None
 
         anchor = data[rec_start - 11] if rec_start >= 12 and data[rec_start - 12] in (1, 5) else -1
-        records.append(TextRecord(idx, rec_start, x, y, h, w, rot, id_field, text, anchor))
+        records.append(TextRecord(x, y, h, w, rot, id_field, text, anchor))
     return records
 
 
 def _parse_lines(data: bytes) -> list[LineRecord]:
     lines = []
     for i in _occurrences(data, _PAT_LINE, len(data) - 56):
-        val = struct.unpack_from("<i", data, i + 4)[0]
+        val, ref0, x1, y1, x2, y2 = _LINE_STRUCT.unpack_from(data, i + 4)
         if val == 1:
-            try:
-                ref0 = struct.unpack_from("<i", data, i + 8)[0]
-                x1, y1, x2, y2 = struct.unpack_from("<4d", data, i + 24)
-            except struct.error:
-                continue
-            if all(v == v and abs(v) < _COORD_LIMIT for v in (x1, y1, x2, y2)):
+            if (-_COORD_LIMIT < x1 < _COORD_LIMIT and -_COORD_LIMIT < y1 < _COORD_LIMIT
+                    and -_COORD_LIMIT < x2 < _COORD_LIMIT and -_COORD_LIMIT < y2 < _COORD_LIMIT):
                 lines.append(LineRecord(i, ref0, x1, y1, x2, y2))
     return lines
 
@@ -266,7 +260,7 @@ def load(path: str) -> TdfData:
             body_text_by_id.setdefault(r.id_field, r.text)
 
     tdf = TdfData(
-        path=path, raw=raw, texts=texts, lines=lines, arcs=arcs, polylines=polylines,
+        texts=texts, lines=lines, arcs=arcs, polylines=polylines,
         body_text_by_id=body_text_by_id,
     )
     for r in texts:
