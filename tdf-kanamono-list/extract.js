@@ -1049,11 +1049,11 @@
       if (!T.some(function (u) { return RE_MARK.test(u.text) && !RE_NOT_MARK.test(u.text) && Math.abs(t.y - u.y) < 400 && Math.abs(u.x - t.x) < 600; })) return;
       t.text = m[1]; t.pre = '止水PL';
     });
-    // 「塞ぎPL-6(曲げ)」も板の表記として読み、備考を 塞ぎPL にする(2026-12-22、桜島 3B-25 の B断面 OBZY52K・H断面 OBZY53K・OBZY54K。止水PL と同じ扱い)
+    // 「塞ぎPL-6(曲げ)」も板の表記として読み、備考を 塞ぎPL(曲げ) にする(2026-12-22、桜島 3B-25 の B断面 OBZY52K・H断面 OBZY53K・OBZY54K。止水PL と同じ扱い)
     T.forEach(function (t) {
-      var m = /^塞ぎ(PL-[0-9.]+(?:x[0-9.]+)*)(?:\(曲げ\))?$/.exec(t.text); if (!m) return;
+      var m = /^塞ぎ(PL-[0-9.]+(?:x[0-9.]+)*)(\(曲げ\))?$/.exec(t.text); if (!m) return;
       if (!T.some(function (u) { return RE_MARK.test(u.text) && !RE_NOT_MARK.test(u.text) && Math.abs(t.y - u.y) < 400 && Math.abs(u.x - t.x) < 600; })) return;
-      t.text = m[1]; t.pre = '塞ぎPL';
+      t.text = m[1]; t.pre = '塞ぎPL' + (m[2] || '');   // 備考は「塞ぎPL(曲げ)」(2026-12-22 ユーザー回答)
     });
     var titles = sectionTitles(T);
     titles.forEach(function (s) { s.lines = L; s.texts = T; });   // 断面の図の範囲(sectionArea)用
@@ -6017,6 +6017,10 @@
         var xs = {};
         L.forEach(function (l) { if (Math.abs(l[0] - l[2]) < 0.5 && Math.abs(Math.max(l[1], l[3]) - ty) < 1 && l[0] > x0 + 1 && l[0] < x1 - 1) xs[Math.round(l[0])] = 1; });
         var n = Object.keys(xs).length; if (!n) return;
+        // 同じ図に「FB-6x75(L=150)」(板厚・幅・長さが同じ)と書かれていれば、FB のサイズ・長さで出す(2026-12-22 ユーザー回答「FB-6x75(L=150)と書かれてる。こちらにして」)
+        var pm = /^PL-([0-9.]+)x([0-9.]+)x([0-9.]+)$/.exec(t.text);
+        var fb = pm && T.find(function (u) { var q = /^FB-([0-9.]+)x([0-9.]+)\(L=([0-9.]+)\)$/.exec(u.text); return q && q[1] === pm[1] && q[2] === pm[2] && q[3] === pm[3] && inView(v, u); });
+        if (fb) { delete items[t.text + '|']; items['FB-' + pm[1] + 'x' + pm[2] + '|' + parseFloat(pm[3])] = { size: 'FB-' + pm[1] + 'x' + pm[2], name: parseFloat(pm[3]), n: n, notes: [nt.text] }; return; }
         items[t.text + '|'].n = n; items[t.text + '|'].notes = [nt.text];
       });
       // 「止水PL-6」の板の名前(止水PL)を備考に(2026-12-16、桜島 3B-02 イ断面の OBZY49)
