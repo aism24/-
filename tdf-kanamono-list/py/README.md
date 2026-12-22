@@ -12,3 +12,4 @@
 - 2026-12-07: tdf-master-web の #1848(柱モード: 表の外の同じ高さの文字を製品の行に使わない・柱の上に立つ細い部材と中心線の組を上の細い部分にしない。26-19 K3Ab-1C)に合わせて写し直した(変わったのは tdf_column.py。PY_VER=20261207e)。
 - 2026-12-22: tdf-master-web の #2080(文字の位置を「基準の位置」から求めた実際の文字の箱で測る。tdf_binary.py の _set_box・same_row・same_col ほか、resolve_rot を削除)に合わせて写し直した(5ファイルとも。PY_VER=20261222a)。test-tdf の金物リスト202図面で、金物リストが使うモード(梁=tdf_app、柱=tdf_column)の製品マーク・長さ・サイズ・本数・設計符号は写す前と全件同じ。
 - 2026-12-22: tdf-master-web の #2093(#2080 の回帰〈正解Excel 14行〉の修正)に合わせて写し直した(変わったのは tdf_binary.py・tdf_master_extractor.py。PY_VER=20261222b)。test-tdf の金物リスト204図面で、金物リストが使うモード(梁=tdf_app、柱=tdf_column)の製品マーク・長さ・サイズ・本数・設計符号は写す前と全件同じ(柱の図面 EA2-1C-02・EB1-0C-04 を梁モードで読んだ長さだけ変わるが、金物リストでは使わない)。
+- 2026-12-22: tdf-master-web の #2114(抽出の高速化と、使われない引数・項目の整理)に合わせて写し直した(変わったのは tdf_binary.py・tdf_app.py・tdf_column.py・tdf_master_extractor.py。PY_VER=20261222c)。test-tdf の212図面 × 梁・柱 = 424通りで、抽出結果は写す前と全件同じ。計算時間の合計は 38秒→21秒。
