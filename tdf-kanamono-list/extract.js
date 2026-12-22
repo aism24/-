@@ -1275,6 +1275,9 @@
     T.forEach(function (bt) {
       var m = /^BT-([0-9.]+)x[0-9.]+x([0-9.]+)x([0-9.]+)$/.exec(bt.text); if (!m) return;
       var h = hlines.filter(function (q) { return Math.abs(q.y - bt.y) < 3 && Math.abs(q.x0 - bt.x) < 5 && q.x1 - q.x0 > 500; })[0];
+      // 表記が下線から少し浮いて書かれたもの(2026-12-22、桜島 3B-29 の 3Sb58M-1: 「デッキ受け / BT-250x300x9x16」の下線は表記の書き始めの 6 左・10 下から右へ伸び、
+      // 左の端で矢印の引出線につながる。線の右の端の上に OBBY148・OBBY149 = 注文書でフランジ PL-16・ウェブ PL-9): 今までの線が無いときだけ
+      if (!h) h = hlines.filter(function (q) { return bt.y - q.y > 0 && bt.y - q.y < 12 && Math.abs(q.x0 - bt.x) < 10 && q.x1 - q.x0 > 500; })[0];
       if (!h) return;
       var cands = function (lo, hi) { return T.filter(function (u) { return RE_MARK.test(u.text) && !RE_NOT_MARK.test(u.text) && !RE_SECKEY.test(u.text) && u.y - h.y > lo && u.y - h.y < hi && u.x > h.x0 && u.x < h.x1 + 500 &&
         !labels.some(function (lb) { return lb.mark === u.text && Math.abs(lb.x - u.x) < 1 && Math.abs(lb.y - u.y) < 1; }); }); };
@@ -4672,7 +4675,8 @@
               vs.forEach(function (a) { if (used.has(a)) return; var b = pairOf(a, tight); if (b) { used.add(a); used.add(b); prs.push(a); } });
               // 同じ高さに3組以上並ぶ列があれば、その列の組だけ(2026-11-27、26-14 N2G-05: 長さ250のリブPL-9 の線を C-100 250 と数えていた)
               var byY = {}; prs.forEach(function (a) { var k = Math.round(a.y0); byY[k] = (byY[k] || 0) + 1; });
-              var rowK = Object.keys(byY).filter(function (k) { return byY[k] >= 3; });
+              // LGS下地のレイヤだけで数えるときは、列から外れた組(小梁の取付けの左右に付く箱)も数える(2026-12-22 ユーザー確認「LGS下地は9本」、桜島 3B-29 の 3Sb58M-2: 平面図の LGS下地の箱 9つ〈列の6つ + F断面の上下2つ + 横向き1つ〉を、列の6つ + 横向き1つ = 7 と数えていた)
+              var rowK = lgsLay && shape.charAt(0) === '[' ? [] : Object.keys(byY).filter(function (k) { return byY[k] >= 3; });
               cnt = rowK.length ? prs.filter(function (a) { return rowK.indexOf(String(Math.round(a.y0))) >= 0; }).length : prs.length;
               // LGS下地のレイヤで数えるときは、同じ列(縦の組の高さの範囲)に向きを90度変えて横向きに描かれた同じ長さの材(同じ x に横線2本以上)も1本ずつ足す
               // (2026-12-17、桜島 3B-10: 平面図の [-75x40x5x7 は 40x80 の箱が9つと、A断面〈2530〉の梁に沿う向きの 80x40 の箱が1つ = 10)
