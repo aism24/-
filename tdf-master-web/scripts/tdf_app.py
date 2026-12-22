@@ -604,8 +604,8 @@ def _below_dim(tdf, group, tf):
         v = float(s)
         if not any(abs(v - L) <= (tf or 0) + 1e-9 for L in lens):
             continue
-        q = rec.x * ux + rec.y * uy
-        o = -rec.x * uy + rec.y * ux
+        q = rec.cx * ux + rec.cy * uy  # 文字の箱の中央(2026-12-22 から。以前は記録の座標)
+        o = -rec.cx * uy + rec.cy * ux
         if not (lo <= q <= hi and o < bottom):
             continue
         if best is None or o > best[0]:
@@ -713,10 +713,12 @@ def _dim_sums(tdf):
         s = (tdf.resolve_text(rec) or "").strip().replace(",", "")
         if not _NUMERIC_TEXT.match(s):
             continue
-        rot = tdf.resolve_rot(rec) or 0.0
+        # 同じ線 = 同じ向きで、文字の書き始め(左下)の回転後の高さが同じ。並びは文字の箱の中央で見る
+        # (2026-12-22 から実際の文字の箱・参照の文字も自分の角度。以前は記録の座標・写し元の角度)
+        rot = rec.rot or 0.0
         c, sn = math.cos(rot), math.sin(rot)
-        key = (round(rot, 2), round(-rec.x * sn + rec.y * c))
-        lines.setdefault(key, []).append((rec.x * c + rec.y * sn, float(s)))
+        key = (round(rot, 2), round(-rec.ox * sn + rec.oy * c))
+        lines.setdefault(key, []).append((rec.cx * c + rec.cy * sn, float(s)))
     sums = set()
     for vals in lines.values():
         vals.sort()
@@ -1006,8 +1008,9 @@ def _splice_gap_length(tdf, current, debug, gx0, gx1, y_ref, y_max):
         return None
     axis_deg = debug.get("main_axis_deg") or 0.0
     # すき間は製品の端にあり、表の範囲の外のこともある(-1 は表の右端から約350外)ので、左右に1000広げて探す
-    tens = [(r.x, r.y) for r in tdf.texts if tdf.resolve_text(r) == "10" and gx0 - 1000 <= r.x <= gx1 + 1000 and r.y > y_ref
-            and (y_max is None or r.y < y_max)]
+    # 文字の位置は箱の中央(2026-12-22 から。以前は記録の座標)
+    tens = [(r.cx, r.cy) for r in tdf.texts if tdf.resolve_text(r) == "10" and gx0 - 1000 <= r.cx <= gx1 + 1000 and r.cy > y_ref
+            and (y_max is None or r.cy < y_max)]
     if not tens:
         return None
     edges = []
