@@ -226,7 +226,9 @@ def _north(t, T, want_vertex=False):
     """KEY PLAN の方位記号: 「N」の近くで、同じ点から出る2本の線(開き 15〜45°)。その真ん中の向き(度、図面の右=0・反時計回り)。
     方位記号の先端が上下どちらでも、シームは「向かい合う2方向」なので結果は同じ。
     want_vertex: (向き, 付け根の点, 開いた側の2点の真ん中) を返す(北の向きを決める north_tip 用)"""
-    for s, x, y in ((a[0], a.cx, a.cy) for a in T):   # 方位の字は文字の箱の中央で(2026-12-22 から)
+    # 方位の字は文字の箱の中央で(2026-12-22 から)。north_tip は箱の中央を (文字, x, y) のふつうのタプルで渡すので、そのときは x, y をそのまま使う
+    #   (属性 cx が無くエラーになり、run() が握りつぶして北の向きが全部 None → 26-17 のシーム方向が空欄になっていた。2026-12-22 回帰で判明)
+    for s, x, y in ((a[0], getattr(a, "cx", a[1]), getattr(a, "cy", a[2])) for a in T):
         if s not in ("N", "Ｎ"):
             continue
         ls = [l for l in t.lines if math.hypot((l.x1 + l.x2) / 2 - x, (l.y1 + l.y2) / 2 - y) < 700 and 100 < math.hypot(l.x2 - l.x1, l.y2 - l.y1) < 600]
@@ -260,7 +262,9 @@ def seam_of(L, f):
         return None
     t = L.load(f)
     foot = [a for a in sm if any(unicodedata.normalize("NFKC", b[0]) == "(柱脚)" and abs(b[1] - a[1]) < 300 and -300 < b[2] - a[2] < 0 for b in T)]
-    x0, y0 = (foot or sm)[0][1], (foot or sm)[0][2]
+    # 「シーム方向」の文字は箱の中央から探す(seam_text_sides と同じ。左下では下中央の基準の文字が約110左へずれ、
+    #   26-12 1C-13・2C-22 等の三角が範囲から外れて空欄になっていた。2026-12-22 回帰で判明)
+    x0, y0 = (foot or sm)[0].cx, (foot or sm)[0].cy
     key = lambda x, y: (round(x), round(y))
 
     def triangles(box):   # 3本の線で閉じた三角(辺 80〜220)の重心。線の向きはそろっていなくてもよい(26-16 は辺100の白抜きの三角)
@@ -444,31 +448,39 @@ def _legend(L, f, T):
     return out
 
 
+def _dpt(a):
+    """寸法の数字が寸法線に接する点: ふつうは下の辺の真ん中、上の基準で置いた数字(線の反対側に書いた)は上の辺の真ん中
+    (26-14 N棟3節 N3C-14 の 246 は上・中央の基準で、下の辺では列から 120 ずれて連なりから抜けていた。2026-12-22)"""
+    if getattr(a, "vy", 0) == 2:
+        return a.bx - a[4] * math.sin(a[3]), a.by + a[4] * math.cos(a[3])
+    return a.bx, a.by
+
+
 def _chain_col(T, fx, lx=None, letters=None):
     """柱の左の仕上がり寸法の連なり(縦書きの数字が一番多い列)。(文字の高さ=区間の真ん中, 寸法) の下→上。
     数字の位置は文字の下の辺の真ん中(bx・by = 寸法線に接する点。2026-12-22 から。以前は記録の座標で、ほとんどの数字は下中央の基準)。
     階ラベルの左に数字が無い図面(26-16: 階ラベル「2FL」が連なりより左)は、断面記号の列から右で、
     隣り合う断面記号(板マークのあるもの)の高さの差に近い数字がいちばん多い列を使う"""
-    num = [a for a in T if _num(a[0]) and abs(a[3] - 1.57) < 0.05 and fx - 1500 < a.bx < fx - 400]
+    num = [a for a in T if _num(a[0]) and abs(a[3] - 1.57) < 0.05 and fx - 1500 < _dpt(a)[0] < fx - 400]
     if letters:   # 断面記号(板マークのあるもの)の高さの範囲の数字だけ(26-14 心斎橋: 左上の注記の「7」を拾わない)
         _ly = [y for y, s in letters]
-        num = [a for a in num if min(_ly) - 2000 < a.by < max(_ly) + 2000]
+        num = [a for a in num if min(_ly) - 2000 < _dpt(a)[1] < max(_ly) + 2000]
     if not num and lx is not None and letters and len(letters) > 1:
         ys = sorted(y for y, s in letters)
         gaps = [(a, b, b - a) for a, b in zip(ys, ys[1:])]
         # 断面記号の列が階ラベルより右(26-14 心斎橋)なら、連なりは階ラベルと断面記号の列の間(右にある梁の端の寸法 800・210 を拾わない)
-        cand = [a for a in T if _num(a[0]) and abs(a[3] - 1.57) < 0.05 and (fx < a.bx < lx if lx > fx else lx < a.bx < fx + 3000)]
+        cand = [a for a in T if _num(a[0]) and abs(a[3] - 1.57) < 0.05 and (fx < _dpt(a)[0] < lx if lx > fx else lx < _dpt(a)[0] < fx + 3000)]
         score = collections.Counter()
         for a in cand:
             v = float(a[0])
-            if any(lo - 200 < a.by < hi + 200 and abs(v - g) < 0.1 * g + 50 for lo, hi, g in gaps):
-                score[round((a.bx - fx) / 30)] += 1
+            if any(lo - 200 < _dpt(a)[1] < hi + 200 and abs(v - g) < 0.1 * g + 50 for lo, hi, g in gaps):
+                score[round((_dpt(a)[0] - fx) / 30)] += 1
         if score:
             best = max(score, key=lambda k: (score[k], -k)) * 30
-            num = [a for a in cand if abs(a.bx - fx - best) < 30]
+            num = [a for a in cand if abs(_dpt(a)[0] - fx - best) < 30]
     if not num:
         return []
-    xs = collections.Counter(round(a.bx - fx) for a in num)
+    xs = collections.Counter(round(_dpt(a)[0] - fx) for a in num)
     cx = max(xs, key=lambda k: xs[k])
     if letters and len(letters) > 1:
         # 隣り合う断面記号の間隔に合う数字が、数字がいちばん多い列より多い列がほかにあれば、そちらを使う
@@ -477,17 +489,17 @@ def _chain_col(T, fx, lx=None, letters=None):
         ys = sorted(y for y, s in letters)
         gaps = [(a, b, b - a) for a, b in zip(ys, ys[1:])]
         def _fit(k):
-            return sum(1 for a in num if abs(a.bx - fx - k) < 30 and
-                       any(lo - 200 < a.by < hi + 200 and abs(float(a[0]) - g) < 0.1 * g + 50 for lo, hi, g in gaps))
+            return sum(1 for a in num if abs(_dpt(a)[0] - fx - k) < 30 and
+                       any(lo - 200 < _dpt(a)[1] < hi + 200 and abs(float(a[0]) - g) < 0.1 * g + 50 for lo, hi, g in gaps))
         best = max(xs, key=lambda k: (_fit(k), xs[k]))
         if _fit(best) > _fit(cx):
             cx = best
     # 31: 列から ちょうど 30 横にずらして書いた数字も(26-14 N棟3節 N3C-14 の 246)
-    out = sorted((a.by, float(a[0])) for a in num if abs(a.bx - fx - cx) < 31)
+    out = sorted((_dpt(a)[1], float(a[0])) for a in num if abs(_dpt(a)[0] - fx - cx) < 31)
     # 区間が狭く横書きにした数字が連なりの列にちょうど並んでいるもの(26-14 N棟3節 N3C-14 5FL の 200。2026-12-09)
     if out:
-        hz = [(a.by, float(a[0])) for a in T if _num(a[0]) and abs(a[3]) < 0.05 and abs(a.bx - fx - cx) < 1
-              and out[0][0] - 1000 < a.by < out[-1][0] + 1000 and not any(abs(a.by - y) < 60 for y, v in out)]
+        hz = [(_dpt(a)[1], float(a[0])) for a in T if _num(a[0]) and abs(a[3]) < 0.05 and abs(_dpt(a)[0] - fx - cx) < 1
+              and out[0][0] - 1000 < _dpt(a)[1] < out[-1][0] + 1000 and not any(abs(_dpt(a)[1] - y) < 60 for y, v in out)]
         out = sorted(set(out) | set(hz))
     return out
 
@@ -499,7 +511,10 @@ def _beam_zones(t, T, fx):
     bh = collections.Counter(s for s, x, y, r, h in T if re.fullmatch(r"BH-\d+x\d+x\d+x\d+", s))
     colsz = {bh.most_common(1)[0][0]} if bh and not any(s.startswith("□-") for s, *_ in T) else set()
     zones = []
-    for s, x, y, r, h in T:
+    for a in T:
+        # 梁の表記は文字の箱の中央で(左下では右の基準の表記が文字の幅だけ左へずれ、すぐ上の線の範囲から外れて梁が抜けていた。
+        #   26-12 1節 1C-04・1C-07 の H-588 で上下の短管が1つになっていた。2026-12-22 回帰で判明)
+        s, x, y, h = a[0], a.cx, a.cy, a[4]
         m = re.match(r"[A-Z]*H-(\d+)(?:-\d+)?x", s)
         if not m or not (fx - 500 < x < fx + 16000) or h > 100 or s in colsz:
             continue
@@ -1004,7 +1019,9 @@ def extract(L, Z, full, sec, order_rows, progress=None):
                 # 断面の題「C SEC」の横に書かれた板マークも(26-14 N棟2節 N2C-16 断面C の <ADF2> は 40.5 下、N2C-15 の <ADF1> は 42 下。
                 #   以前の下限 20 では結べず、N2C-16 は真ん中の板が抜け、N2C-15 は 3FL の短管が出なかった。2026-12-09 ユーザー指摘)
                 # 断面の題より下の、断面図の右下の引き出し線の先に書かれた板マークも(26-14 N棟3節 N3C-14 断面D の <ADF24> は 226 下。2026-12-09)
-                if -250 < y - sy < 2700 and -1700 < x - sx < 1700:
+                # 上下の範囲は板マークの箱の、題に近い辺で測る(中央では左上の基準の <ADF24> が 271 下になり、範囲から外れていた。2026-12-22)
+                ye = b.top if y < sy else b.bottom
+                if -250 < ye - sy < 2700 and -1700 < x - sx < 1700:
                     pairs_.append((math.hypot((x - sx) - 800, (y - sy) - 500), (round(x), round(y)), Lb, s_, t_))
         used = set()
         for d_, key, Lb, s_, t_ in sorted(pairs_):  # 近い組から順に、板マークと断面記号を1対1で結ぶ
