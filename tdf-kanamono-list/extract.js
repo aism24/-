@@ -1049,6 +1049,12 @@
       if (!T.some(function (u) { return RE_MARK.test(u.text) && !RE_NOT_MARK.test(u.text) && Math.abs(t.y - u.y) < 400 && Math.abs(u.x - t.x) < 600; })) return;
       t.text = m[1]; t.pre = '止水PL';
     });
+    // 「塞ぎPL-6(曲げ)」も板の表記として読み、備考を 塞ぎPL(曲げ) にする(2026-12-22、桜島 3B-25 の B断面 OBZY52K・H断面 OBZY53K・OBZY54K。止水PL と同じ扱い)
+    T.forEach(function (t) {
+      var m = /^塞ぎ(PL-[0-9.]+(?:x[0-9.]+)*)(\(曲げ\))?$/.exec(t.text); if (!m) return;
+      if (!T.some(function (u) { return RE_MARK.test(u.text) && !RE_NOT_MARK.test(u.text) && Math.abs(t.y - u.y) < 400 && Math.abs(u.x - t.x) < 600; })) return;
+      t.text = m[1]; t.pre = '塞ぎPL' + (m[2] || '');   // 備考は「塞ぎPL(曲げ)」(2026-12-22 ユーザー回答)
+    });
     var titles = sectionTitles(T);
     titles.forEach(function (s) { s.lines = L; s.texts = T; });   // 断面の図の範囲(sectionArea)用
     var pr = productRows(T, L);
@@ -5997,6 +6003,26 @@
       })();
       if (evHold) Object.keys(items).forEach(function (k) { if (items[k].notes.some(function (n) { return /^EV(\||#|$)/.test(n); })) items[k].notes.push('要確認(EV保留)'); });
       var allMekki = !T.some(function (t) { return /めっき範囲/.test(t.text); }) && T.some(function (t) { return /^(メッキ|めっき)$/.test(t.text) && v.products.some(function (p) { return Math.abs(t.y - p.y) < 15 && t.x > p.x && t.x < (p.xr || p.x) + 1500; }); });
+      // 平面図の符号の無い板の表記で、すぐ上に「◯◯下地」があり、引出線が寸法の行を指すもの(2026-12-22、桜島 3B-25 の 3Sb596B-2:
+      // 「ALC下地 / PL-6x75x150」の引出線の先の寸法の行 340・600…・1190 に縦の線が11か所。F断面〈LGS下地〉の [-75 の数 14 で数えていた)
+      //  → 符号の無い同じサイズの行を、寸法の行の内側の縦の線の数(場所の数)・備考 ◯◯下地 にする
+      T.forEach(function (t) {
+        if (!/^PL-[0-9.]+x[0-9.x]+$/.test(t.text) || !inView(v, t) || !items[t.text + '|']) return;
+        var nt = T.find(function (u) { return /^[A-Z]+下地$/.test(u.text) && u.y - t.y > 0 && u.y - t.y < 3 * tbH(t) && Math.abs(u.x - t.x) < 400; }); if (!nt) return;
+        var ld = L.find(function (l) { return Math.abs(l[1] - l[3]) < 0.5 && t.y - l[1] >= 0 && t.y - l[1] < 40 && Math.abs(Math.max(l[0], l[2]) - t.x) < 20 && Math.abs(l[0] - l[2]) > 100; }); if (!ld) return;
+        var tx = Math.min(ld[0], ld[2]), ty = ld[1];
+        var dim = L.filter(function (l) { return l !== ld && Math.abs(l[1] - l[3]) < 0.5 && Math.abs(l[1] - ty) < 0.5 && Math.max(l[0], l[2]) <= tx + 1; });
+        if (dim.length < 2) return;
+        var x0 = Math.min.apply(null, dim.map(function (l) { return Math.min(l[0], l[2]); })), x1 = Math.max.apply(null, dim.map(function (l) { return Math.max(l[0], l[2]); }));
+        var xs = {};
+        L.forEach(function (l) { if (Math.abs(l[0] - l[2]) < 0.5 && Math.abs(Math.max(l[1], l[3]) - ty) < 1 && l[0] > x0 + 1 && l[0] < x1 - 1) xs[Math.round(l[0])] = 1; });
+        var n = Object.keys(xs).length; if (!n) return;
+        // 同じ図に「FB-6x75(L=150)」(板厚・幅・長さが同じ)と書かれていれば、FB のサイズ・長さで出す(2026-12-22 ユーザー回答「FB-6x75(L=150)と書かれてる。こちらにして」)
+        var pm = /^PL-([0-9.]+)x([0-9.]+)x([0-9.]+)$/.exec(t.text);
+        var fb = pm && T.find(function (u) { var q = /^FB-([0-9.]+)x([0-9.]+)\(L=([0-9.]+)\)$/.exec(u.text); return q && q[1] === pm[1] && q[2] === pm[2] && q[3] === pm[3] && inView(v, u); });
+        if (fb) { delete items[t.text + '|']; items['FB-' + pm[1] + 'x' + pm[2] + '|' + parseFloat(pm[3])] = { size: 'FB-' + pm[1] + 'x' + pm[2], name: parseFloat(pm[3]), n: n, notes: [nt.text] }; return; }
+        items[t.text + '|'].n = n; items[t.text + '|'].notes = [nt.text];
+      });
       // 「止水PL-6」の板の名前(止水PL)を備考に(2026-12-16、桜島 3B-02 イ断面の OBZY49)
       labels.forEach(function (lb) {
         var st = T.find(function (u) { return u.pre && Math.abs(u.x - lb.sx) < 1 && Math.abs(u.y - lb.sy) < 1; });
