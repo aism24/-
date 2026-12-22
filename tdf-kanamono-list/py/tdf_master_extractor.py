@@ -83,8 +83,10 @@ class ProductRow:
     size: str | None
     count: str | None
     weight: str | None
-    x_mark: float
-    x_next: float  # 本数セルのX座標(長さ判定のX範囲右端に使う)
+    x_mark: float  # 製品マークの文字の左端(2026-12-22 から実際の文字の箱。以前は記録の座標)
+    x_next: float  # 本数セルの文字の横の中央(長さ判定のX範囲右端に使う)
+    # y = 本数セルの文字の上端(この行より上を図とみなす)。表の文字はほとんど上の基準
+    # (本数は上中央、製品マーク・設計符号・サイズは左上)で書かれ、以前の記録の座標と同じ値になる
     y: float
     length: float | None = None
     drawing_number: str | None = None
@@ -116,9 +118,9 @@ def find_product_rows(tdf: tb.TdfData) -> list[ProductRow]:
         # 集めて左から並べる
         same_row = [
             r for r in tdf.texts
-            if r.rot == 0 and abs(r.y - dai.y) < SAME_ROW_Y_TOLERANCE and r.x < dai.x and tdf.resolve_text(r)
+            if r.rot == 0 and tb.same_row(r, dai, SAME_ROW_Y_TOLERANCE) and r.cx < dai.cx and tdf.resolve_text(r)
         ]
-        same_row.sort(key=lambda r: r.x)
+        same_row.sort(key=lambda r: r.cx)
         if len(same_row) < 3:
             continue
         # 直近3つを [製品マーク, 設計符号, サイズ] の順とみなす(サイズがdaiに一番近い)
@@ -143,9 +145,9 @@ def find_product_rows(tdf: tb.TdfData) -> list[ProductRow]:
         weight_text = None
         same_row_right = [
             r for r in tdf.texts
-            if r.rot == 0 and abs(r.y - dai.y) < 100.0 and r.x > dai.x and tdf.resolve_text(r)
+            if r.rot == 0 and abs(r.cy - dai.cy) < 100.0 and r.cx > dai.cx and tdf.resolve_text(r)
         ]
-        same_row_right.sort(key=lambda r: r.x)
+        same_row_right.sort(key=lambda r: r.cx)
         if same_row_right:
             cand = tdf.resolve_text(same_row_right[0])
             if cand and cand.rstrip().endswith("kg"):
@@ -154,11 +156,16 @@ def find_product_rows(tdf: tb.TdfData) -> list[ProductRow]:
         rows.append(ProductRow(
             mark=tdf.resolve_text(mark_rec), design_code=tdf.resolve_text(code_rec),
             size=size_text, count=tdf.resolve_text(dai), weight=weight_text,
-            x_mark=mark_rec.x, x_next=dai.x, y=dai.y,
+            x_mark=mark_rec.left, x_next=dai.cx, y=dai.top,
         ))
 
     rows.sort(key=lambda r: r.x_mark)
     return rows
+
+
+def dai_key(dai) -> tuple[float, float]:
+    """「N台」セルを見分けるキー(ProductRow の x_next・y と同じ値。2026-12-22)。"""
+    return (round(dai.cx, 1), round(dai.top, 1))
 
 
 OFFSET_MARK_DY = 130.0  # 製品マークが本数の行からずれて書かれていてもよい上下の幅(行の間隔240の約半分)
@@ -183,35 +190,35 @@ def find_product_rows_offset_mark(
     dais = [r for r in tdf.texts if r.rot == 0 and tdf.resolve_text(r) and tb.is_dai_cell(tdf.resolve_text(r))]
     rows: list[ProductRow] = []
     for dai in dais:
-        if (round(dai.x, 1), round(dai.y, 1)) in existing_positions:
+        if dai_key(dai) in existing_positions:
             continue
-        prev_x = max((d.x for d in dais if d.x < dai.x and abs(d.y - dai.y) < SAME_ROW_Y_TOLERANCE), default=None)
+        prev_x = max((d.cx for d in dais if d.cx < dai.cx and tb.same_row(d, dai, SAME_ROW_Y_TOLERANCE)), default=None)
         win = [r for r in tdf.texts
-               if r.rot == 0 and r.x < dai.x and (prev_x is None or r.x > prev_x)
-               and abs(r.y - dai.y) <= OFFSET_MARK_DY and tdf.resolve_text(r)
+               if r.rot == 0 and r.cx < dai.cx and (prev_x is None or r.cx > prev_x)
+               and abs(r.cy - dai.cy) <= OFFSET_MARK_DY and tdf.resolve_text(r)
                and not tb.is_dai_cell(tdf.resolve_text(r))]
         sizes = [r for r in win if _looks_like_size(tdf.resolve_text(r))]
         if not sizes:
             continue
-        size_rec = min(sizes, key=lambda r: (abs(r.y - dai.y), -r.x))
-        codes = [r for r in win if r.x < size_rec.x and abs(r.y - size_rec.y) < SAME_ROW_Y_TOLERANCE]
+        size_rec = min(sizes, key=lambda r: (abs(r.cy - dai.cy), -r.cx))
+        codes = [r for r in win if r.cx < size_rec.cx and tb.same_row(r, size_rec, SAME_ROW_Y_TOLERANCE)]
         if not codes:
             continue
-        code_rec = max(codes, key=lambda r: r.x)
-        marks = [r for r in win if r.x < code_rec.x and r is not size_rec
+        code_rec = max(codes, key=lambda r: r.cx)
+        marks = [r for r in win if r.cx < code_rec.cx and r is not size_rec
                  and _MARK_LIKE.match(unicodedata.normalize("NFKC", tdf.resolve_text(r)).strip())
                  and not _looks_like_size(tdf.resolve_text(r))]
         if not marks:
             continue
-        mark_rec = max(marks, key=lambda r: r.x)
+        mark_rec = max(marks, key=lambda r: r.cx)
         # 製品マークは、同じ列の「N台」のうちこの「N台」に一番近いこと(2行の表で取り違えない)
-        col = [d for d in dais if abs(d.x - dai.x) < 1.0]
-        if min(col, key=lambda d: abs(d.y - mark_rec.y)) is not dai:
+        col = [d for d in dais if tb.same_col(d, dai, 1.0)]
+        if min(col, key=lambda d: abs(d.cy - mark_rec.cy)) is not dai:
             continue
         rows.append(ProductRow(
             mark=tdf.resolve_text(mark_rec), design_code=tdf.resolve_text(code_rec),
             size=tdf.resolve_text(size_rec), count=tdf.resolve_text(dai), weight=None,
-            x_mark=mark_rec.x, x_next=dai.x, y=dai.y,
+            x_mark=mark_rec.left, x_next=dai.cx, y=dai.top,
         ))
     rows.sort(key=lambda r: r.x_mark)
     return rows
@@ -251,36 +258,25 @@ def find_product_rows_no_size(
             continue
         text = tdf.resolve_text(r)
         if text and tb.is_dai_cell(text):
-            key = (round(r.x, 1), round(r.y, 1))
-            if key in existing_positions:
+            if dai_key(r) in existing_positions:
                 continue
             dai_cells.append(r)
 
-    # 行(Y)ごとに「N台」セルをX昇順で並べ、直前の境界を求めるための索引を作る
-    dai_by_row: dict[float, list] = {}
-    for r in tdf.texts:
-        if r.rot != 0:
-            continue
-        text = tdf.resolve_text(r)
-        if text and tb.is_dai_cell(text):
-            dai_by_row.setdefault(round(r.y, 1), []).append(r)
-    for members in dai_by_row.values():
-        members.sort(key=lambda r: r.x)
+    # 同じ行の「N台」セル(直前の境界を求める)
+    all_dais = [r for r in tdf.texts if r.rot == 0 and tb.is_dai_cell(tdf.resolve_text(r))]
 
     rows: list[ProductRow] = []
     for dai in dai_cells:
-        row_key = round(dai.y, 1)
-        siblings = dai_by_row.get(row_key, [])
         prev_x = max(
-            (r.x for r in siblings if r.x < dai.x), default=None,
+            (r.cx for r in all_dais if r.cx < dai.cx and tb.same_row(r, dai, 0.1)), default=None,
         )
         same_row = [
             r for r in tdf.texts
-            if r.rot == 0 and abs(r.y - dai.y) < SAME_ROW_Y_TOLERANCE
-            and r.x < dai.x and (prev_x is None or r.x > prev_x)
+            if r.rot == 0 and tb.same_row(r, dai, SAME_ROW_Y_TOLERANCE)
+            and r.cx < dai.cx and (prev_x is None or r.cx > prev_x)
             and tdf.resolve_text(r)
         ]
-        same_row.sort(key=lambda r: r.x)
+        same_row.sort(key=lambda r: r.cx)
         if len(same_row) < 2:
             continue
         code_rec, mark_rec = same_row[-1], same_row[-2]
@@ -298,7 +294,7 @@ def find_product_rows_no_size(
         rows.append(ProductRow(
             mark=tdf.resolve_text(mark_rec), design_code=code_text,
             size=None, count=tdf.resolve_text(dai), weight=None,
-            x_mark=mark_rec.x, x_next=dai.x, y=dai.y,
+            x_mark=mark_rec.left, x_next=dai.cx, y=dai.top,
             size_missing=True,
         ))
 
@@ -339,14 +335,15 @@ def _find_zumenbango_label_pos(tdf: tb.TdfData) -> tuple[float, float] | None:
         for nextchar in ("面", "番", "号"):
             cand = [
                 r for r in chars[nextchar]
-                if abs(r.y - zu.y) < 1.0 and cur.x < r.x < cur.x + cur.h * 3
+                if tb.same_row(r, zu, 1.0) and cur.cx < r.cx < cur.cx + cur.h * 3
             ]
             if not cand:
                 break
-            cur = min(cand, key=lambda r: r.x)
+            cur = min(cand, key=lambda r: r.cx)
             row.append(cur)
         else:
-            return (zu.y, sum(r.x for r in row) / len(row))
+            # 位置は文字の箱の中央(2026-12-22 から実際の文字の箱。以前は記録の座標)
+            return (sum(r.cy for r in row) / len(row), sum(r.cx for r in row) / len(row))
     return None
 
 
@@ -381,7 +378,7 @@ def _drawing_number_from_filename(tdf: tb.TdfData, filename: str) -> str | None:
         matches.append(r)
     if not matches:
         return None
-    matches.sort(key=lambda r: (-len(r.text.strip()), -r.x, r.y))
+    matches.sort(key=lambda r: (-len(r.text.strip()), -r.cx, r.cy))
     return matches[0].text.strip()
 
 
@@ -429,10 +426,10 @@ def find_drawing_number(tdf: tb.TdfData, filename: str | None = None) -> str | N
                 continue
             if not _DRAWING_NUMBER_PATTERN_LOOSE.match(t):
                 continue
-            if abs(r.y - label_y) < 500.0:
+            if abs(r.cy - label_y) < 500.0:
                 near.append(r)
         if near:
-            near.sort(key=lambda r: abs(r.x - label_x))
+            near.sort(key=lambda r: abs(r.cx - label_x))
             return near[0].text.strip()
 
     if not candidates:
@@ -473,17 +470,21 @@ def determine_length(tdf: tb.TdfData, x_min: float, x_max: float, y_ref: float,
         v = _try_float(text)
         if v is None:
             continue
-        if not (x_min <= r.x <= x_max and r.y > y_ref and (y_max is None or r.y < y_max)):
+        # 範囲に入るかは文字の箱の中央で見る。同じ寸法線の系列(取付ピッチ)を見分ける回転後の座標は、
+        # 文字の書き始め(左下)から求める(基準の位置が違っても、同じ線に並ぶ文字は回転後の y がそろう)。
+        # 角度は参照の文字も自分の記録の値(2026-12-22 から。以前は記録の座標・写し元の角度)
+        if not (x_min <= r.cx <= x_max and r.cy > y_ref and (y_max is None or r.cy < y_max)):
             continue
-        key = (round(r.x, 1), round(r.y, 1))
+        key = (round(r.cx, 1), round(r.cy, 1))
         if key in seen_coords:
             continue
         seen_coords.add(key)
-        rot = tdf.resolve_rot(r)
+        rot = r.rot
         theta = -rot
-        xr = r.x * math.cos(theta) - r.y * math.sin(theta)
-        yr = r.x * math.sin(theta) + r.y * math.cos(theta)
-        items.append((text, v, r.x, r.y, rot, xr, yr))
+        px, py = r.ox, r.oy
+        xr = px * math.cos(theta) - py * math.sin(theta)
+        yr = px * math.sin(theta) + py * math.cos(theta)
+        items.append((text, v, r.cx, r.cy, rot, xr, yr))
 
     if not items:
         return None, {"reason": "no numeric texts in range"}
@@ -844,10 +845,10 @@ def _nearest_size_text_no_size(tdf: tb.TdfData, cx: float, cy: float):
         text = tdf.resolve_text(r)
         if not text or not _looks_like_size(text):
             continue
-        d = math.hypot(r.x - cx, r.y - cy)
+        d = math.hypot(r.cx - cx, r.cy - cy)  # 文字の箱の中央から(2026-12-22 から。以前は記録の座標)
         if d < best_d:
             best_d = d
-            best = (r.x, r.y, text)
+            best = (r.left, r.cy, text)  # 位置 = 書き出し(箱の左端)・縦の中央
     return best
 
 
@@ -918,9 +919,11 @@ def _point_in_capsule_no_size(px: float, py: float, ax: float, ay: float,
 
 
 def _text_ends(tdf):
-    """文字ごとの (rec, 始点x, 始点y, 終点x, 終点y)。文字の無いものは除く。終点は幅×文字数と
-    回転から求める(テキストは点ではなく範囲を持つため、開始点だけ/終了点だけがカプセルに
-    入っているケースも拾う。2026-09-16 ユーザー指摘)。1ファイルで1回だけ求めて tdf に覚えておく。"""
+    """文字ごとの (rec, 始点x, 始点y, 終点x, 終点y)。文字の無いものは除く(テキストは点ではなく範囲を
+    持つため、開始点だけ/終了点だけがカプセルに入っているケースも拾う。2026-09-16 ユーザー指摘)。
+    始点・終点は実際の文字の箱の左端・右端の、高さの真ん中(2026-12-22 から。以前は記録の座標を始点、
+    幅の値×文字数〈実際の幅の半分〉を足した所を終点にしていて、右・中央の基準の文字は箱からずれていた)。
+    1ファイルで1回だけ求めて tdf に覚えておく。"""
     te = tdf.__dict__.get("_text_ends")
     if te is None:
         te = []
@@ -928,9 +931,9 @@ def _text_ends(tdf):
             text = tdf.resolve_text(rec)
             if not text:
                 continue
-            rot = tdf.resolve_rot(rec)
-            total_w = rec.w * len(text)
-            te.append((rec, rec.x, rec.y, rec.x + total_w * math.cos(rot), rec.y + total_w * math.sin(rot)))
+            cs, sn = math.cos(rec.rot), math.sin(rec.rot)
+            sx, sy = rec.ox - sn * rec.h / 2, rec.oy + cs * rec.h / 2
+            te.append((rec, sx, sy, sx + rec.width * cs, sy + rec.width * sn))
         tdf._text_ends = te
     return te
 
@@ -998,7 +1001,7 @@ def determine_joints_no_size(tdf: tb.TdfData, y_ref: float, length_value: float,
     for ax, ay, bx, by, r in capsules:
         for rec in texts_in_capsule(tdf, (ax, ay, bx, by, r)):
             candidates.append(((ax + bx) / 2, (ay + by) / 2, tdf.resolve_text(rec)))
-            cand_text_pos[candidates[-1]] = (rec.x, rec.y, min(ax, bx) - r, max(ax, bx) + r)
+            cand_text_pos[candidates[-1]] = (rec.left, rec.cy, min(ax, bx) - r, max(ax, bx) + r)
             break  # 1つのカプセルには通常1つのテキストしか描かれていない
 
     if row_size and candidates:
@@ -1006,7 +1009,8 @@ def determine_joints_no_size(tdf: tb.TdfData, y_ref: float, length_value: float,
         # 継手として使わない(4項目パターンの assign_joints_batch の other_size_caps と同じ条件。
         # 2026-11-13、26-17 B2M4B-05 の B2M4TH489-5・5A。右端の90内側の SSJ3 の下に、シャッター下地の
         # □-100x100x2.3 が書かれている。正しい右継手は端の外の THJ489)
-        size_texts = [(rec.x, rec.y, st) for rec in tdf.texts
+        # 文字の位置 = 書き出し(箱の左端)と縦の中央(2026-12-22 から実際の文字の箱。以前は記録の座標)
+        size_texts = [(rec.left, rec.cy, st) for rec in tdf.texts
                       for st in [tdf.resolve_text(rec)] if st and SIZE_PATTERN.match(st)]
 
         # 距離は長丸の中の文字の位置から測る(B2M4B-05 では長丸の中心から282、文字から240)。
@@ -1159,11 +1163,12 @@ def determine_size_no_size(tdf: tb.TdfData, endpoints, left_jobj, right_jobj):
     # 長さの基準線の近く(上下300以内)・長さのX範囲の中に、サイズの文字がちょうど1種類だけあれば、
     # それが梁本体のサイズ(2026-11-11、26-17 B1M2G-01 の 2G2・2G12。継手の近くのサイズ文字は
     # 継手の途中に付く別の部材 BT-300 等を拾ってしまう)。
+    # サイズの文字の位置は、書き出し(箱の左端)と縦の中央で見る(2026-12-22 から実際の文字の箱。以前は記録の座標)
     near_ref = set()
     for r in tdf.texts:
         text = tdf.resolve_text(r)
-        if (text and _looks_like_size(text) and _has_dims(text) and x_lo <= r.x <= x_hi
-                and abs(r.y - (_ly + _ry) / 2.0) <= _SIZE_JOINT_Y_BAND):
+        if (text and _looks_like_size(text) and _has_dims(text) and x_lo <= r.left <= x_hi
+                and abs(r.cy - (_ly + _ry) / 2.0) <= _SIZE_JOINT_Y_BAND):
             near_ref.add(text)
     if len(near_ref) == 1:
         return next(iter(near_ref))
@@ -1194,8 +1199,8 @@ def determine_size_no_size(tdf: tb.TdfData, endpoints, left_jobj, right_jobj):
         found = set()
         for r in tdf.texts:
             text = tdf.resolve_text(r)
-            if (text and _looks_like_size(text) and _has_dims(text) and x_lo <= r.x <= x_hi
-                    and any(abs(r.y - y) <= _SIZE_NEAR_JOINT_Y_BAND for y in ys)):
+            if (text and _looks_like_size(text) and _has_dims(text) and x_lo <= r.left <= x_hi
+                    and any(abs(r.cy - y) <= _SIZE_NEAR_JOINT_Y_BAND for y in ys)):
                 found.add(text)
         return next(iter(found)) if len(found) == 1 else None
 
@@ -1206,8 +1211,8 @@ def determine_size_no_size(tdf: tb.TdfData, endpoints, left_jobj, right_jobj):
         found = set()
         for r in tdf.texts:
             text = tdf.resolve_text(r)
-            if (text and _looks_like_size(text) and _has_dims(text) and x_lo <= r.x <= x_hi
-                    and abs(r.y - (_ly + _ry) / 2.0) <= _SIZE_WIDE_Y_BAND):
+            if (text and _looks_like_size(text) and _has_dims(text) and x_lo <= r.left <= x_hi
+                    and abs(r.cy - (_ly + _ry) / 2.0) <= _SIZE_WIDE_Y_BAND):
                 found.add(text)
         if len(found) > 1:
             # 2つ以上あるときは、長さの基準線と同じ長さ・同じ両端の水平な線の上下の幅(梁のせい)と、高さが合うサイズを使う
@@ -1261,9 +1266,9 @@ def determine_size_no_size(tdf: tb.TdfData, endpoints, left_jobj, right_jobj):
         text = tdf.resolve_text(r)
         if not text or not _looks_like_size(text):
             continue
-        if (r.x, r.y) in exclude_xy:
+        if (r.left, r.cy) in exclude_xy:
             continue
-        if not (x_lo <= r.x <= x_hi and y_lo <= r.y <= y_hi):
+        if not (x_lo <= r.left <= x_hi and y_lo <= r.cy <= y_hi):
             continue
         values.add(text)
 
@@ -1294,7 +1299,7 @@ def determine_size_no_size(tdf: tb.TdfData, endpoints, left_jobj, right_jobj):
         ref_texts = {p[2] for p in refs if _has_dims(p[2]) and re.match(r"^[A-Z]*H-", p[2])
                      and abs(p[1] - (_ly + _ry) / 2.0) <= _SIZE_WIDE_Y_BAND}
         if len(ref_texts) == 1 and not any(
-                x_lo <= r.x <= x_hi and abs(r.y - (_ly + _ry) / 2.0) <= _SIZE_WIDE_Y_BAND
+                x_lo <= r.left <= x_hi and abs(r.cy - (_ly + _ry) / 2.0) <= _SIZE_WIDE_Y_BAND
                 and (lambda t: t and _looks_like_size(t))(tdf.resolve_text(r)) for r in tdf.texts):
             found = next(iter(ref_texts))
     return found

@@ -199,6 +199,8 @@ def filter_deleted_rows(tdf: tb.TdfData, rows: list) -> list:
 
 
 def _find_shared_code_size(tdf: tb.TdfData, x_min: float, x_max: float, y_lo: float, y_hi: float):
+    # x_min・x_max = 製品マークの列の右端・本数の列の左端、y_lo・y_hi = 行の文字の縦の中央の範囲
+    # (2026-12-22 から実際の文字の箱で測る。以前は記録の座標)
     """テーブルの行のY範囲[y_lo, y_hi]内にある共有設計符号+サイズを探す。
 
     2026-09-14当初は「(最大Y+最小Y)/2」の1点だけを探していたが、EA2-1B-03
@@ -210,11 +212,11 @@ def _find_shared_code_size(tdf: tb.TdfData, x_min: float, x_max: float, y_lo: fl
     ラベルを誤って拾うリスクは低い)。"""
     same_line = [
         r for r in tdf.texts
-        if r.rot == 0 and x_min < r.x < x_max
-        and y_lo - _SHARED_CODE_Y_TOL <= r.y <= y_hi + _SHARED_CODE_Y_TOL
+        if r.rot == 0 and x_min < r.cx < x_max
+        and y_lo - _SHARED_CODE_Y_TOL <= r.cy <= y_hi + _SHARED_CODE_Y_TOL
         and tdf.resolve_text(r)
     ]
-    same_line.sort(key=lambda r: r.x)
+    same_line.sort(key=lambda r: r.cx)
     if len(same_line) < 2:
         return None, None
     size_rec, code_rec = same_line[-1], same_line[-2]
@@ -241,8 +243,7 @@ def find_product_rows_shared_group(
             continue
         text = tdf.resolve_text(r)
         if text and tb.is_dai_cell(text):
-            key = (round(r.x, 1), round(r.y, 1))
-            if key in existing_positions:
+            if ex.dai_key(r) in existing_positions:
                 continue
             dai_cells.append(r)
 
@@ -253,9 +254,9 @@ def find_product_rows_shared_group(
     for dai in dai_cells:
         same_row = [
             r for r in tdf.texts
-            if r.rot == 0 and abs(r.y - dai.y) < ex.SAME_ROW_Y_TOLERANCE and r.x < dai.x and tdf.resolve_text(r)
+            if r.rot == 0 and tb.same_row(r, dai, ex.SAME_ROW_Y_TOLERANCE) and r.cx < dai.cx and tdf.resolve_text(r)
         ]
-        same_row.sort(key=lambda r: r.x)
+        same_row.sort(key=lambda r: r.cx)
         if len(same_row) >= 3 and ex._looks_like_size(tdf.resolve_text(same_row[-1])):
             continue
         if not same_row:
@@ -277,10 +278,18 @@ def find_product_rows_shared_group(
     # 本体/参照どちらの座標がテーブルの実データとして扱われるべきかは
     # 常に「dai(本数)セルと正しく対になっているか」で決まるため、
     # 文字列の重複だけで除外する判断はしない方が安全。
-    groups: dict[tuple[float, float], list[tuple]] = {}
+    # 同じ列 = 製品マークどうし・本数どうしが左・中央・右のどれかでそろう(2026-12-22 から実際の文字の箱。
+    # 以前は記録の座標が0.1まで同じもの。表の文字は列ごとに同じ基準で書かれるので、ふつうは同じ結果)
+    groups: dict[int, list[tuple]] = {}
+    heads: list[tuple] = []
     for mark_rec, dai in candidates:
-        key = (round(mark_rec.x, 1), round(dai.x, 1))
-        groups.setdefault(key, []).append((mark_rec, dai))
+        for gi, (m0, d0) in enumerate(heads):
+            if tb.same_col(mark_rec, m0, 0.1) and tb.same_col(dai, d0, 0.1):
+                break
+        else:
+            gi = len(heads)
+            heads.append((mark_rec, dai))
+        groups.setdefault(gi, []).append((mark_rec, dai))
 
     rows: list[ex.ProductRow] = []
     for _key, members in groups.items():
@@ -293,10 +302,10 @@ def find_product_rows_shared_group(
         # 離れている(目安3000mm以上、通常の行間隔240前後に対して十分大きい
         # 閾値)メンバー同士は別の表とみなして分割し、それぞれ独立に
         # 共有設計符号・サイズを探す。
-        members_by_y = sorted(members, key=lambda item: item[1].y)
+        members_by_y = sorted(members, key=lambda item: item[1].cy)
         clusters: list[list[tuple]] = [[members_by_y[0]]]
         for item in members_by_y[1:]:
-            if item[1].y - clusters[-1][-1][1].y > 3000.0:
+            if item[1].cy - clusters[-1][-1][1].cy > 3000.0:
                 clusters.append([item])
             else:
                 clusters[-1].append(item)
@@ -308,24 +317,24 @@ def find_product_rows_shared_group(
             # 「N台」が末尾(サイズの位置)に来て設計符号・サイズの検出に
             # 失敗することがある(2026-09-14、EA1-1B-08のEA12-1TB489-1が
             # この理由で丸ごと欠落していた不具合を修正)。
-            mark_x = cluster[0][0].x
-            dai_x = cluster[0][1].x
-            ys = [dai.y for _mark, dai in cluster]
+            mark_x = max(m.right for m, _dai in cluster)
+            dai_x = min(d.left for _mark, d in cluster)
+            ys = [dai.cy for _mark, dai in cluster]
             design_code, size_text = _find_shared_code_size(tdf, mark_x, dai_x, min(ys), max(ys))
             if design_code is None:
                 continue  # 共有セルが見つからない=未知のパターン。既存挙動どおり無視する
 
             cluster_sorted = sorted(cluster, key=lambda item: mark_sort_key(tdf.resolve_text(item[0])))
             for mark_rec, dai in cluster_sorted:
-                if _point_in_any_box(mark_rec.x, mark_rec.y, x_marks) or _point_in_any_box(dai.x, dai.y, x_marks):
+                if _point_in_any_box(mark_rec.cx, mark_rec.cy, x_marks) or _point_in_any_box(dai.cx, dai.cy, x_marks):
                     continue  # ×印で削除された行
 
                 weight_text = None
                 same_row_right = [
                     r for r in tdf.texts
-                    if r.rot == 0 and abs(r.y - dai.y) < 100.0 and r.x > dai.x and tdf.resolve_text(r)
+                    if r.rot == 0 and abs(r.cy - dai.cy) < 100.0 and r.cx > dai.cx and tdf.resolve_text(r)
                 ]
-                same_row_right.sort(key=lambda r: r.x)
+                same_row_right.sort(key=lambda r: r.cx)
                 if same_row_right:
                     cand = tdf.resolve_text(same_row_right[0])
                     if cand and cand.rstrip().endswith("kg"):
@@ -334,7 +343,7 @@ def find_product_rows_shared_group(
                 rows.append(ex.ProductRow(
                     mark=tdf.resolve_text(mark_rec), design_code=design_code, size=size_text,
                     count=tdf.resolve_text(dai), weight=weight_text,
-                    x_mark=mark_rec.x, x_next=dai.x, y=dai.y,
+                    x_mark=mark_rec.left, x_next=dai.cx, y=dai.top,
                 ))
 
     rows.sort(key=lambda r: r.x_mark)
@@ -399,10 +408,11 @@ NEARBY_DUP_RANGE = 1000.0
 
 def _has_nearby_duplicate(tdf: tb.TdfData, mx: float, my: float, text: str,
                            own_marks: frozenset[str] = frozenset()) -> bool:
+    # 文字の位置は箱の中央(2026-12-22 から実際の文字の箱。以前は記録の座標)
     for rec in tdf.texts:
-        if abs(rec.x - mx) < 3 and abs(rec.y - my) < 3:
+        if abs(rec.cx - mx) < 3 and abs(rec.cy - my) < 3:
             continue  # 長丸内の自分自身は除く
-        if abs(rec.x - mx) > NEARBY_DUP_RANGE or abs(rec.y - my) > NEARBY_DUP_RANGE:
+        if abs(rec.cx - mx) > NEARBY_DUP_RANGE or abs(rec.cy - my) > NEARBY_DUP_RANGE:
             continue
         other = tdf.resolve_text(rec)
         if not other:
@@ -502,7 +512,8 @@ def assign_joints_batch(tdf: tb.TdfData, rows: list, tier_info: dict, lengths: d
     for cap in ex._find_stadium_capsules_no_size(tdf):
         ax, ay, bx, by, _r = cap
         mx, my = (ax + bx) / 2, (ay + by) / 2
-        near = [rec for rec in tdf.texts if abs(rec.x - mx) < 3 and abs(rec.y - my) < 3]
+        # 長丸の中央に書かれた文字(文字の箱の中央が長丸の中央。2026-12-22 から実際の文字の箱。以前は記録の座標)
+        near = [rec for rec in tdf.texts if abs(rec.cx - mx) < 3 and abs(rec.cy - my) < 3]
         if not near:
             # 継手名が長丸の中心から少しずれて書かれていることがある(2026-11-04、
             # 26-12 の 1B-47。左の長丸の VJNV3ｇ が中心から8ずれていて、左継手が
@@ -513,8 +524,8 @@ def assign_joints_batch(tdf: tb.TdfData, rows: list, tier_info: dict, lengths: d
             if t:
                 candidates_raw.append((mx, my, t))
                 cand_angle[(mx, my, t)] = math.degrees(math.atan2(by - ay, bx - ax)) % 180.0
-                if abs(rec.x - mx) >= 3 or abs(rec.y - my) >= 3:
-                    cand_text_pos[(mx, my, t)] = (rec.x, rec.y)
+                if abs(rec.cx - mx) >= 3 or abs(rec.cy - my) >= 3:
+                    cand_text_pos[(mx, my, t)] = (rec.cx, rec.cy)
 
     # 梁の端を回して描いた詳細図の上の継手は、梁が水平でもその詳細図の角度で
     # 傾く(2026-10-29、N2G-22・N3G-24・NRG-20のNGW80、約13〜19°)。その詳細図
@@ -549,7 +560,7 @@ def assign_joints_batch(tdf: tb.TdfData, rows: list, tier_info: dict, lengths: d
     for rec in tdf.texts:
         st = tdf.resolve_text(rec)
         if st and ex.SIZE_PATTERN.match(st):
-            size_texts.append((rec.x, rec.y, st))
+            size_texts.append((rec.left, rec.cy, st))  # 書き出し(箱の左端)・縦の中央(2026-12-22 から)
     for mx, my, t in candidates_raw:
         below = [(my - sy, st) for sx, sy, st in size_texts
                  if 0 < my - sy <= 250 and abs(sx - mx) <= 250]

@@ -68,9 +68,9 @@ def find_rows(tdf: tb.TdfData) -> list[dict]:
         if dai.rot != 0 or not tb.is_dai_cell(tdf.resolve_text(dai)):
             continue
         left = sorted(
-            [r for r in tdf.texts if r.rot == 0 and abs(r.y - dai.y) < SAME_ROW_Y_TOL
-             and r.x < dai.x and tdf.resolve_text(r)],
-            key=lambda r: r.x,
+            [r for r in tdf.texts if r.rot == 0 and tb.same_row(r, dai, SAME_ROW_Y_TOL)
+             and r.cx < dai.cx and tdf.resolve_text(r)],
+            key=lambda r: r.cx,
         )
         # 同じ高さに製品の表が横に並ぶ図面では、左隣の表の「N台」より右の文字だけを使う
         # (2026-11-13、26-17 の間柱 D1M1P-01。D1M1P340-1|P340|1台 と D1M1P25-1|P25|1台 が並び、
@@ -82,17 +82,24 @@ def find_rows(tdf: tb.TdfData) -> list[dict]:
         # 「1CA1Y23 | C1 | 1台」の左に部材の GPL-12 があり、製品マークになっていた)。
         # 右から左へ見て、文字の間隔が「N台」と左隣の文字の間隔の2.5倍を超えたら、そこより左は使わない
         if left:
-            first = dai.x - left[-1].x
+            # 間隔は文字の箱の左端どうし(2026-12-22 から実際の文字の箱。表の文字はほとんど左上の基準で、以前の記録の座標と同じ)
+            first = dai.left - left[-1].left
             for i in range(len(left) - 1, 0, -1):
-                if left[i].x - left[i - 1].x > TABLE_GAP_RATIO * first:
+                if left[i].left - left[i - 1].left > TABLE_GAP_RATIO * first:
                     left = left[i:]
                     break
         cells = left[-3:]
+        # 製品マーク・設計符号とサイズの間の1文字の書き込み(材質の印「Ｂ」など)は飛ばす(梁モードの
+        # ex.find_product_rows と同じ。2026-12-22、文字の実際の位置で行を見るようになり、左下の基準で書かれた
+        # 「Ｂ」〈26-16 の 2G-01 など〉も同じ行に入るようになった。以前は記録の座標が行から120ずれて外れていた)
+        multi = [r for r in left if len(_norm(tdf.resolve_text(r))) > 1]
+        if len(multi) >= 3 and multi[-1] is left[-1] and len(multi) < len(left):
+            cells = multi[-3:]
         if len(cells) < 3:
             rest.append((dai, left))
             continue
         a, b, c = (_norm(tdf.resolve_text(r)) for r in cells)
-        pos = (cells[0].x, dai.x, dai.y)  # 行の左端X・右端X・高さ(本体を行に割り当てるため)
+        pos = (cells[0].left, dai.cx, dai.top)  # 行の左端X・右端X・高さ(本体を行に割り当てるため。梁の ProductRow の x_mark・x_next・y と同じ)
         if _is_zushi(c):
             labels = _size_code_labels(tdf)
             if a in labels or b not in labels:
@@ -101,7 +108,7 @@ def find_rows(tdf: tb.TdfData) -> list[dict]:
                 code, mark = b, a
             rows.append({"mark": mark, "code": code, "size": None, "zushi": True,
                          "count": _norm(tdf.resolve_text(dai)), "pos": pos,
-                         "cols": (cells[0].x, cells[1].x, cells[2].x), "code_left": code == a})
+                         "cols": tuple(cells), "code_left": code == a})
         elif _is_size(c):
             rows.append({"mark": a, "code": b, "size": c, "zushi": False,
                          "count": _norm(tdf.resolve_text(dai)), "pos": pos})
@@ -114,7 +121,7 @@ def find_rows(tdf: tb.TdfData) -> list[dict]:
         for dai, left in two:
             a, b = (_norm(tdf.resolve_text(r)) for r in left)
             rows.append({"mark": a, "code": b, "size": None, "zushi": True,
-                         "count": _norm(tdf.resolve_text(dai)), "pos": (left[0].x, dai.x, dai.y)})
+                         "count": _norm(tdf.resolve_text(dai)), "pos": (left[0].left, dai.cx, dai.top)})
         rest = [x for x in rest if x not in two]
     rows = rows + _zushi_followers(tdf, rows, rest)
     rows = rows + _shared_rows(tdf, rows)
@@ -146,27 +153,28 @@ def _zushi_followers(tdf: tb.TdfData, rows: list[dict], rest) -> list[dict]:
         return out
     taken = set()
     for n, z in enumerate(zushi):
-        x_a, x_b, x_c = z["cols"]
-        x_code, x_mark = (x_a, x_b) if z["code_left"] else (x_b, x_a)
+        c_a, c_b, c_c = z["cols"]  # 「図示」の行の3つのセルの文字
+        c_code, c_mark = (c_a, c_b) if z["code_left"] else (c_b, c_a)
         members = [z]
         changed = True
         while changed:  # 「図示」の行から1行ずつ上下へたどる
             changed = False
             for k, (dai, left) in enumerate(rest):
-                if k in taken or abs(dai.x - z["pos"][1]) > WIDTH_TOL:
+                if k in taken or abs(dai.cx - z["pos"][1]) > WIDTH_TOL:
                     continue
-                if min(abs(dai.y - m["pos"][2]) for m in members) > ZUSHI_FOLLOW_GAP:
+                if min(abs(dai.top - m["pos"][2]) for m in members) > ZUSHI_FOLLOW_GAP:
                     continue
-                at = {round(r.x, 1): _norm(tdf.resolve_text(r)) for r in left if r.x >= x_a - WIDTH_TOL}
-                code = next((v for x, v in at.items() if abs(x - x_code) <= WIDTH_TOL), None)
-                mark = next((v for x, v in at.items() if abs(x - x_mark) <= WIDTH_TOL), None)
+                # 「図示」の行と同じ列(左・中央・右のどれかがそろう)の文字だけを見る(2026-12-22 から実際の文字の箱)
+                at = [r for r in left if r.cx >= c_a.left - WIDTH_TOL]
+                code = next((_norm(tdf.resolve_text(r)) for r in at if tb.same_col(r, c_code, WIDTH_TOL)), None)
+                mark = next((_norm(tdf.resolve_text(r)) for r in at if tb.same_col(r, c_mark, WIDTH_TOL)), None)
                 if (code != z["code"] or not mark or len(at) != 2
-                        or any(abs(x - x_c) <= WIDTH_TOL for x in at)):
+                        or any(tb.same_col(r, c_c, WIDTH_TOL) for r in at)):
                     continue
                 taken.add(k)
                 changed = True
                 row = {"mark": mark, "code": code, "size": None, "zushi": True,
-                       "count": _norm(tdf.resolve_text(dai)), "pos": (x_a, dai.x, dai.y),
+                       "count": _norm(tdf.resolve_text(dai)), "pos": (c_a.left, dai.cx, dai.top),
                        "group": ("zushi", n)}
                 members.append(row)
                 out.append(row)
@@ -230,8 +238,9 @@ def _size_code_labels(tdf: tb.TdfData) -> set[str]:
         for q in tdf.texts:
             if q is r:
                 continue
-            dy = q.y - r.y
-            if 0 < dy <= max(r.h, 1.0) * 2.0 and abs(q.x - r.x) <= r.h * 3.0:
+            # 1行上 = 箱の縦の中央の差が高さ2つ分以内、同じ列(左・中央・右のどれかがそろう。2026-12-22 から実際の文字の箱)
+            dy = q.cy - r.cy
+            if 0 < dy <= max(r.h, 1.0) * 2.0 and tb.same_col(q, r, r.h * 3.0):
                 s = _norm(tdf.resolve_text(q))
                 if s:
                     codes.add(s)
@@ -244,11 +253,12 @@ _MARK_LETTER = re.compile(r"^[A-Z]$")
 def _has_material_mark(tdf: tb.TdfData, r) -> bool:
     """「□-」のサイズの文字のすぐ左(同じ行、文字の高さ4つ分以内)の文字が英字1文字か。"""
     h = max(r.h, 1.0)
-    left = [q for q in tdf.texts if q is not r and q.rot == r.rot and abs(q.y - r.y) <= h * 0.5
-            and 0.0 < r.x - q.x <= h * 4.0]
+    # 同じ行 = 箱の縦の中央の差が高さの半分以内、左 = 左の文字の中央からこの文字の左端まで(2026-12-22 から実際の文字の箱)
+    left = [q for q in tdf.texts if q is not r and q.rot == r.rot and abs(q.cy - r.cy) <= h * 0.5
+            and 0.0 < r.left - q.cx <= h * 4.0]
     if not left:
         return False
-    nearest = max(left, key=lambda q: q.x)
+    nearest = max(left, key=lambda q: q.cx)
     return bool(_MARK_LETTER.match(_norm(tdf.resolve_text(nearest))))
 
 
@@ -268,7 +278,7 @@ def drawing_box_size(tdf: tb.TdfData) -> tuple[str | None, list[float]]:
         labels = marked
     for r, m in labels:
         key = (float(m.group(1)), float(m.group(2)))
-        groups.setdefault(key, []).append(r.y)
+        groups.setdefault(key, []).append(r.cy)
     if not groups:
         return None, []
     order = sorted(groups, key=lambda k: sum(groups[k]) / len(groups[k]))  # 下(Yが小さい)から
@@ -285,8 +295,8 @@ def _size_below_code(tdf: tb.TdfData, code: str) -> str | None:
         if r.rot != 0 or _norm(tdf.resolve_text(r)) != code:
             continue
         for q in tdf.texts:
-            dy = r.y - q.y
-            if q.rot == 0 and 0 < dy <= max(r.h, 1.0) * 2.0 and abs(q.x - r.x) <= r.h * 3.0:
+            dy = r.cy - q.cy  # _size_code_labels と同じ測り方(2026-12-22 から実際の文字の箱)
+            if q.rot == 0 and 0 < dy <= max(r.h, 1.0) * 2.0 and tb.same_col(q, r, r.h * 3.0):
                 s = _norm(tdf.resolve_text(q))
                 if _is_size(s):
                     found.add(s)
@@ -310,8 +320,9 @@ def _leader_sizes(tdf: tb.TdfData):
             continue
         h = max(r.h, 1.0)
         for ln in tdf.lines:
-            if not (abs(ln.y1 - ln.y2) <= VERT_TOL and 0.0 <= r.y - ln.y1 <= h
-                    and min(ln.x1, ln.x2) <= r.x + LEADER_JOIN_TOL and max(ln.x1, ln.x2) >= r.x):
+            # 下線 = 文字の箱の下端から高さ1つ分以内の水平線で、文字の書き出し(箱の左端)の下を通る(2026-12-22 から実際の文字の箱)
+            if not (abs(ln.y1 - ln.y2) <= VERT_TOL and 0.0 <= r.bottom - ln.y1 <= h
+                    and min(ln.x1, ln.x2) <= r.left + LEADER_JOIN_TOL and max(ln.x1, ln.x2) >= r.left):
                 continue
             for ex_, ey in ((ln.x1, ln.y1), (ln.x2, ln.y2)):
                 for m in tdf.lines:
@@ -942,7 +953,7 @@ def _dim_chains(tdf: tb.TdfData):
     for r in tdf.texts:
         s = _norm(tdf.resolve_text(r))
         if _NUMERIC.match(s):
-            labels.append((r.x, r.y, float(s)))
+            labels.append((r.cx, r.cy, float(s)))  # 文字の箱の中央(2026-12-22 から)
     chains = []
     for x, ys in by_x.items():
         ys = sorted(ys)
@@ -1128,19 +1139,20 @@ def _size_below_cap(tdf: tb.TdfData, cap, own_sizes) -> bool:
     柱の端より内側の長丸だけに使う(2026-11-13、26-17 の B2M3C-12。上端の247下・横988に
     左の梁 SB488 の継手 BJ488、その112下に H-488x300x11x18。梁のガセットのボルトが柱の
     すぐ横にあり、上継手になっていた。柱の上継手は無し)。
-    文字の幅は 文字数×高さ×0.7 で見積もる(サイズの文字は左端が長丸より左に出ることがある)。"""
+    横の重なりは実際の文字の箱で見る(サイズの文字は左端が長丸より左に出ることがある。2026-12-22 から。
+    以前は記録の座標から 文字数×高さ×0.7 で見積もっていた)。"""
     ax, ay, bx, by, r = cap[:5]
     if abs(ay - by) > AXIS_TOL:
         return False
     cy = (ay + by) / 2
     lo_x, hi_x = min(ax, bx) - r, max(ax, bx) + r
     for t in tdf.texts:
-        if t.rot != 0 or not (0.0 < cy - t.y <= SIZE_BELOW_CAP):
+        if t.rot != 0 or not (0.0 < cy - t.cy <= SIZE_BELOW_CAP):
             continue
         s = _norm(tdf.resolve_text(t))
         if not s or not _is_size(s) or not re.search(r"\d\s*[xX×]\s*\d", s) or s.replace(" ", "") in own_sizes:
             continue
-        if t.x <= hi_x and t.x + len(s) * max(t.h, 1.0) * 0.7 >= lo_x:
+        if t.left <= hi_x and t.right >= lo_x:
             return True
     return False
 
