@@ -1106,7 +1106,9 @@
       // 下の段の J断面の見出しが製品の行より 1988 下で「見出しの上2000まで」に入り、梁の右端 15802 より左の 13696 で図を切って、K・P の旗・FB-6x100・U断面などを図の外にしていた)
       var beamR = -Infinity;
       L.forEach(function (l) { if (Math.abs(l[1] - l[3]) > 0.5) return; var x0 = Math.min(l[0], l[2]), x1 = Math.max(l[0], l[2]); if (x1 - x0 >= 3000 && l[1] > v.yMin && l[1] < v.yMin + 5000 && x0 < v.xr && x1 > v.x) beamR = Math.max(beamR, x1); });
-      titles.forEach(function (s) { if (/^[A-Za-z]$/.test(s.letter) && s.y + 2000 > v.yMin && s.y < v.yMax && s.x > v.xr && !inYoryo(s) && !lowerRow(s) && !(s.y < v.yMin && s.x - 1200 < beamR)) v.x1 = Math.min(v.x1, s.x - 1200); });
+      // 製品の行のすぐ上(1000以内)の見出しも、梁の右端より左なら図の右端にしない(2026-12-22、桜島 3B-19 の 3Sb596-22: 梁の右端の S断面〈親梁の取合い〉の見出しで
+      // 梁の途中の 519297 で図を切り、L-100x75x7 1080.7 と右端のサヤ管1つを図の外にしていた)
+      titles.forEach(function (s) { if (/^[A-Za-z]$/.test(s.letter) && s.y + 2000 > v.yMin && s.y < v.yMax && s.x > v.xr && !inYoryo(s) && !lowerRow(s) && !(s.y < v.yMin + 1000 && s.x - 1200 < beamR)) v.x1 = Math.min(v.x1, s.x - 1200); });
       // すべての断面(DK・カタカナも)で決めた右端。名前だけの断面図(外装ALC下地)を探すときだけ使う
       v.x1s = v.x1;
       titles.forEach(function (s) { if (s.y > v.yMin && s.y < v.yMax && s.x > v.xr) v.x1s = Math.min(v.x1s, s.x - 1200); });
@@ -2563,7 +2565,9 @@
           T.forEach(function (u) {
             if (!inView(v, u) || !/^[0-9]+(\.[0-9]+)?$/.test(u.text) || u.x <= a.x || u.x >= b.x) return;
             var yl = a.y + (b.y - a.y) * (u.x - a.x) / (b.x - a.x);
-            if (Math.abs(u.y - yl) < 40) { var n = parseFloat(u.text); if (n > length && n < 30000) length = n; }
+            // 100 以下の数は梁の長さではない(2026-12-22、桜島 3B-19 の 3Sb596-22: 平面図の小梁の取合いの「10」2つの間の「26」を長さにしていた。
+            // 「10」の間隔の半分で切ると、NM2B-07〈離れた「10」どうしの組で 1032.1〉が変わる)
+            if (Math.abs(u.y - yl) < 40) { var n = parseFloat(u.text); if (n > length && n < 30000 && n > 100) length = n; }
           });
         });
       });
@@ -3515,7 +3519,7 @@
       (function () {
         var gen = P.layers.indexOf('GEN') + 1; if (!gen) return;
         var used = {}; Object.keys(items).forEach(function (k) { used[items[k].name] = 1; });
-        var dg = L.filter(function (l) { var dx = Math.abs(l[0] - l[2]), dy = Math.abs(l[1] - l[3]); return l[4] !== gen && dy > 1 && dx > 5 * dy && dx > 500 && inView(v, { x: (l[0] + l[2]) / 2, y: (l[1] + l[3]) / 2 }); });
+        var dg = L.filter(function (l) { var dx = Math.abs(l[0] - l[2]), dy = Math.abs(l[1] - l[3]); return l[4] !== gen && dy > 1 && dx > 3.5 * dy && dx > 500 && inView(v, { x: (l[0] + l[2]) / 2, y: (l[1] + l[3]) / 2 }); });
         var boxes = [];
         dg.forEach(function (a, i) {
           var sa = (a[2] - a[0]) * (a[3] - a[1]) > 0, ax0 = Math.min(a[0], a[2]), ax1 = Math.max(a[0], a[2]), ay0 = Math.min(a[1], a[3]), ay1 = Math.max(a[1], a[3]);
@@ -3524,7 +3528,7 @@
             var bx0 = Math.min(b[0], b[2]), bx1 = Math.max(b[0], b[2]);
             if (Math.abs(Math.min(b[1], b[3]) - ay0) > 1 || Math.abs(Math.max(b[1], b[3]) - ay1) > 1) return;
             var ov = Math.min(ax1, bx1) - Math.max(ax0, bx0);
-            if (ov < 0.8 * Math.max(ax1 - ax0, bx1 - bx0)) return;
+            if (ov < 0.75 * Math.max(ax1 - ax0, bx1 - bx0)) return;
             boxes.push({ x0: Math.min(ax0, bx0), x1: Math.max(ax1, bx1), y0: ay0, y1: ay1, lay: a[4] });
           });
         });
@@ -3532,6 +3536,7 @@
         T.forEach(function (m) {
           if (m.lay !== gen || !RE_MARK.test(m.text) || used[m.text] || !inView(v, m)) return;
           if (T.some(function (u) { return u !== m && u.text === m.text; })) return;
+          if (elevLabels.some(function (lb) { return lb.mark === m.text; })) return;
           var bx = boxes.find(function (b) { return m.x > b.x0 && m.x < b.x1 && ((m.y < b.y0 && b.y0 - m.y < 300) || (m.y > b.y1 && m.y - b.y1 < 300)); });
           if (!bx) return;
           var dBox = function (u) { var dx = u.x < bx.x0 ? bx.x0 - u.x : u.x > bx.x1 ? u.x - bx.x1 : 0, dy = u.y < bx.y0 ? bx.y0 - u.y : u.y > bx.y1 ? u.y - bx.y1 : 0; return Math.hypot(dx, dy); };
@@ -3809,6 +3814,19 @@
         if (!nt && T.some(function (u) { return u.text === '下がり止め' && sameTextGroup(L, textAt(T, lb.sx, lb.sy), u); })) nt = '下がり止め';
         // 「PL-12x300x293 袖壁取合」の表記と同じ引出線の文字のまとまり(sameTextGroup)の「袖壁取合」は備考に(2026-12-14 ユーザー回答「N2G-22 にそろえる」、26-14 N3G-24 の <AGASD3>)
         if (!nt && m3 && T.some(function (u) { return u.text === '袖壁取合' && sameTextGroup(L, textAt(T, lb.sx, lb.sy), u); })) nt = '袖壁取合';
+        // デッキ受けのレイヤの「PL-9」の表記のすぐ上(文字の箱のすき間 1.5H 以内・横に重なる)に、同じレイヤの「デッキ受け」があれば備考に
+        // (2026-12-22 ユーザー指示「確かな差は表のとおり」、桜島 3B-17 の OBBY129・3B-18 の OBBY136: 「PL-9 / デッキ受け / PL-9」と2つの表記の間に書かれ、下の表記の下に符号)
+        if (!nt) {
+          var pt0 = textAt(T, lb.sx, lb.sy);
+          if (pt0 && pt0.tb && /デッキ受/.test(P.layers[pt0.lay - 1] || '')) {
+            var pb0 = tbBox(pt0);
+            if (T.some(function (u) {
+              if (u.text !== 'デッキ受け' || u.lay !== pt0.lay || !u.tb) return false;
+              var ub = tbBox(u), g = ub.y0 - pb0.y1;
+              return g > -0.3 * tbH(pt0) && g < 1.5 * tbH(pt0) && Math.min(ub.x1, pb0.x1) - Math.max(ub.x0, pb0.x0) > 0;
+            })) nt = 'デッキ受け';
+          }
+        }
         add(lb.size, lb.mark, c, nt);
       });   // lb.note = 継手・マーク漏れ(2026-11-27)
 
@@ -3833,6 +3851,13 @@
             var nt = titles.slice().sort(function (a, b) { return dist(a, u) - dist(b, u); })[0];
             if (nt && dist(nt, u) < 3000 && secInfo[nt.letter] && /ALC下地/.test(secInfo[nt.letter].title.sub || '')) { r = tx; return true; }
             return false;
+          });
+          if (r) return r;
+          // 一番近い見出しが ALC下地 でなくても、副題が「…ALC下地」の断面の見出しの窓(上へ2800・横1900)の中で、見出しから3000以内の表記
+          // (2026-12-22、桜島 3B-19 の G断面の「[-150x75x6.5x10」は図の左上〈見出しから2124〉で、一番近い見出しは隣の S断面〈1628〉だった)
+          T.some(function (u) {
+            var tx = u.text.replace(/X/g, 'x'); if (tx.indexOf(pre) !== 0 || !/^[\[L]-[0-9.]+x[0-9.x]+$/.test(tx) || views.some(function (w) { return inView(w, u); })) return false;
+            return alcSecs.some(function (L1) { var hd = secInfo[L1].title; if (u.y > hd.y && u.y - hd.y <= 2800 && Math.abs(u.x - hd.x) <= 1900 && dist(hd, u) < 3000) { r = tx; return true; } return false; });
           });
           return r;
         };
@@ -3887,7 +3912,7 @@
         }
         // スタッド
         T.forEach(function (u) {
-          var sm = /^([0-9]+)-([0-9.]+)φ\s*[hH]=([0-9.]+)$/.exec(u.text); if (!sm || stDone.has(u) || !inR(u.x, u.y + 0) || u.x > t.x + 300 || inSec(u)) return;
+          var sm = /^([0-9]+)-([0-9.]+)φ\s*[hH]=([0-9.]+)$/.exec(u.text); if (!sm || stDone.has(u) || !(u.y > v.yMin && u.y < v.yMax && u.x > v.x0) || u.x > t.x + 300 || inSec(u)) return;   // 書き込みの右 300 まで(2026-12-22、桜島 3B-19 の 3Sb596-21: 「1-16φ h=110」が「[150」より100右)
           if (!T.some(function (k) { return /^※\[[0-9]+に取付/.test(k.text) && Math.abs(u.y - k.y) < 200 && Math.abs(k.x - u.x) < 300; })) return;
           var hh = parseFloat(sm[3]), sl = u.lay;
           var n = L.filter(function (l) {
@@ -4025,13 +4050,15 @@
             if (r !== null || Math.abs(a[0] - e[0]) > 1 || Math.abs(Math.abs(a[1] - a[3]) - fbW) > 1) return;
             var y0 = Math.min(a[1], a[3]), y1 = Math.max(a[1], a[3]);
             if (e[1] < y0 - 1 || e[1] > y1 + 1) return;
-            var hl = function (y) { return L.filter(function (l) { return l[4] === t.lay && Math.abs(l[1] - l[3]) < 0.5 && Math.abs(l[1] - y) < 0.5 && Math.abs(Math.min(l[0], l[2]) - a[0]) < 1 && Math.abs(l[0] - l[2]) > fbW; }); };
+            // 箱の右の辺に当たる形も(2026-12-22、桜島 3B-19 の 3Sb596-23・-24: 梁が継手の左にあり、引出線の先が箱の右の辺)
+            var far = function (l) { return Math.abs(l[0] - a[0]) < 1 ? l[2] : l[0]; };
+            var hl = function (y) { return L.filter(function (l) { return l[4] === t.lay && Math.abs(l[1] - l[3]) < 0.5 && Math.abs(l[1] - y) < 0.5 && (Math.abs(l[0] - a[0]) < 1 || Math.abs(l[2] - a[0]) < 1) && Math.abs(l[0] - l[2]) > fbW; }); };
             hl(y0).forEach(function (h0) {
               if (r !== null) return;
-              var x1 = Math.max(h0[0], h0[2]);
-              if (!hl(y1).some(function (h1) { return Math.abs(Math.max(h1[0], h1[2]) - x1) < 1; })) return;
+              var x1 = far(h0);
+              if (!hl(y1).some(function (h1) { return Math.abs(far(h1) - x1) < 1; })) return;
               if (!vl.some(function (b) { return Math.abs(b[0] - x1) < 1 && Math.abs(Math.min(b[1], b[3]) - y0) < 1 && Math.abs(Math.max(b[1], b[3]) - y1) < 1; })) return;
-              r = x1 - a[0];
+              r = Math.abs(x1 - a[0]);
             });
           });
           return r;
@@ -5493,7 +5520,7 @@
         if (!dkLay.length) return;
         T.forEach(function (d) {
           if (!/^[0-9]+(\.[0-9]+)?$/.test(d.text) || !inView(v, d) || sectionOf(d, titles)) return;
-          var mk = T.filter(function (w) { return RE_MARK.test(w.text) && !RE_NOT_MARK.test(w.text) && !RE_PLATE.test(w.text) && d.y - w.y > 0 && d.y - w.y < 250 && Math.abs(w.x - d.x) < 150 && inView(v, w); });
+          var mk = T.filter(function (w) { return RE_MARK.test(w.text) && !RE_NOT_MARK.test(w.text) && !RE_PLATE.test(w.text) && !secInfo[w.text] && d.y - w.y > 0 && d.y - w.y < 250 && Math.abs(w.x - d.x) < 150 && inView(v, w); });
           if (!mk.length) return;
           var ln = L.filter(function (l) { return dkLay.indexOf(l[4]) >= 0 && Math.abs(l[1] - l[3]) < 0.5 && Math.abs(l[1] - d.y) < 150 && Math.min(l[0], l[2]) < d.x && Math.max(l[0], l[2]) > d.x; });
           var pz = null;
