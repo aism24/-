@@ -146,7 +146,8 @@
       if (u8[i] === 0x38 && u8[i + 3] === 0x80 && dv.getInt32(i, true) === SIZE_LINE && dv.getInt32(i + 4, true) === 1) {
         var x1 = dv.getFloat64(i + 24, true), y1 = dv.getFloat64(i + 32, true);
         var x2 = dv.getFloat64(i + 40, true), y2 = dv.getFloat64(i + 48, true);
-        if (Math.abs(x1) < 1e6 && Math.abs(y1) < 1e6 && Math.abs(x2) < 1e6 && Math.abs(y2) < 1e6) lines.push([x1, y1, x2, y2, u8[i + 10]]);   // 5つ目 = レイヤの番号(レイヤ名の表の並び順+1。2026-11-20、1G-01 で確認)
+        // 座標は1千万まで(2026-12-22、桜島 3B-38: 図面が x=996226〜1021156 に置かれ、100万までにしていたため右側の線がほとんど捨てられて結果が0件だった)
+        if (Math.abs(x1) < 1e7 && Math.abs(y1) < 1e7 && Math.abs(x2) < 1e7 && Math.abs(y2) < 1e7) lines.push([x1, y1, x2, y2, u8[i + 10]]);   // 5つ目 = レイヤの番号(レイヤ名の表の並び順+1。2026-11-20、1G-01 で確認)
       }
       var b1 = u8[i + 1];
       if (u8[i + 3] === 0 && b1 >= 1 && b1 <= 63 && u8[i + 2] === b1 * 2 && (u8[i] === 0 || okHeader(dv, i - 52))) {
