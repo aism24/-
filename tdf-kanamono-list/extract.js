@@ -2490,6 +2490,25 @@
     if (pr.onSite.length || T.some(function (t) { return /現場付/.test(t.text); })) excluded.add('現場付けの製品');
     if (T.some(function (t) { return /フィラー/.test(t.text); })) excluded.add('フィラーPL');
     if (T.some(function (t) { return /吊り?ピース/.test(t.text); })) excluded.add('吊りピース');
+    // 寸法の線を指す「PL-板厚」の表記で、その寸法の線から下りる縦の線の下の端に台形(左右対称の斜めの辺2本が下へ開く形)= 吊りピース(レイヤでは決めない)
+    // (2026-12-22 ユーザー回答、桜島 3B-23: 立面図の右上の「PL-9」は吊りピース。「寸法の先の板を追いかけると吊りピースと判断できる」。3B-17 も同じ書き方)
+    else if (T.some(function (t) {
+      if (!/^PL-[0-9.]+$/.test(t.text)) return false;
+      var H = function (l) { return Math.abs(l[1] - l[3]) < 0.5; }, V = function (l) { return Math.abs(l[0] - l[2]) < 0.5; };
+      var ld = L.find(function (l) { return H(l) && t.y - l[1] >= 0 && t.y - l[1] < 40 && Math.abs(Math.max(l[0], l[2]) - t.x) < 20 && Math.abs(l[0] - l[2]) > 100; }); if (!ld) return false;
+      var tx = Math.min(ld[0], ld[2]), ty = ld[1];
+      var dim = L.filter(function (l) { return l !== ld && H(l) && Math.abs(l[1] - ty) < 0.5 && Math.min(l[0], l[2]) < tx - 1 && Math.max(l[0], l[2]) >= tx - 1; }); if (!dim.length) return false;
+      var x0 = Math.min.apply(null, dim.map(function (l) { return Math.min(l[0], l[2]); })), x1 = Math.max.apply(null, dim.map(function (l) { return Math.max(l[0], l[2]); }));
+      return L.some(function (e) {
+        if (!V(e) || e[0] < x0 - 1 || e[0] > x1 + 1 || Math.abs(Math.max(e[1], e[3]) - ty) >= 20 || Math.abs(e[1] - e[3]) <= 100) return false;
+        var yb = Math.min(e[1], e[3]), x = e[0];
+        var sl = L.filter(function (l) { return !H(l) && !V(l) && Math.hypot(l[2] - l[0], l[3] - l[1]) < 150; }).map(function (l) {
+          return l[1] > l[3] ? { tx: l[0], ty: l[1], bx: l[2], by: l[3] } : { tx: l[2], ty: l[3], bx: l[0], by: l[1] };
+        }).filter(function (q) { return yb - q.ty >= 0 && yb - q.ty < 100 && q.by < q.ty - 20 && Math.abs(q.tx - x) < 120; });
+        var lf = sl.find(function (q) { return q.tx < x && q.bx < q.tx; });
+        return !!lf && sl.some(function (q) { return q.tx > x && q.bx > q.tx && Math.abs(q.by - lf.by) < 1 && Math.abs((q.tx - x) - (x - lf.tx)) < 15; });
+      });
+    })) excluded.add('吊りピース');
     if (T.some(function (t) { return /ネット受け|^K8\s*[(（]/.test(t.text); })) excluded.add('ネット受けピース');
     if (T.some(function (t) { return /サヤ管/.test(t.text); })) excluded.add('サヤ管');
     if (T.some(function (t) { return /^G?J[0-9]+[A-Z]?$/.test(t.text) || /スプライス/.test(t.text); })) excluded.add('スプライスPL');
