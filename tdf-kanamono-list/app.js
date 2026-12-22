@@ -229,7 +229,7 @@ function renderTrained() {
   // 学習日の列は表に出さず、最終学習日だけを閉じるボタンの左に文字で出す。工事番号の列も出さない(まとめ方は今のまま。2026-12-15 ユーザー指示)
   const iKoji = head.indexOf('工事番号');
   const cols = head.map((_, i) => i).filter(i => i !== iDate && i !== iKoji);
-  let h = '<table><thead><tr>' + cols.map(i => { const c = head[i]; return lv[c] ? '<th class="lv' + (lv[c] === trainedLevel ? ' on' : '') + '" data-lv="' + lv[c] + '" title="クリックで切り替え">' + escHtml(c) + '</th>' : '<th>' + escHtml(c) + '</th>'; }).join('') + '</tr></thead><tbody>';
+  let h = '<table><thead><tr>' + cols.map(i => { const c = head[i]; return lv[c] ? '<th class="lv' + (lv[c] === trainedLevel ? ' on' : '') + '" data-lv="' + lv[c] + '" title="クリックで切り替え">' + esc(c) + '</th>' : '<th>' + esc(c) + '</th>'; }).join('') + '</tr></thead><tbody>';
   // つないだ欄は「、」の後ろだけで折り返す(図番の途中で切らない)
   const cell = (g, i) => i === keyLen && i < iNum ? '<td class="joined">' + String(g[i]).split('、').map(x => '<span>' + esc(x) + '</span>').join('、') + '</td>'
     : '<td' + (i === iNum ? ' class="num"' : '') + '>' + esc(g[i]) + '</td>';
