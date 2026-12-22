@@ -448,10 +448,13 @@ async function pickFiles() {
   if (!(await ensureRootPermission())) { toast('「①進行中工事」を読む許可がありません。① サーバー選択からやり直してください', 'error'); return; }
   let handles;
   const startIn = await lastPickDir();
+  // 「開く」を押してから handles が返るまで、ブラウザが全ファイルを調べる間は何も知らせが来ない(枚数が多いと長い)。
+  // 選ぶ画面を開く前に裏で出しておき、閉じたらすぐ見えるようにする。キャンセルなら消す(2026-12-22 ユーザー指示)
+  busy('TDFを読み込んでいます…');
   try {
     handles = await window.showOpenFilePicker({ id: 'tdf' + Math.max(0, state.servers.findIndex(x => x.name === state.server.name)), startIn, multiple: true,
       types: [{ description: 'TDFファイル', accept: { 'application/octet-stream': ['.tdf'] } }], excludeAcceptAllOption: false });
-  } catch (e) { if (e && e.name !== 'AbortError') toast('ファイルを選ぶ画面を開けませんでした: ' + e.message, 'error'); return; }
+  } catch (e) { idle(); if (e && e.name !== 'AbortError') toast('ファイルを選ぶ画面を開けませんでした: ' + e.message, 'error'); return; }
   await startTdfLoading();   // ファイルの場所を調べる間も出す
   const items = [];
   try { for (const h of handles) items.push({ file: await h.getFile(), path: await pathOf(h) }); } catch (e) { idle(); toast('選んだファイルを開けませんでした: ' + e.message, 'error'); return; }
@@ -549,6 +552,7 @@ async function importItems(items) {
   const errors = [], excluded = new Set(), included = new Set(), warns = [], infos = [];
   // 1. 全部を読み、断面図だけの図面(kids)と、それ以外(元の図面になりうるもの)に分ける
   if (!loadT0) await startTdfLoading();
+  await holdTdfLoading();   // 「◯/◯枚目」に移る前に、「TDFを読み込んでいます…」だけの表示を最低1秒出す(2026-12-22 ユーザー指示)
   const reads = [];
   dirCache = new Map();
   try {
@@ -653,6 +657,7 @@ document.addEventListener('drop', async e => {
   e.preventDefault(); dragDepth = 0; $('drop-overlay').classList.remove('active');
   if (!state.started) { toast('先に工場と工事を選んでください', 'error'); return; }
   const its = Array.from(e.dataTransfer.items || []).filter(i => i.kind === 'file');
+  if (its.length) busy('TDFを読み込んでいます…');   // 許可の確認などの前に、すぐ出す
   const pend = its.map(i => ({ file: i.getAsFile(), hp: i.getAsFileSystemHandle ? i.getAsFileSystemHandle() : null }));
   if (state.root) await ensureRootPermission();
   if (its.length) await startTdfLoading();
