@@ -30,7 +30,23 @@ function busy(msg, ratio) {
   const has = typeof ratio === 'number';
   $('status-progress').hidden = !has;
   if (has) { const pc = Math.max(0, Math.min(100, Math.round(ratio * 100))); $('status-bar').style.width = pc + '%'; $('status-pct').textContent = pc + '%'; }
+  $('status-overlay').classList.remove('picking');
   $('status-overlay').classList.add('open');
+}
+// ファイルを選ぶ画面(② )を開いている間の表示(2026-12-22 ユーザー指示「まだ取り込んでないのに『読み込んでいます』は噓っぽい」)。
+// 選んでいる間は「TDFを選んでください」(くるくる無し)。「開く」を押しても、ブラウザは全ファイルを渡し終えるまで知らせてこないので、
+// 選ぶ画面が閉じて操作がこの画面に戻ったこと(focus か、画面の上でマウスが動いたこと)を合図に「TDFを読み込んでいます…」に変える。
+// キャンセルのときに一瞬見えないよう、合図から0.3秒待つ。返り値は後片付け(ファイルを受け取った・キャンセルした ときに呼ぶ)
+function busyPicking() {
+  busy('TDFを選んでください');
+  const sub = document.createElement('div'); sub.className = 'status-sub'; sub.textContent = '(「開く」を押したあとは、そのままお待ちください)';
+  $('status-text').appendChild(sub);
+  $('status-overlay').classList.add('picking');
+  let left = !document.hasFocus(), timer = 0;   // left: 選ぶ画面が開いて、この画面から操作が離れた(離れる前のマウスの動きは合図にしない)
+  const onBlur = () => { left = true; };
+  const onBack = () => { if (left && !timer) timer = setTimeout(() => busy('TDFを読み込んでいます…'), 300); };
+  window.addEventListener('blur', onBlur); window.addEventListener('focus', onBack); document.addEventListener('pointermove', onBack);
+  return () => { clearTimeout(timer); window.removeEventListener('blur', onBlur); window.removeEventListener('focus', onBack); document.removeEventListener('pointermove', onBack); };
 }
 function idle() { $('status-overlay').classList.remove('open'); loadT0 = 0; }
 // TDFの取り込み(2026-12-21 ユーザー指示「取り込んでから読み取り開始までにラグがあり、多くの図面ではフリーズしたように見える」):
@@ -449,12 +465,13 @@ async function pickFiles() {
   let handles;
   const startIn = await lastPickDir();
   // 「開く」を押してから handles が返るまで、ブラウザが全ファイルを調べる間は何も知らせが来ない(枚数が多いと長い)。
-  // 選ぶ画面を開く前に裏で出しておき、閉じたらすぐ見えるようにする。キャンセルなら消す(2026-12-22 ユーザー指示)
-  busy('TDFを読み込んでいます…');
+  // 選んでいる間は「TDFを選んでください」、選ぶ画面が閉じたら「TDFを読み込んでいます…」。キャンセルなら消す(2026-12-22 ユーザー指示)
+  const donePicking = busyPicking();
   try {
     handles = await window.showOpenFilePicker({ id: 'tdf' + Math.max(0, state.servers.findIndex(x => x.name === state.server.name)), startIn, multiple: true,
       types: [{ description: 'TDFファイル', accept: { 'application/octet-stream': ['.tdf'] } }], excludeAcceptAllOption: false });
-  } catch (e) { idle(); if (e && e.name !== 'AbortError') toast('ファイルを選ぶ画面を開けませんでした: ' + e.message, 'error'); return; }
+  } catch (e) { donePicking(); idle(); if (e && e.name !== 'AbortError') toast('ファイルを選ぶ画面を開けませんでした: ' + e.message, 'error'); return; }
+  donePicking();
   await startTdfLoading();   // ファイルの場所を調べる間も出す
   const items = [];
   try { for (const h of handles) items.push({ file: await h.getFile(), path: await pathOf(h) }); } catch (e) { idle(); toast('選んだファイルを開けませんでした: ' + e.message, 'error'); return; }

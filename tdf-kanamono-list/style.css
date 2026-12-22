@@ -143,6 +143,9 @@ table.kl input.note-in { width: 160px; font-size: 13px; padding: 2px 4px; }
 /* 読み込み中のデータバー(2026-11-20 ユーザー指示) */
 .status-main { display: flex; flex-direction: column; gap: 8px; min-width: 260px; max-width: 70vw; }
 #status-text { word-break: break-all; white-space: pre-line; line-height: 1.6; }
+/* ファイルを選んでいる間(くるくるは出さない) */
+#status-overlay.picking .spinner { display: none; }
+.status-sub { font-size: 12px; color: #666; white-space: nowrap; }
 .progress { display: flex; align-items: center; gap: 8px; }
 .progress[hidden] { display: none; }
 .progress-track { flex: 1; height: 10px; background: #e6e9ee; border-radius: 5px; overflow: hidden; }
