@@ -450,6 +450,36 @@ def _axis_key(rot_deg: float, xr: float, yr: float) -> tuple[str, float]:
     return ("xr", round(xr, 0))
 
 
+def _main_axis_by_lines(tdf, items, rot_counts, x_min, x_max, y_ref, y_max):
+    """determine_length の主軸(度)。文字の向きごとに、その向きの寸法の値(同じ値は1回)と同じ長さ(±0.5)・
+    同じ向き(5°以内)の範囲の中の直線の本数を合計し、多い向き。同じなら文字全部の数(rot_counts)が多い向き。"""
+    by_len: dict[int, list] = {}
+    for ln in tdf.lines:
+        mid_x = (ln.x1 + ln.x2) / 2
+        if not (x_min <= mid_x <= x_max and ln.y1 > y_ref and ln.y2 > y_ref
+                and (y_max is None or (ln.y1 < y_max and ln.y2 < y_max))):
+            continue
+        ang = math.degrees(math.atan2(ln.y2 - ln.y1, ln.x2 - ln.x1)) % 180
+        by_len.setdefault(round(ln.length), []).append((ln.length, ang))
+    backed: dict[float, int] = {}
+    seen = set()
+    for _t, v, _x, _y, rot, _xr, _yr in items:
+        key = round(math.degrees(rot), 1)
+        if (key, round(v, 1)) in seen:
+            continue
+        seen.add((key, round(v, 1)))
+        deg = math.degrees(rot) % 180
+        n = 0
+        for k in (round(v) - 1, round(v), round(v) + 1):
+            for length, ang in by_len.get(k, ()):
+                d = abs(ang - deg)
+                if abs(length - v) < 0.5 and min(d, 180 - d) <= 5.0:
+                    n += 1
+        if n:
+            backed[key] = backed.get(key, 0) + n
+    return max(rot_counts.items(), key=lambda kv: (backed.get(kv[0], 0), kv[1]))[0]
+
+
 def determine_length(tdf: tb.TdfData, x_min: float, x_max: float, y_ref: float,
                       min_value: float = 300.0, y_max: float | None = None,
                       line_backed_max: bool = False) -> tuple[float | None, dict]:
@@ -469,10 +499,13 @@ def determine_length(tdf: tb.TdfData, x_min: float, x_max: float, y_ref: float,
         v = _try_float(text)
         if v is None:
             continue
-        # 範囲に入るかは文字の箱の中央で見る。同じ寸法線の系列(取付ピッチ)を見分ける回転後の座標は、
-        # 文字の書き始め(左下)から求める(基準の位置が違っても、同じ線に並ぶ文字は回転後の y がそろう)。
+        # 範囲に入るかは文字の書き始め(回転前の左下 ox・oy)で見る。範囲の左端は製品マークの書き始め
+        # (箱の左端)なので、寸法の文字も書き始めで比べる(2026-12-22、26-19 K3Ab-M4B-09。箱の中央で
+        # 見ると、範囲の17左から書かれた隣の寸法 507.9 が入り、同じ線の文字が3つになって取付ピッチと
+        # みなされ、正しい長さ 1143.2 が消えた)。同じ寸法線の系列(取付ピッチ)を見分ける回転後の座標も
+        # 書き始めから求める(基準の位置が違っても、同じ線に並ぶ文字は回転後の y がそろう)。
         # 角度は参照の文字も自分の記録の値(2026-12-22 から。以前は記録の座標・写し元の角度)
-        if not (x_min <= r.cx <= x_max and r.cy > y_ref and (y_max is None or r.cy < y_max)):
+        if not (x_min <= r.ox <= x_max and r.oy > y_ref and (y_max is None or r.oy < y_max)):
             continue
         key = (round(r.cx, 1), round(r.cy, 1))
         if key in seen_coords:
@@ -499,7 +532,11 @@ def determine_length(tdf: tb.TdfData, x_min: float, x_max: float, y_ref: float,
     for _t, _v, _x, _y, rot, _xr, _yr in items:
         key = round(math.degrees(rot), 1)
         rot_counts[key] = rot_counts.get(key, 0) + 1
-    main_axis_deg = max(rot_counts.items(), key=lambda kv: kv[1])[0]
+    # 向きは、その向きの寸法の値と同じ長さ・同じ向きの直線の本数の合計で決め、同じなら文字の数で決める
+    # (2026-12-22、26-19 K3C-2B-03。斜めの梁 −5.7° と水平の部材 0° の寸法の文字が12対11と拮抗し、
+    # 参照の文字の角度を自分の記録の値にしただけで逆転して、長さを読み違えた。梁の外形線が多い
+    # −5.7° の方が直線は多い。候補の長さを直線の本数で選ぶのと同じ考え方)。直線が無いときは従来どおり。
+    main_axis_deg = _main_axis_by_lines(tdf, items, rot_counts, x_min, x_max, y_ref, y_max)
 
     # 範囲内の最大値の1/5未満の値は「取付ピッチ」等の小さい寸法とみなし、
     # 長さ候補から除外する(小さすぎる値がスコアリングで誤って勝つのを防ぐ)。
@@ -939,7 +976,7 @@ def _text_ends(tdf):
 
 def texts_in_capsule(tdf, capsule):
     """長丸(カプセル)の中に入っている文字の一覧(tdf.texts の順)。文字の開始点か終了点の
-    どちらかがカプセルの中にあるもの。
+    どちらかがカプセルの中にあるもの。2つ以上のときは、文字の箱の中央が長丸の中央に近い順(2026-12-22)。
 
     以前は製品の行ごとに全部の文字と全部の長丸を比べ直していた(梁の抽出時間の約1/4)。
     長丸ごとの結果を tdf に覚え、長丸を囲む四角の外の点は先に除く。判定と結果の順番は
@@ -955,6 +992,12 @@ def texts_in_capsule(tdf, capsule):
             if ((x0 <= sx <= x1 and y0 <= sy <= y1 and _point_in_capsule_no_size(sx, sy, ax, ay, bx, by, r))
                     or (x0 <= ex_ <= x1 and y0 <= ey <= y1 and _point_in_capsule_no_size(ex_, ey, ax, ay, bx, by, r))):
                 got.append(rec)
+        # 2つ以上入っているときは、文字の箱の中央が長丸の中央に近い順にする(2026-12-22、26-17 EMRB-01。
+        # 長丸の左に書かれた溝形鋼のサイズ [-150x75x6.5x10 の右端が右継手 BJ2 の長丸に届き、
+        # 先に見つかったサイズの文字を継手にしていた。長丸の文字は長丸の中央に書かれる)
+        if len(got) > 1:
+            mx, my = (ax + bx) / 2, (ay + by) / 2
+            got.sort(key=lambda rec: math.hypot(rec.cx - mx, rec.cy - my))
         cache[capsule] = got
     return got
 
@@ -1133,6 +1176,16 @@ def _char_multiset_overlap_no_size(a: str, b: str) -> int:
 # 継手と同じ高さとみなす幅(3つ目の方法。2026-11-13、26-17 D1MM2B-03・04 の下の図は継手の文字から313・314下に
 # 梁のサイズが書かれていた)
 _SIZE_NEAR_JOINT_Y_BAND = 400.0
+
+
+def _y_gap(r, y: float) -> float:
+    """高さ y の線から文字の箱までの上下の距離(箱が y にかかっていれば0)。サイズの文字を基準線・継手の
+    近くで探すときに使う(2026-12-22、26-19 K3Ab-3B-15。箱の縦の中央で測ると、梁の上700の所に書かれた
+    H-250x125x6x9 が文字の高さの半分だけ遠くなって範囲の外に出て、下の山形鋼 2L-75x75x9 だけが残った。
+    以前は記録の座標〈ふつうは箱の下端〉で測っていた)。"""
+    if r.bottom <= y <= r.top:
+        return 0.0
+    return min(abs(r.bottom - y), abs(r.top - y))
 _SIZE_WIDE_Y_BAND = 700.0  # 最後の方法: 長さの基準線からこの上下の範囲・長さのX範囲の中のサイズの文字
 
 
@@ -1162,12 +1215,12 @@ def determine_size_no_size(tdf: tb.TdfData, endpoints, left_jobj, right_jobj):
     # 長さの基準線の近く(上下300以内)・長さのX範囲の中に、サイズの文字がちょうど1種類だけあれば、
     # それが梁本体のサイズ(2026-11-11、26-17 B1M2G-01 の 2G2・2G12。継手の近くのサイズ文字は
     # 継手の途中に付く別の部材 BT-300 等を拾ってしまう)。
-    # サイズの文字の位置は、書き出し(箱の左端)と縦の中央で見る(2026-12-22 から実際の文字の箱。以前は記録の座標)
+    # サイズの文字の位置は、横は書き出し(箱の左端)、上下は線から箱までの距離(_y_gap)で見る(2026-12-22 から実際の文字の箱。以前は記録の座標)
     near_ref = set()
     for r in tdf.texts:
         text = tdf.resolve_text(r)
         if (text and _looks_like_size(text) and _has_dims(text) and x_lo <= r.left <= x_hi
-                and abs(r.cy - (_ly + _ry) / 2.0) <= _SIZE_JOINT_Y_BAND):
+                and _y_gap(r, (_ly + _ry) / 2.0) <= _SIZE_JOINT_Y_BAND):
             near_ref.add(text)
     if len(near_ref) == 1:
         return next(iter(near_ref))
@@ -1199,7 +1252,7 @@ def determine_size_no_size(tdf: tb.TdfData, endpoints, left_jobj, right_jobj):
         for r in tdf.texts:
             text = tdf.resolve_text(r)
             if (text and _looks_like_size(text) and _has_dims(text) and x_lo <= r.left <= x_hi
-                    and any(abs(r.cy - y) <= _SIZE_NEAR_JOINT_Y_BAND for y in ys)):
+                    and any(_y_gap(r, y) <= _SIZE_NEAR_JOINT_Y_BAND for y in ys)):
                 found.add(text)
         return next(iter(found)) if len(found) == 1 else None
 
@@ -1211,7 +1264,7 @@ def determine_size_no_size(tdf: tb.TdfData, endpoints, left_jobj, right_jobj):
         for r in tdf.texts:
             text = tdf.resolve_text(r)
             if (text and _looks_like_size(text) and _has_dims(text) and x_lo <= r.left <= x_hi
-                    and abs(r.cy - (_ly + _ry) / 2.0) <= _SIZE_WIDE_Y_BAND):
+                    and _y_gap(r, (_ly + _ry) / 2.0) <= _SIZE_WIDE_Y_BAND):
                 found.add(text)
         if len(found) > 1:
             # 2つ以上あるときは、長さの基準線と同じ長さ・同じ両端の水平な線の上下の幅(梁のせい)と、高さが合うサイズを使う
@@ -1298,7 +1351,7 @@ def determine_size_no_size(tdf: tb.TdfData, endpoints, left_jobj, right_jobj):
         ref_texts = {p[2] for p in refs if _has_dims(p[2]) and re.match(r"^[A-Z]*H-", p[2])
                      and abs(p[1] - (_ly + _ry) / 2.0) <= _SIZE_WIDE_Y_BAND}
         if len(ref_texts) == 1 and not any(
-                x_lo <= r.left <= x_hi and abs(r.cy - (_ly + _ry) / 2.0) <= _SIZE_WIDE_Y_BAND
+                x_lo <= r.left <= x_hi and _y_gap(r, (_ly + _ry) / 2.0) <= _SIZE_WIDE_Y_BAND
                 and (lambda t: t and _looks_like_size(t))(tdf.resolve_text(r)) for r in tdf.texts):
             found = next(iter(ref_texts))
     return found
