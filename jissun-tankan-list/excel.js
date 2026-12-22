@@ -523,10 +523,10 @@
   }
 
   // ---------- 本体 ----------
-  // args: {res: tankan_core.run の結果, kojiName, factory, link(ファイル名) → file:// の URL, onProgress(文, 0〜1), images(既定 true)}
+  // args: {res: tankan_core.run の結果, kojiName, link(ファイル名) → file:// の URL, onProgress(文, 0〜1), images(既定 true)}
   async function build(args) {
     await prepare();
-    const { res, kojiName, factory } = args;
+    const { res, kojiName } = args;
     const link = args.link || (() => '');
     const images = args.images !== false && typeof document !== 'undefined';
     const prog = args.onProgress || (() => {});

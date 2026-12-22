@@ -21,8 +21,25 @@ def _retext(a, text, rot):
     return t
 
 
+_NUM_RE = re.compile(r"\d+(\.\d+)?")
+
+
 def _num(s):
-    return re.fullmatch(r"\d+(\.\d+)?", s) is not None
+    return _NUM_RE.fullmatch(s) is not None
+
+
+def _hlines(t):
+    """図面の横線(高さの差1未満)[(y1, 左端, 右端, 高さの差)]。図面1枚につき1回だけ作る(線の一覧の順番のまま)"""
+    if "_hl" not in t.__dict__:
+        t._hl = [(l.y1, min(l.x1, l.x2), max(l.x1, l.x2), abs(l.y1 - l.y2)) for l in t.lines if abs(l.y1 - l.y2) < 1]
+    return t._hl
+
+
+def _vlines(t):
+    """図面の縦線(横の差0.5未満・長さ100超)[(x, y1, y2)]。図面1枚につき1回だけ作る"""
+    if "_vl" not in t.__dict__:
+        t._vl = [(l.x1, l.y1, l.y2) for l in t.lines if abs(l.x1 - l.x2) < 0.5 and abs(l.y1 - l.y2) > 100]
+    return t._vl
 
 
 _TDF_CACHE = {}   # {ファイル名: (中身のバイト列, 読んだ図面, 文字の一覧)}。続けて取り込んだとき、前と同じ中身の図面は読み直さない(2026-12-09)
@@ -40,7 +57,7 @@ class _Loader:
             raw = fp.read()
         c = _TDF_CACHE.get(name)
         if c is None or c[0] != raw:
-            t = tb.load(self.files[name])
+            t = tb.load(self.files[name], raw)
             c = _TDF_CACHE[name] = (raw, t, self._texts(t))
         return c
 
@@ -76,10 +93,10 @@ class _Loader:
 
 
 def _index(files):
-    """{図番の頭}, {番号: 立面のファイル名}, {番号: 断面(A付き)のファイル名}, 読まなかったTDF。
+    """{図番の頭}, {番号: 立面のファイル名}, {番号: 断面(A付き)のファイル名}, 読まなかったTDF, 同じ図番で使わなかったTDF [(使わない, 使う)]。
     頭に工区が付いて頭が複数ある(26-16 B工区の EB1-1C・EB2-1C・EB3-1C を一緒に選んだ)ときは、節(1C)が同じものを全部読み、
     番号がぶつからないよう鍵を「EB1-1C-01」の形にする(2026-11-26 ユーザー指示)。頭が1つのときは今までどおり「01」"""
-    full, sec, heads, skipped = {}, {}, collections.Counter(), []
+    full, sec, heads, skipped, dup = {}, {}, collections.Counter(), [], []
     for name in files:
         m = FNAME.match(name)
         if not m or not name.lower().endswith(".tdf"):
@@ -87,7 +104,10 @@ def _index(files):
                 skipped.append(name)
             continue
         heads[m.group(1)] += 1
-        (sec if m.group(3) else full)[(m.group(1), m.group(2))] = name
+        d, k = (sec if m.group(3) else full), (m.group(1), m.group(2))
+        if k in d:   # 同じ図番のファイルが2つ(日付違い等)。後から選んだ方を使い、使わない方は読み込み後の案内に出す
+            dup.append((d, k, d[k]))
+        d[k] = name
     if not heads:
         raise ValueError("大組図のファイル名(例 2C-01　261002.tdf・3C-01.tdf)が見つかりません")
     # 節の頭(1C・N1C・D1M3C の形)の図面は、節が違っても全部読む(1〜3節をいっぺんに取り込んで、切板手配を全部の節で照合する。
@@ -100,10 +120,11 @@ def _index(files):
         z1 = zh.most_common(1)[0][0]
         use = sorted(h for h in heads if h.split("-")[-1] == z1)
     skipped += sorted(n for (h, no), n in list(full.items()) + list(sec.items()) if h not in use)
+    dup = [(n, d[k]) for d, k, n in dup if k[0] in use]
     if len(use) == 1:
         z = use[0]
-        return z, {no: n for (h, no), n in full.items() if h == z}, {no: n for (h, no), n in sec.items() if h == z}, skipped
-    return "・".join(use), {f"{h}-{no}": n for (h, no), n in full.items() if h in use}, {f"{h}-{no}": n for (h, no), n in sec.items() if h in use}, skipped
+        return z, {no: n for (h, no), n in full.items() if h == z}, {no: n for (h, no), n in sec.items() if h == z}, skipped, dup
+    return "・".join(use), {f"{h}-{no}": n for (h, no), n in full.items() if h in use}, {f"{h}-{no}": n for (h, no), n in sec.items() if h in use}, skipped, dup
 
 
 def _key(full, dwg):
@@ -155,7 +176,8 @@ BH_MATERIAL = {("○", "B", False): "SN490B", ("○", "C", False): "SN490C"}
 def _mark_shape(t, cx, cy, R=90):
     """印の文字の中心 (cx, cy) を囲む形。○=円 / ◇=斜めの線4本以上 / それ以外は None"""
     circ = [a for a in t.arcs if math.hypot(a.cx - cx, a.cy - cy) < 30 and 30 < a.r < R]
-    segs = [(l.x1, l.y1, l.x2, l.y2) for l in t.lines if max(math.hypot(l.x1 - cx, l.y1 - cy), math.hypot(l.x2 - cx, l.y2 - cy)) < R]
+    near = [l for l in t.lines if abs(l.x1 - cx) < 140 and abs(l.y1 - cy) < 140]   # 先に四角の範囲で絞る(下の2つの半径 R・140 はこの中)
+    segs = [(l.x1, l.y1, l.x2, l.y2) for l in near if max(math.hypot(l.x1 - cx, l.y1 - cy), math.hypot(l.x2 - cx, l.y2 - cy)) < R]
     for _, pts in t.polylines:
         if pts and max(math.hypot(x - cx, y - cy) for x, y in pts) < R:
             segs += [(a[0], a[1], b[0], b[1]) for a, b in zip(pts, pts[1:])]
@@ -166,7 +188,7 @@ def _mark_shape(t, cx, cy, R=90):
         return "◇"
     if not circ and not diag:
         # □(四角で囲んだ印。26-16 の凡例「BCR295 □R印」)。角は中心から少し遠いので広めに見る
-        sq = [(l.x1, l.y1, l.x2, l.y2) for l in t.lines if max(math.hypot(l.x1 - cx, l.y1 - cy), math.hypot(l.x2 - cx, l.y2 - cy)) < 140
+        sq = [(l.x1, l.y1, l.x2, l.y2) for l in near if max(math.hypot(l.x1 - cx, l.y1 - cy), math.hypot(l.x2 - cx, l.y2 - cy)) < 140
               and 60 < math.hypot(l.x2 - l.x1, l.y2 - l.y1) < 200]
         hz = [s for s in sq if abs(s[3] - s[1]) < 1]; vt = [s for s in sq if abs(s[2] - s[0]) < 1]
         if len(hz) >= 2 and len(vt) >= 2 and min(s[1] for s in hz) < cy < max(s[1] for s in hz) and min(s[0] for s in vt) < cx < max(s[0] for s in vt):
@@ -191,7 +213,7 @@ def north_tip(t, T):
         if n:
             ang, (vx, vy), (ex, ey) = n
             return ang if math.hypot(ex - x, ey - y) < math.hypot(vx - x, vy - y) else (ang + 180) % 360
-    return _north_kanji(t, T)
+    return None
 
 
 def _north_kanji(t, T):
@@ -507,7 +529,7 @@ def _chain_col(T, fx, lx=None, letters=None):
 def _beam_zones(t, T, fx):
     """梁の範囲(下面, 上面)。梁 = 立面図の「H-」「BH-」「SH-」等のサイズ表記。表記のすぐ上の横線を下面、せい(最初の数字)を足して上面。
     BH柱の図面では、柱そのもののBH表記(いちばん多いBH表記)は除く"""
-    hl = [l for l in t.lines if abs(l.y1 - l.y2) < 1 and abs(l.x2 - l.x1) > 150]
+    hl = [h for h in _hlines(t) if h[2] - h[1] > 150]
     bh = collections.Counter(s for s, x, y, r, h in T if re.fullmatch(r"BH-\d+x\d+x\d+x\d+", s))
     colsz = {bh.most_common(1)[0][0]} if bh and not any(s.startswith("□-") for s, *_ in T) else set()
     zones = []
@@ -518,7 +540,7 @@ def _beam_zones(t, T, fx):
         m = re.match(r"[A-Z]*H-(\d+)(?:-\d+)?x", s)
         if not m or not (fx - 500 < x < fx + 16000) or h > 100 or s in colsz:
             continue
-        above = [l.y1 for l in hl if 0 < l.y1 - y < 400 and min(l.x1, l.x2) - 50 <= x <= max(l.x1, l.x2) + 50]
+        above = [h_[0] for h_ in hl if 0 < h_[0] - y < 400 and h_[1] - 50 <= x <= h_[2] + 50]
         if above:
             yb = min(above)
             zones.append((yb, yb + int(m.group(1))))
@@ -624,8 +646,7 @@ def _top_is_lower_face(t, p, th, fx, up=True):
     26-12 1節 1C-23 2階: 連なり 289 の下の端は下の ODY3H の上面(9768。下面は 9736)で、板厚 32 が連なりに入っていない"""
     if not up:
         th = -th
-    hl = [(l.y1, min(l.x1, l.x2), max(l.x1, l.x2)) for l in t.lines
-          if abs(l.y1 - l.y2) < 1 and 300 < abs(l.x2 - l.x1) < 2000 and fx - 500 < min(l.x1, l.x2) < fx + 16000]
+    hl = [h[:3] for h in _hlines(t) if 300 < h[2] - h[1] < 2000 and fx - 500 < h[1] < fx + 16000]
     base = [h for h in hl if abs(h[0] - p) < 2]
     def mate(y):
         return any(abs(h[0] - y) < 1.5 and min(h[2], b_[2]) - max(h[1], b_[1]) > 200 for b_ in base for h in hl)
@@ -701,7 +722,7 @@ def _leader_targets(L, f):
 def _inner_face(t, ysec, th, fx):
     """内ダイアの下面の高さ。断面記号の高さ ysec の少し下にある、板厚 th だけ離れた同じ幅の横線の組(柱の内側の幅)を探す。
     26-17 北伊丹 B2M1C-13 断面D: 2107.9・2126.9(PL-19)。見つからなければ None"""
-    hl = [(l.y1, min(l.x1, l.x2), max(l.x1, l.x2)) for l in t.lines if abs(l.y1 - l.y2) < 0.5]
+    hl = [h[:3] for h in _hlines(t) if h[3] < 0.5]
     for _, pts in t.polylines:
         hl += [(a[1], min(a[0], b[0]), max(a[0], b[0])) for a, b in zip(pts, pts[1:]) if abs(a[1] - b[1]) < 0.5]
     hl = [h for h in hl if 200 < h[2] - h[1] < 2000 and fx - 500 < h[1] < fx + 16000 and ysec - 400 < h[0] < ysec + 50]
@@ -714,12 +735,11 @@ def _plate_faces(t, chain, pls, fx, odd=None):
     pts = [chain[0][0] - chain[0][1] / 2]
     for cy, v in chain:
         pts.append(pts[-1] + v)
-    hl = [(l.y1, min(l.x1, l.x2), max(l.x1, l.x2)) for l in t.lines
-          if abs(l.y1 - l.y2) < 1 and 300 < abs(l.x2 - l.x1) < 2000 and fx - 500 < min(l.x1, l.x2) < fx + 16000]
+    hl = [h[:3] for h in _hlines(t) if 300 < h[2] - h[1] < 2000 and fx - 500 < h[1] < fx + 16000]
     # 柱の縦線(外面・内面)。板の線が描かれていない所は、柱の縦線の端が板厚だけ上か下かで見分ける
     #   (26-17 北伊丹 2節 D1M2C-02: 上の2枚 K650-36・K650-32 はブラケットに隠れて横線が無い。柱の縦線は 1976.9〜2220.4 なので、
     #   境目 1940.9 は K650-36 の下面。上の区間 269.5 → 233.5、絵の寸法 347.5 → 311.5。2026-12-08 ユーザー指摘)
-    vl = [(l.x1, l.y1, l.y2) for l in t.lines if abs(l.x1 - l.x2) < 0.5 and abs(l.y1 - l.y2) > 100 and fx - 500 < l.x1 < fx + 16000]
+    vl = [v for v in _vlines(t) if fx - 500 < v[0] < fx + 16000]
 
     def vcount(y):
         return len({round(x, 1) for x, a, b in vl if min(abs(a - y), abs(b - y)) < 1})
@@ -782,7 +802,7 @@ def _beam_spans(t, T, chain, pls, fx):
     if not fc:
         return []
     lo_y, hi_y = fc[0][0] - 60, fc[-1][1] + 60
-    hl = [(l.y1, min(l.x1, l.x2), max(l.x1, l.x2)) for l in t.lines if abs(l.y1 - l.y2) < 0.5]
+    hl = [h[:3] for h in _hlines(t) if h[3] < 0.5]
     for _, pts in t.polylines:
         hl += [(a[1], min(a[0], b[0]), max(a[0], b[0])) for a, b in zip(pts, pts[1:]) if abs(a[1] - b[1]) < 0.5]
     hl = [h for h in hl if fx - 500 < h[1] < fx + 16000 and lo_y < h[0] < hi_y]
@@ -880,8 +900,7 @@ def _split_parts(nz, chain_all, bz, t, T, fx, TOL=60, lx=None, dep6=False, pls=N
     fc = None
     if pls and len(pls) == len(nz) and all(pls) and len(ch) == len(nz) - 1 and idx == list(range(len(nz))):
         fc = _plate_faces(t, [c for _, c in ch], [(None, th) for th in pls], fx)
-    hl_ = [(l.y1, min(l.x1, l.x2), max(l.x1, l.x2)) for l in t.lines
-           if abs(l.y1 - l.y2) < 0.5 and abs(l.x2 - l.x1) > 100 and fx - 500 < min(l.x1, l.x2) < fx + 16000] if fc else []
+    hl_ = [h[:3] for h in _hlines(t) if h[3] < 0.5 and h[2] - h[1] > 100 and fx - 500 < h[1] < fx + 16000] if fc else []
 
     hl_.sort()
     hy_ = [h[0] for h in hl_]
@@ -997,9 +1016,7 @@ def extract(L, Z, full, sec, order_rows, progress=None):
                                    and fls[0][0] - 300 < y < fls[-1][0] + 300):
             lx = []
         if not lx:   # 断面記号の列が階ラベルより右(26-14 心斎橋: 階ラベルの右 約1900)。断面図の「○ SEC」にある記号だけ
-            _sp = [(b.cx, b.cy) for b in TA if b[0] == "SEC"]
-            _sl = {a[0] for a in TA if re.fullmatch(r"[A-Z]", a[0]) and any(abs(a.cy - sy) < 5 and 0 < sx - a.cx < 400 for sx, sy in _sp)}
-            lx = [round(x) for s, x, y, r, h in T if re.fullmatch(r"[A-Z]", s) and s in _sl and fx < x < fx + 2500 and abs(r) < 0.05 and _fy0 < y < _fy1]
+            lx = [round(x) for s, x, y, r, h in T if re.fullmatch(r"[A-Z]", s) and s in _sl0 and fx < x < fx + 2500 and abs(r) < 0.05 and _fy0 < y < _fy1]
         if not lx:
             log.append(f"{dwg}: 断面記号無し"); continue
         lx = max(set(lx), key=lx.count)
@@ -1775,7 +1792,7 @@ def cautions(L, full, blocks, ver):
 
 def run(files, orders_csv, setsu=None, progress=None):
     """progress(段階, 何番目, 全体の数, 図番) … 進み具合を画面に出すため(省略可)"""
-    Z, full, sec, skipped = _index(files)
+    Z, full, sec, skipped, dup = _index(files)
     # 節: 図番の頭ごとに「WA1-1C」→「1C」→1節、「N1C」(26-14 心斎橋 N棟)→1節。いくつかの節を一緒に読んだときは「1〜3節」(続かなければ「1・3節」)
     nums = sorted({int(_ms.group(1)) for h in Z.split("・") for _ms in [re.search(r"(\d+)C$", h.split("-")[-1])] if _ms})
     setsus = {f"{n}節" for n in nums}
@@ -1879,6 +1896,10 @@ def run(files, orders_csv, setsu=None, progress=None):
         caution.insert(0, ("読まなかったファイル", "\n".join(
             [f"次の {len(skipped)} 個のTDFは、図番の頭が節の形(1C・N1C 等)でないか、大組図のファイル名の形でないため読んでいません。"] +
             [f"  {n}" for n in skipped])))
+    if dup:   # 同じ図番のファイルを2つ以上選んだとき。黙って外さない
+        caution.insert(0, ("同じ図番のファイルが2つ以上あります", "\n".join(
+            ["同じ図番の図面は1つだけ使います。違う方を使いたいときは「リセット」して、使う図面だけを選んでください。"] +
+            [f"  {b_} を使い、{a_} は使っていません。" for a_, b_ in dup])))
     kc = collections.Counter()   # 図面の表題欄の工事名(図面でいちばん多いもの)
     for f in full.values():
         try:

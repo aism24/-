@@ -5,7 +5,7 @@
 // GAS のウェブアプリ URL(スプレッドシート「短管リスト」の gas/Code.gs をデプロイしたもの)
 const GAS_URL = 'https://script.google.com/macros/s/AKfycbziB1nE6QDN_ADEwtrSo6o3WE06uqIgvRLdpQ1JJqhY35Vj_Btk7TIJ_xvpkw1zfHYHTQ/exec';
 const PYODIDE_URL = 'https://cdn.jsdelivr.net/pyodide/v0.26.4/full/pyodide.js';   // tdf-master-web と同じ版
-const PY_FILES = ['tdf_binary.py', 'plate.py', 'tankan_core.py'], PY_VER = '20261222c';
+const PY_FILES = ['tdf_binary.py', 'plate.py', 'tankan_core.py'], PY_VER = '20261222d';
 const LS_KEY = 'jissun-tankan-list:last';
 const LS_SETTINGS = 'jissun-tankan-list:settings';
 
@@ -34,6 +34,19 @@ function busy(msg, ratio) {
   $('status-overlay').classList.add('open');
 }
 function idle() { $('status-overlay').classList.remove('open'); }
+// 図面の読み取り・Excel の作成の間は、新しい図面を受け付けない(ドロップは暗い画面の上からでも届き、読み取りが2つ同時に走っていた)
+function working() {
+  if (!$('status-overlay').classList.contains('open')) return false;
+  toast('処理が終わってから、もう一度図面を選んでください', 'error');
+  return true;
+}
+// エラーの文。Python のエラーは長い記録の最後の行だけを出す(全文はコンソールに)
+function errText(e) {
+  const s = String(e && e.message || e);
+  if (!/^Traceback/m.test(s)) return s;
+  console.error(s);
+  return s.trim().split('\n').pop().replace(/^ValueError: /, '');
+}
 // download: 渡すと OK の横に「このテキストをダウンロードする」ボタンを出す(押すと download() を呼ぶ。案内は閉じない)
 function notice(title, body, lines, download) {
   return new Promise(resolve => {
@@ -154,7 +167,7 @@ $('start-btn').addEventListener('click', () => {
   document.body.classList.add('app-started'); state.started = true;
   if (changed) { state.files = []; state.res = null; state.orders = null; }   // 工事を変えたら読んだ結果は捨てる
   renderServer(); render();
-  preloadPy();
+  preloadPy(); fetchOrders(no); TankanExcel.prepare().catch(() => {});
 });
 $('btn-change').addEventListener('click', () => { $('start-modal').classList.remove('hidden'); });
 $('start-cancel-btn').addEventListener('click', () => { $('start-modal').classList.add('hidden'); });
@@ -213,7 +226,8 @@ function fileUrl(dir, name) {
   if (!dir) return '';
   const n = dir.replace(/\\/g, '/').replace(/\/+$/, '');
   const path = n + '/' + name;
-  return (/^\/\//.test(n) ? 'file:' + path : 'file:///' + path.replace(/^\/+/, '')).replace(/ /g, '%20');
+  // # はその後ろがシート内の場所とみなされ、% は符号の始まりとみなされるので置き換える(% を先に)
+  return (/^\/\//.test(n) ? 'file:' + path : 'file:///' + path.replace(/^\/+/, '')).replace(/%/g, '%25').replace(/#/g, '%23').replace(/ /g, '%20');
 }
 // 画面の図番クリック(jissun:// → パソコン側の設定で実寸法師が開く)
 function jissunUrl(dir, name) {
@@ -365,7 +379,7 @@ async function pickFiles() {
     handles = await window.showOpenFilePicker({ id: 'tdf' + Math.max(0, state.servers.findIndex(x => x.name === state.server.name)), startIn: await lastPickDir(), multiple: true,
       types: [{ description: 'TDFファイル', accept: { 'application/octet-stream': ['.tdf'] } }], excludeAcceptAllOption: false });
   } catch (e) { if (e && e.name !== 'AbortError') toast('ファイルを選ぶ画面を開けませんでした: ' + e.message, 'error'); return; }
-  if (!handles.length) return;
+  if (!handles.length || working()) return;
   busy('図面を読んでいます…', 0);   // 「開く」の直後に出す(ファイルの受け取りにも数秒かかる)
   const items = [];
   try {
@@ -375,7 +389,7 @@ async function pickFiles() {
   await readDrawings(items);
 }
 $('btn-files').addEventListener('click', pickFiles);
-$('file-input').addEventListener('change', e => { const fs = Array.from(e.target.files); e.target.value = ''; readDrawings(fs.map(f => ({ file: f, path: '' }))); });
+$('file-input').addEventListener('change', e => { const fs = Array.from(e.target.files); e.target.value = ''; if (!working()) readDrawings(fs.map(f => ({ file: f, path: '' }))); });
 let dragDepth = 0;
 document.addEventListener('dragenter', e => { e.preventDefault(); dragDepth++; $('drop-overlay').classList.add('active'); });
 document.addEventListener('dragleave', e => { e.preventDefault(); if (--dragDepth <= 0) { dragDepth = 0; $('drop-overlay').classList.remove('active'); } });
@@ -383,6 +397,7 @@ document.addEventListener('dragover', e => e.preventDefault());
 document.addEventListener('drop', async e => {
   e.preventDefault(); dragDepth = 0; $('drop-overlay').classList.remove('active');
   if (!state.started) { toast('先に工場と工事を選んでください', 'error'); return; }
+  if (working()) return;
   const its = Array.from(e.dataTransfer.items || []).filter(i => i.kind === 'file');
   const pend = its.map(i => ({ file: i.getAsFile(), hp: i.getAsFileSystemHandle ? i.getAsFileSystemHandle() : null }));
   if (!pend.length) return;
@@ -451,6 +466,19 @@ function loadPyWorker(onProgress) {
 function canUseWorker() { return typeof Worker !== 'undefined' && location.protocol !== 'file:'; }
 function preloadPy() { setTimeout(() => { (canUseWorker() ? loadPyWorker() : loadPy()).catch(() => {}); }, 300); }
 
+// 注文書は「開始」の直後に裏で取り始める(図面を選んでから取ると約3秒待つ)。5分より古い・失敗したものは取り直す。
+// 30秒返事が無ければあきらめて、注文書なしで続ける(以前は 25% のまま止まっていた)
+const ORDERS_FRESH_MS = 5 * 60 * 1000, ORDERS_WAIT_MS = 30 * 1000;
+let ordersCache = null;
+function fetchOrders(koji) {
+  if (ordersCache && ordersCache.koji === koji && Date.now() - ordersCache.at < ORDERS_FRESH_MS) return ordersCache.p;
+  const c = { koji, at: Date.now() };
+  c.p = withTimeout(apiGet({ action: 'orders', koji }), ORDERS_WAIT_MS)
+    .then(o => { if (o === TIMEOUT) throw new Error(`${ORDERS_WAIT_MS / 1000}秒待っても返事がありませんでした`); return o; })
+    .catch(e => { if (ordersCache === c) ordersCache = null; return { error: e.message }; });
+  ordersCache = c;
+  return c.p;
+}
 async function readDrawings(items) {
   items = items.filter(it => /\.tdf$/i.test(it.file.name));
   if (!items.length) { idle(); return; }
@@ -459,10 +487,11 @@ async function readDrawings(items) {
   const prev = (state.files || []).filter(p => !items.some(it => it.file.name === p.file.name));
   if (prev.length) toast(`前に読んだ ${prev.length} 個の図面に足して、合わせて ${prev.length + items.length} 個を読みます(やり直すときは「リセット」)`);
   items = prev.concat(items);
+  const before = { files: state.files, res: state.res, orders: state.orders };
   state.files = items; state.res = null;
   try {
     busy('図面を読んでいます…', 0.1);
-    const ordersP = apiGet({ action: 'orders', koji: state.kojiNo }).catch(e => ({ error: e.message }));
+    const ordersP = fetchOrders(state.kojiNo);
     const excelP = TankanExcel.prepare().catch(() => null);   // 単重表(画面の重量に使う)とひな形
     const prep = r => busy('図面を読む準備をしています…(初回だけ数秒かかります)', 0.1 + r * 0.05);
     // 段階ごとの重み(図面の読み取りがいちばん重い)。各段階は「i 個目を始める」ときに呼ばれるので、終わった数 i/n で進める
@@ -503,8 +532,10 @@ async function readDrawings(items) {
     busy('読み込みが終わりました', 1);   // 100% を見せてから閉じる(2026-12-09 ユーザー指示)
     await new Promise(r => setTimeout(r, 400));
   } catch (e) {
+    // 読めなかった図面は残さない(残すと、次に選んだ図面と一緒に読んでまた失敗する)。前に読んだ結果に戻す
+    Object.assign(state, before);
     idle(); render();
-    await notice('図面を読めませんでした', String(e && e.message || e));
+    await notice('図面を読めませんでした', errText(e));
     return;
   }
   idle(); render();
@@ -602,7 +633,7 @@ $('btn-excel').addEventListener('click', async () => {
   try {
     busy('Excelを作っています…', 0);
     const blob = await TankanExcel.build({
-      res: state.res, kojiName, factory: state.factory,
+      res: state.res, kojiName,
       chumon: (state.orders && state.orders.chumon) || [],
       link: n => fileUrl(dirOf(n), n), onProgress: (msg, r) => busy(msg, r),
     });
@@ -623,3 +654,4 @@ $('btn-reset').addEventListener('click', async () => {
 });
 
 loadSettings();
+if (canUseWorker()) preloadPy();   // Python の準備は、工場・工事を選んでいる間に裏で済ませる
