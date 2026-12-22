@@ -85,9 +85,7 @@
       const st = idx - 52;
       if (st < 0 || idx + 12 > len) continue;
       const x = dv.getFloat64(st + 4, true), y = dv.getFloat64(st + 12, true), h = dv.getFloat64(st + 20, true);
-      const w = dv.getFloat64(st + 28, true), rot = dv.getFloat64(st + 36, true);
-      // 基準の位置(記録の11バイト前。その前の1バイトが 1=文字・5=寸法の文字のときだけ)
-      const anchor = st >= 12 && (data[st - 12] === 1 || data[st - 12] === 5) ? data[st - 11] : -1;
+      const rot = dv.getFloat64(st + 36, true);
       const id = dv.getUint32(st + 48, true);
       const val1 = dv.getInt32(idx + 4, true);
       let text = null;
@@ -98,37 +96,16 @@
         if (nul !== -1) raw = raw.subarray(0, nul);
         if (raw.length) text = decodeSjis(raw);
       }
-      recs.push({ x, y, h, w, rot, id, text, anchor });
+      recs.push({ x, y, h, rot, id, text });
     }
     const body = new Map();
     for (const r of recs) if (r.text != null && !body.has(r.id)) body.set(r.id, r.text);
     const out = [];
     for (const r of recs) {
       const s = r.text != null ? r.text : body.get(r.id);
-      if (s && s.trim()) out.push(Object.assign({ s: s.trim(), h: r.h }, textBox(r, s)));
+      if (s && s.trim()) out.push({ x: r.x, y: -r.y, s: s.trim(), h: r.h });
     }
     return out; // y は下向き(図の上の方が小さい)
-  }
-
-  // 文字の実際の箱(2026-12-22)。実寸法師は文字の基準の位置を9つから選べ、記録の x・y はその基準の位置。
-  // 基準の種類 anchor: 横 = (値>>4)&3 で 0左・1中央・2右、縦 = 値>>6 で 0下・1中・2上(それ以外・読めないときは左下)。
-  // 文字の幅 = 2 × 文字幅の値(記録の +28)× 文字数(値がおかしいときだけ 高さ×0.7×文字数)。回転も入れる。
-  // tdf-master-web/scripts/tdf_binary.py の _set_box と同じ計算。y は下向きに直して返す:
-  //   x, y = 実際の文字の左下(書き始め。以前は記録の座標で、左下の基準でない文字はずれていた)
-  //   left・right・top(上の辺)・bottom(下の辺)・cx・cy = 箱の端と中央
-  function textBox(r, text) {
-    const a = r.anchor;
-    const ok = a >= 0 && (a & 15) === 0 && ((a >> 4) & 3) < 3 && (a >> 6) < 3;
-    const hx = ok ? (a >> 4) & 3 : 0, vy = ok ? a >> 6 : 0;
-    const n = [...text].length;
-    const width = r.w > 0 && r.w < 2 * r.h ? 2 * r.w * n : r.h * 0.7 * n;
-    const cs = Math.cos(r.rot), sn = Math.sin(r.rot);
-    const u0 = -hx * width / 2, v0 = -vy * r.h / 2;
-    const pts = [[u0, v0], [u0 + width, v0], [u0, v0 + r.h], [u0 + width, v0 + r.h]]
-      .map(([u, v]) => [r.x + u * cs - v * sn, -(r.y + u * sn + v * cs)]);
-    const xs = pts.map(p => p[0]), ys = pts.map(p => p[1]);
-    const left = Math.min(...xs), right = Math.max(...xs), top = Math.min(...ys), bottom = Math.max(...ys);
-    return { x: pts[0][0], y: pts[0][1], left, right, top, bottom, cx: (left + right) / 2, cy: (top + bottom) / 2 };
   }
 
   // ---------------------------------------------------------------- 継手基準図を読む
@@ -231,7 +208,7 @@
     for (const n of order) joints.set(n, { A: zuban, B: n.s, tdf: path || '', file: fileName, bolts: [], warn: [] });
     // 「上FLG」「下FLG」(上下でSPLを分けた継手。26-14 NJ-05)も FLG として見る。
     // 「上 FLG」のような空白は除いて見る(26-17 GJ-03 J340NA)
-    const labels = ts.map(t => Object.assign({}, t, { s: t.s.replace(/\s/g, '') }))
+    const labels = ts.map(t => ({ x: t.x, y: t.y, s: t.s.replace(/\s/g, '') }))
       .filter(l => /^(上|下)?FLG$/.test(l.s) || l.s === 'WEB');
     // 上の行から順に見る(「FLG の行の下の行 = Fr内」を、ファイル内の文字の順番に左右されずに決めるため)
     const byPos = ts.slice().sort((a, b) => a.y - b.y || a.x - b.x);
@@ -247,11 +224,11 @@
       if (mb) { j.bolts.push(t.s); continue; }
       if (mf) { j.S = 'PL' + fmt(Number(mf[2])); continue; }
       const cnt = Number(ms[1]), th = ms[2] === '※' ? '※' : Number(ms[2]), a = Number(ms[3]), b = Number(ms[4]);
-      // 同じ高さ(文字の箱の中央の高さ)で、左のいちばん近い見出し(26-17 J340NA は見出しと文字の間が少し広い)
+      // 同じ高さで、左のいちばん近い見出し(26-17 J340NA は見出しと文字の間が少し広い)
       let lab = null;
       for (const l of labels) {
         const dx = t.x - l.x;
-        if (Math.abs(l.cy - t.cy) < 20 * scale && dx > 0 && dx < 600 * scale && (!lab || dx < t.x - lab.x)) lab = l;
+        if (Math.abs(l.y - t.y) < 20 * scale && dx > 0 && dx < 600 * scale && (!lab || dx < t.x - lab.x)) lab = l;
       }
       const info = splInfo.get(j) || { lines: 0, labeled: false, side: null, split: null, all: [] };
       info.lines++; if (lab) info.labeled = true;
