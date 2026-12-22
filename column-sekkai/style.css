@@ -150,3 +150,16 @@ main { flex: 1; display: flex; flex-direction: column; gap: 14px; padding: 16px 
   #import-bar { flex-wrap: wrap; }
   #import-bar .big-btn { flex-basis: 140px; }
 }
+
+/* 注文書と、チェックの結果 */
+.big-btn.check { border-style: solid; border-color: #f39c12; background: #fff0d6; }
+#orders:empty, #check:empty { display: none; }
+#check { display: flex; flex-direction: column; gap: 16px; }
+.card.ng { border-left: 6px solid #c0392b; }
+.card.cut { border-left: 6px solid #f39c12; }
+.card .scroll { max-height: 60vh; overflow: auto; }
+.card .scroll th { position: sticky; top: 0; }
+.card select { max-width: 100%; padding: 4px 6px; font-size: 13px; }
+.card ul { margin: 0 0 0 20px; line-height: 1.8; }
+.list-bar .header-btn { white-space: nowrap; }
+#check td:not(:last-child), #check th { white-space: nowrap; }

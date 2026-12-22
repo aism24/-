@@ -239,3 +239,29 @@ export async function buildWorkbook(ExcelJS, list, { name, linkOf }) {
   page(backing, '1:2');
   return wb;
 }
+
+// チェックの結果のExcel。tables は { name(シート名), title, rows } の配列
+export async function buildCheckWorkbook(ExcelJS, tables, { name, linkOf }) {
+  const wb = new ExcelJS.Workbook();
+  const columns = [['図番', 21, 'drawingNo'], ['製品名', 26, 'product'], ['フロア', 9, 'floor'], ['サイズ', 22, 'size'], ['長さ', 13, 'length'], ['備考', 90, 'note']];
+  for (const t of tables) {
+    const ws = wb.addWorksheet(t.name);
+    title(ws, `${name} コラム切開明細チェック【${t.title}】`, `${t.rows.length}件　※長さは切断長さ。図面から読んだ値（図面に無いものは注文書の値）。`);
+    columns.forEach(([text, width], i) => { ws.getColumn(i + 1).width = width; head(ws.getCell(4, i + 1), text); });
+    ws.getRow(4).height = TALL;
+    t.rows.forEach((r, k) => {
+      columns.forEach(([, , key], i) => {
+        const v = r[key];
+        put(ws.getCell(5 + k, i + 1), key === 'length' && /^\d+$/.test(v) ? Number(v) : v, { align: key === 'floor' ? 'center' : key === 'length' ? 'right' : 'left', format: key === 'length' ? INT : undefined, wrap: key === 'note' });
+      });
+      if (r.fileName) {
+        const cell = ws.getCell(5 + k, 1);
+        cell.value = { text: r.drawingNo, hyperlink: linkOf(r) };
+        cell.font = { name: FONT, size: 9, underline: true, color: { argb: 'FF0563C1' } };
+      }
+    });
+    ws.views = [{ state: 'frozen', ySplit: 4 }];
+    page(ws, '1:4');
+  }
+  return wb;
+}

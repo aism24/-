@@ -43,3 +43,24 @@ export function olderCopies(entries) {
   }
   return new Set([...groups.values()].flatMap(g => g.sort(newerFirst).slice(1)));
 }
+
+// ---- 注文書(切開明細のExcel) ----
+// 「注文番号」フォルダの中の、工事番号で始まるフォルダ → 名前に「切開」のあるフォルダ → Excel
+const startsWithKoji = (name, no) => nfkc(name).trim().startsWith(no) && !/^\d/.test(nfkc(name).trim().slice(no.length));
+
+// 「注文番号」フォルダらしいか(工事番号で始まるフォルダがある)
+export async function looksLikeOrders(dir) {
+  for await (const e of dir.values()) if (e.kind === 'directory' && /^\d{2}-\d{2}/.test(nfkc(e.name))) return true;
+  return false;
+}
+export async function findOrders(dir, no) {
+  const pick = async (parents, test) => {
+    const found = [];
+    for (const p of parents) for await (const e of p.values()) if (test(e)) found.push(e);
+    return found;
+  };
+  const koji = await pick([dir], e => e.kind === 'directory' && startsWithKoji(e.name, no));
+  const cut = await pick(koji, e => e.kind === 'directory' && /切開/.test(nfkc(e.name)));
+  // 「~$」は、だれかが開いている間だけできる控え
+  return pick(cut, e => e.kind === 'file' && /\.xls[xm]$/i.test(e.name) && !e.name.startsWith('~$'));
+}

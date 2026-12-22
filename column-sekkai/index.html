@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>コラム切開明細作成＆チェック</title>
 <link rel="icon" href="assets/jissun-icon.png">
-<link rel="stylesheet" href="style.css?v=20261222a">
+<link rel="stylesheet" href="style.css?v=20261222b">
 </head>
 <body>
 
@@ -51,9 +51,12 @@
     <div id="import-bar">
       <span id="server-btns"></span>
       <button type="button" class="big-btn files" id="btn-folder" disabled>② 柱詳細図フォルダ選択<span class="btn-sub">（何度でも可能）</span></button>
+      <button type="button" class="big-btn check" id="btn-check" disabled>③【コラム切開明細チェック】<span class="btn-sub">（注文書と比べる）</span></button>
     </div>
     <div id="repick-row"><button type="button" class="link-btn" id="repick-root" style="display:none">選んだサーバーの「①進行中工事」を選び直す</button></div>
+    <div id="orders"></div>
     <div id="result"></div>
+    <div id="check"></div>
   </div>
 </main>
 
@@ -68,7 +71,7 @@
 <div id="status-overlay" class="overlay"><div class="status-box"><div class="spinner"></div><div class="status-main"><div id="status-text">処理中…</div><div id="status-progress" class="progress" hidden><div class="progress-track"><div id="status-bar" class="progress-bar"></div></div><span id="status-pct" class="progress-pct">0%</span></div></div></div></div>
 <div id="toast"></div>
 
-<script type="module" src="app.js?v=20261222a"></script>
+<script type="module" src="app.js?v=20261222b"></script>
 <script src="to-launcher.js?v=20261222a" data-target="header h1" data-mode="beforePrev"></script>
 </body>
 </html>
