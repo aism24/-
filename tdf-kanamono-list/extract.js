@@ -4771,20 +4771,28 @@
         var len = Math.round(Math.abs(vt[1] - vt[3]) * 10) / 10;
         if (!T.some(function (d) { var sc = sectionOf(d, titles); return sc && sc.letter === L1 && /^[0-9]+(\.[0-9]+)?$/.test(d.text) && Math.abs(parseFloat(d.text) - len) < 0.15; })) return false;
         var vv = L.filter(function (l) { return l[4] === lay && Math.abs(l[0] - l[2]) < 0.5 && Math.abs(l[1] - l[3]) > 20 && inV(l[0], (l[1] + l[3]) / 2); });
-        var n = 0, seen = {};
+        var n = 0, seen = {}, chX = [];
         vv.forEach(function (a) {
           var y0 = Math.min(a[1], a[3]), y1 = Math.max(a[1], a[3]);
           var at = function (dx) { return vv.some(function (b) { return Math.abs(b[0] - a[0] - dx) < 0.6 && Math.abs(Math.min(b[1], b[3]) - y0) < 0.6 && Math.abs(Math.max(b[1], b[3]) - y1) < 0.6; }); };
           if (!at(B) || !(at(tw) || at(B - tw))) return;
-          var k = Math.round(a[0]); if (seen[k]) return; seen[k] = 1; n++;   // 上下に分けて描いた1本(135 + 250 = 385)は1本
+          var k = Math.round(a[0]); if (seen[k]) return; seen[k] = 1; n++; chX.push(a[0]);   // 上下に分けて描いた1本(135 + 250 = 385)は1本
         });
         if (!n) return false;
         add(shape, len, n, si.title.sub); doneShape[shape] = 1;
-        // 旗より多く数えたときは、同じ断面の板も同じ数にする(下の平面図の読み方と同じ。U断面の [-100 2本の下の PL-9 OBRY28 も2枚)
+        // 断面の板は、溝形鋼の下(フランジ幅の範囲。前後10まで)の梁の中にその板厚の縦線の組がある場所だけを数え、旗より多い分を足す
+        // (2026-12-22 ユーザー指摘「582-1 の OBRY28 の枚数をもう一度調べて」、桜島 3B-31: [-100 は2本だが、下に PL-9 があるのは右の1本だけ。6 → 5)
         var nFl = flagsBySec[L1] ? flagsBySec[L1].matched.length + flagsBySec[L1].unmatched : 0;
-        if (nFl && n > nFl && !doneShape['#plates' + L1]) {
+        if (elev && nFl && n > nFl && !doneShape['#plates' + L1]) {
           doneShape['#plates' + L1] = 1;
-          Object.keys(si.plates).forEach(function (m) { var pl = si.plates[m]; add(pl.size, m, (n - nFl) * pl.n, pl.note || si.title.sub || ''); });
+          var inB = vlines.filter(function (l) { return Math.min(l.y1, elev.top) - Math.max(l.y0, elev.bot) > (elev.top - elev.bot) * 0.5 && inView(v, { x: l.x, y: (l.y0 + l.y1) / 2 }); });
+          Object.keys(si.plates).forEach(function (m) {
+            var pl = si.plates[m], th = thickOf(pl.size);
+            var np = chX.filter(function (x) {
+              return inB.some(function (p) { return p.x >= x - 10 && p.x <= x + B + 10 && inB.some(function (q) { return Math.abs(q.x - p.x - th) < 0.6 && q.x <= x + B + 10; }); });
+            }).length;
+            if (np > nFl) add(pl.size, m, (np - nFl) * pl.n, pl.note || si.title.sub || '');
+          });
         }
         return true;
       }
