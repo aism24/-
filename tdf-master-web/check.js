@@ -19,7 +19,6 @@ let checkOnlyNg = true;    // 一致しない行だけ表示
 const CHECK_DB = 'tdf-check';
 const CHECK_STORE = 'handles';
 const CHECK_ROOT_KEY = 'site-root'; // 前の版で覚えた「①進行中工事」(サーバー別になる前。目印ファイルが合うサーバーへ引き継ぐ)
-const CHECK_SKIP_DIR = /旧|発行歴/;
 const CHECK_LEN_TOL_MM = 0.1; // 長さの許容差(±0.1mm。2026-11-09 ユーザー指定)
 
 // 長さが同じか。Excelの長さがm単位で、小数第一位まで(小数第二位を四捨五入した値)しか書かれていないときは、
@@ -258,7 +257,7 @@ async function askCheckServer() {
 }
 
 // 図面があるサーバーを選ぶ画面(帳票チェックと梁・柱モードで共用。2026-12-10 梁・柱モードにも)。
-// opts.title: 見出し / opts.note: 見出しの下の説明 / opts.skipLabel: あれば「サーバーを使わない」ボタンを出す
+// opts.note: 見出しの下の説明 / opts.skipLabel: あれば「サーバーを使わない」ボタンを出す
 // 戻り値: { server, root } = 選んだ / { server: '', root: null } = サーバーを使わない / null = 戻る
 async function askServerRoot(opts = {}) {
   if (!checkServers) showStatus('読込中', 'サーバーの一覧を取得しています…');
@@ -279,7 +278,7 @@ async function askServerRoot(opts = {}) {
     const back = document.getElementById('server-choice-back');
     msg.textContent = '';
     list.innerHTML = '';
-    let busy = false;
+    let choosing = false;
     const done = v => {
       ov.classList.remove('open');
       list.innerHTML = '';
@@ -287,8 +286,8 @@ async function askServerRoot(opts = {}) {
       resolve(v);
     };
     const choose = async name => {
-      if (busy) return;
-      busy = true;
+      if (choosing) return;
+      choosing = true;
       msg.textContent = '';
       try {
         await chooseInner(name);
@@ -296,7 +295,7 @@ async function askServerRoot(opts = {}) {
         if (e.name === 'SecurityError') showPickAgain(name);
         else showToast('フォルダを選べませんでした: ' + e.message, 'error');
       } finally {
-        busy = false;
+        choosing = false;
       }
     };
     const chooseInner = async name => {
@@ -335,14 +334,14 @@ async function askServerRoot(opts = {}) {
       b.type = 'button'; b.id = 'server-choice-repick'; b.className = 'header-btn';
       b.textContent = `📁 ${checkServerLabel(name)}の「①進行中工事」を選ぶ`;
       b.onclick = async () => {
-        if (busy) return;
-        busy = true;
+        if (choosing) return;
+        choosing = true;
         try {
           const h = await checkRegisterRoot(name, saved);
           if (h) done({ server: name, root: h });
         } catch (e) {
           showToast('フォルダを選べませんでした: ' + e.message, 'error');
-        } finally { busy = false; }
+        } finally { choosing = false; }
       };
       list.after(b);
     };
@@ -358,15 +357,15 @@ async function askServerRoot(opts = {}) {
       list.appendChild(b);
     }
     // 見出し・説明・「サーバーを使わない」(梁・柱モードだけ)
-    document.getElementById('server-choice-title').textContent = opts.title || '図面があるサーバーを選んでください';
+    document.getElementById('server-choice-title').textContent = '図面があるサーバーを選んでください';
     const note = document.getElementById('server-choice-note');
     note.textContent = opts.note || '';
     note.style.display = opts.note ? '' : 'none';
     const skip = document.getElementById('server-choice-skip');
     setNoteLines(skip, (opts.skipLabel || '').split('\n')); // 改行(\n)のところで行を分ける
     skip.style.display = opts.skipLabel ? '' : 'none';
-    skip.onclick = opts.skipLabel ? () => { if (!busy) done({ server: '', root: null }); } : null;
-    back.onclick = () => { if (!busy) done(null); };
+    skip.onclick = opts.skipLabel ? () => { if (!choosing) done({ server: '', root: null }); } : null;
+    back.onclick = () => { if (!choosing) done(null); };
     ov.classList.add('open');
   });
 }
@@ -507,7 +506,7 @@ async function checkFindDetailDirs(kojiDir) {
     const next = [];
     for (const { d, base } of level) {
       for (const e of await checkListDir(d)) {
-        if (e.kind !== 'directory' || CHECK_SKIP_DIR.test(e.name)) continue;
+        if (e.kind !== 'directory' || LATEST_SKIP_DIR.test(e.name)) continue;
         const b = depth === 0 ? [] : base.concat(d.name);
         if (e.name.includes('詳細図')) { checkDirBase.set(e, b); found.push(e); } else next.push({ d: e, base: b });
       }
@@ -529,7 +528,7 @@ async function checkWalkTdf(dirs, need, onProgress) {
   async function visit({ dir, path, base }) {
     for (const e of await checkListDir(dir)) {
       if (e.kind === 'directory') {
-        if (!CHECK_SKIP_DIR.test(e.name)) queue.push({ dir: e, path: path.concat(e.name), base });
+        if (!LATEST_SKIP_DIR.test(e.name)) queue.push({ dir: e, path: path.concat(e.name), base });
       } else if (/\.tdf$/i.test(e.name)) {
         const z = checkZnorm(checkZkey(e.name));
         if (need.has(z)) {
@@ -724,11 +723,6 @@ function checkJointSame(x, row, mode, xl) {
   return xs.every(v => ds.includes(v));
 }
 
-function checkQty(v) {
-  const m = String(v ?? '').normalize('NFKC').match(/^\s*(\d+)/);
-  return m ? Number(m[1]) : null;
-}
-
 function checkFmtDate(ms) {
   if (!ms) return '';
   const d = new Date(ms), p = n => String(n).padStart(2, '0');
@@ -890,7 +884,8 @@ function checkCompare(xl, found, res) {
       byZuban.get(z).push({ key, mode: r.mode, row });
     }
   }
-  const used = new Set();
+  const used = new Set();    // Excelにある製品(同じ図番の図面が2つのフォルダにあれば両方)
+  const compared = new Set(); // そのうち、Excelと比べた図面の製品
   // 本数で分けた行(2026-11-13 ユーザー指示): 製品マークの最後の「(数字)」は何本目か。外した名前(base)で
   // 図面と照合し、同じ図番・製品マークの行の本数を合計して図面の台数と比べる(切断リストと同じ考え方)。
   // 図面の製品マークがそのまま「…(数字)」のとき(実データには無い)は、外さずに照合する。
@@ -905,7 +900,7 @@ function checkCompare(xl, found, res) {
   const pieces = new Map();   // 図番+製品マーク(base) → [何本目, ...](本数で分けた行)
   for (const x of xl.rows) {
     const k = groupKey(x);
-    honsuSum.set(k, (honsuSum.get(k) || 0) + (checkQty(x.honsu) ?? 0));
+    honsuSum.set(k, (honsuSum.get(k) || 0) + (honsuNum(x.honsu) ?? 0));
     if (x.seq != null) {
       if (!pieces.has(k)) pieces.set(k, []);
       pieces.get(k).push(x.seq);
@@ -925,7 +920,8 @@ function checkCompare(xl, found, res) {
       return out;
     }
     const { key, mode, row } = cand[0];
-    used.add(key + '\u0000' + x.base);
+    cand.forEach(c => used.add(c.key + '\u0000' + x.base));
+    compared.add(key + '\u0000' + x.base);
     out.dw = row;
     out.file = res.get(key);
     if (xl.hasSize && !checkSizeSame(x.size, row['サイズ'], xl.cut)) {
@@ -940,9 +936,9 @@ function checkCompare(xl, found, res) {
     if (xl.hasHonsu) {
       // 切断リストと本数で分けた行は製品1本ごとに1行(本数1)なので、同じ図番・製品名の行の本数を合計して図面の台数と比べる
       const perPiece = xl.cut || pieces.has(groupKey(x));
-      const xq = perPiece ? (honsuSum.get(groupKey(x)) ?? null) : checkQty(x.honsu);
+      const xq = perPiece ? (honsuSum.get(groupKey(x)) ?? null) : honsuNum(x.honsu);
       if (perPiece) out.honsuSum = xq;
-      const dq = checkQty(row['本数']);
+      const dq = honsuNum(row['本数']);
       if (xq !== dq) out.bad.push('本数');
       // 何本目かの数字が、図面の台数を超える・同じ数字が2行ある(抜けは「図面にあってExcelに無い」に出す)
       if (x.seq != null) {
@@ -968,9 +964,10 @@ function checkCompare(xl, found, res) {
     for (const c of byZuban.get(checkZnorm(z)) || []) {
       const m = checkNorm(c.row['製品マーク']);
       if (!used.has(c.key + '\u0000' + m)) { extra.push({ zuban: z, row: c.row, file: res.get(c.key) }); continue; }
+      if (!compared.has(c.key + '\u0000' + m)) continue; // もう1つの図面の分は、比べた図面のほうで出す
       // 本数で分けた行: 図面の台数のうち、Excelに無い何本目か(例: 3台なのに(3)が無い)
       const seqs = pieces.get(checkZnorm(z) + '\u0000' + m);
-      const dq = checkQty(c.row['本数']);
+      const dq = honsuNum(c.row['本数']);
       if (!seqs || dq == null) continue;
       for (let i = 1; i <= dq; i++) {
         if (!seqs.includes(i)) extra.push({ zuban: z, row: { ...c.row, '製品マーク': `${m}(${i})`, '本数': 1 }, file: res.get(c.key) });
@@ -1044,7 +1041,7 @@ function renderCheck() {
     const xlen = r.x.len == null || r.x.len === '' ? '' : (isFinite(Number(r.x.len)) ? String(Number(Number(r.x.len).toFixed(4))) : String(r.x.len));
     td(tr, xlen, 'num ' + bad('長さ')); td(tr, fmtLen(dw['長さ']), 'num ' + bad('長さ'));
     // 切断リストで同じ製品の行が複数あるときだけ、合計を「1(計7)」のように出す
-    const hs = r.honsuSum != null && r.honsuSum !== checkQty(r.x.honsu) ? `${r.x.honsu ?? ''}(計${r.honsuSum})` : r.x.honsu;
+    const hs = r.honsuSum != null && r.honsuSum !== honsuNum(r.x.honsu) ? `${r.x.honsu ?? ''}(計${r.honsuSum})` : r.x.honsu;
     td(tr, hs, bad('本数')); td(tr, dw['本数'], bad('本数'));
     td(tr, checkJointText(r.x.ja, r.x.jb), bad('継手'));
     const [ka, kb] = r.file && r.file.mode === 'column' ? ['下継手', '上継手'] : ['左継手', '右継手'];
@@ -1128,7 +1125,7 @@ async function downloadCheckExcel() {
     const dw = r.dw || {};
     const [ka, kb] = r.file && r.file.mode === 'column' ? ['下継手', '上継手'] : ['左継手', '右継手'];
     const j = checkExcelJudge(r);
-    const line = [j.judge, r.x.rowNo, r.x.zuban, r.x.mark, r.bad.join('・'), r.x.size ?? '', dw['サイズ'] ?? '', r.x.len ?? '', dw['長さ'] ?? '', r.honsuSum != null && r.honsuSum !== checkQty(r.x.honsu) ? `${r.x.honsu ?? ''}(計${r.honsuSum})` : (r.x.honsu ?? ''), dw['本数'] ?? '',
+    const line = [j.judge, r.x.rowNo, r.x.zuban, r.x.mark, r.bad.join('・'), r.x.size ?? '', dw['サイズ'] ?? '', r.x.len ?? '', dw['長さ'] ?? '', r.honsuSum != null && r.honsuSum !== honsuNum(r.x.honsu) ? `${r.x.honsu ?? ''}(計${r.honsuSum})` : (r.x.honsu ?? ''), dw['本数'] ?? '',
       checkJointText(r.x.ja, r.x.jb), r.dw ? checkJointText(dw[ka], dw[kb]) : ''];
     line.push(r.memo.join(' / '), r.file ? r.file.path.join('\\') : '', r.file ? checkFmtDate(r.file.mtime) : '');
     aoa.push(line);
@@ -1172,14 +1169,10 @@ async function downloadCheckExcel() {
   // スプレッドシートにも記録する(2026-11-10 ユーザー指示): 「照合結果」シートの内容(A〜P列・全行)を
   // 新しいシートに入れ、「記録」シートに1行。製品数は照合結果の行数(対象外も含む)、
   // F列「図番頭」は空欄。新しいシートにも黄色・赤の太字を付ける。失敗してもダウンロードは済んでいる。
-  try {
-    await apiPost('onExcelDownload', {
-      kojiNo, productCount: rows.length, rows: aoa,
-      opts: { noZubanHead: true, highlight: { yellowRows, redCells } },
-    });
-  } catch (e) {
-    console.error('GAS記録エラー', e);
-  }
+  recordDownload({
+    kojiNo, productCount: rows.length, rows: aoa,
+    opts: { noZubanHead: true, highlight: { yellowRows, redCells } },
+  });
 }
 
 // SheetJSコミュニティ版は書式を書き込めないので、作ったxlsxをJSZipで開いて、styles.xml に

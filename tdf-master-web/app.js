@@ -31,10 +31,9 @@ async function fetchWithTimeout(url, opts, timeoutMs = API_TIMEOUT_MS) {
   }
 }
 
-async function apiGet(action, params) {
+async function apiGet(action) {
   const url = new URL(GAS_API_URL);
   url.searchParams.set('action', action);
-  if (params) Object.keys(params).forEach(k => { if (params[k] !== undefined && params[k] !== null) url.searchParams.set(k, params[k]); });
   const res = await fetchWithTimeout(url.toString(), { method: 'GET' });
   if (!res.ok) throw new Error('サーバーエラー(HTTP ' + res.status + ')');
   const json = await res.json();
@@ -53,6 +52,11 @@ async function apiPost(action, payload) {
   const json = await res.json();
   if (json.status !== 'success') throw new Error(json.message || '処理に失敗しました');
   return json.data;
+}
+
+// ダウンロードした内容をスプレッドシートに記録する。終わるのは待たず、失敗してもダウンロードは済んでいる
+function recordDownload(payload) {
+  apiPost('onExcelDownload', payload).catch(e => console.error('GAS記録エラー', e));
 }
 
 function selectFactory(code) {
@@ -79,12 +83,6 @@ function updateStartBtn() {
   }
 }
 
-// 設定シートの重量表・工事名一覧は、アプリ起動直後(工場・工事名選択
-// モーダルを表示する前、Pyodideの起動も待たずに)取得する。取得完了
-// (前回選択した工事名の復元含む)まで「読込中」を表示し、完了後に
-// モーダルを表示することで、工場・工事名を選択できる時点で工事名
-// プルダウンが既に使える状態にする。2つのAPI呼び出しは互いに依存
-// しないので並列実行し、直列実行した場合に比べて待ち時間を短縮する。
 // Excel を扱う部品(SheetJS・JSZip、合わせて約1MB)。以前は起動時に読み込み、読み終わるまでアプリの
 // 起動処理(工事情報の取得・Pyodide の読み込み)が始まらなかった。起動後に裏で読み込み、使う処理の
 // 先頭で読み終わるのを待つ(2026-11-16)
@@ -114,37 +112,60 @@ function ensureLibs() {
   return libsPromise;
 }
 
-async function loadMasterData() {
+// 設定シートの重量表・工事名一覧。起動直後に GAS から取り(応答に1.4〜4.2秒かかる)、ブラウザにも控える。
+// 控えがあれば、すぐにその一覧で工場・工事名の画面を出し、裏で取り直して入れ替える(2026-12-22。
+// 2回目以降の起動が約4.5秒→約0.3秒)。初めてのとき(控えが無い)は、取り終わるまで「読込中」を出す。
+const MASTER_STORAGE_KEY = 'tdf_master_web_master';
+let masterRefreshing = null; // 裏で取り直している間だけ Promise。重量を使う Excel の保存はこれを待つ
+
+function readMasterCache() {
+  try {
+    const m = JSON.parse(localStorage.getItem(MASTER_STORAGE_KEY));
+    return m && Array.isArray(m.weight) && Array.isArray(m.koji) && m.koji.length ? m : null;
+  } catch (_) { return null; }
+}
+
+function applyWeights(list) {
+  if (list && list.length > 0) weightMap = Object.fromEntries(list);
+}
+
+// 工事名の選択肢を作る。選んでいる工事名(初回は前回選んだ工事名)は選んだままにする
+function applyKojiList(list) {
+  const sel = document.getElementById('koji-select');
+  let keep = sel.value;
+  if (!keep) { try { keep = localStorage.getItem(KOJI_STORAGE_KEY); } catch (_) {} }
+  const old = [...sel.options].find(o => o.value && o.value === keep);
+  while (sel.options.length > 1) sel.remove(1); // 先頭の空欄は残す
+  (list || []).forEach(([no, name]) => sel.add(new Option(name || no, no)));
+  const has = () => [...sel.options].some(o => o.value === String(keep));
+  // すでに始めた工事が一覧から消えていても、作業中の工事は変えない
+  if (old && !has() && keep === appliedKoji) sel.add(old);
+  sel.value = keep && has() ? keep : '';
+  updateStartBtn();
+}
+
+// GAS から取って画面に入れる。cached: 先に画面に出した控え(無ければ null)
+async function loadMasterData(cached) {
   const [weightResult, kojiResult] = await Promise.allSettled([
     apiGet('getWeightTable'),
     apiGet('getKojiList'),
   ]);
+  const weight = weightResult.status === 'fulfilled' ? weightResult.value : null;
+  const koji = kojiResult.status === 'fulfilled' ? kojiResult.value : null;
+  const changed = (now, before) => now && (!cached || JSON.stringify(now) !== JSON.stringify(before));
 
-  if (weightResult.status === 'fulfilled') {
-    const data = weightResult.value;
-    if (data && data.length > 0) weightMap = Object.fromEntries(data);
+  if (changed(weight, cached && cached.weight)) {
+    applyWeights(weight);
+    if (extractedResults.length > 0) renderTable(extractedResults); // 前の重量で出した表を直す
   }
-
-  if (kojiResult.status === 'fulfilled') {
-    const kojiList = kojiResult.value;
-    const sel = document.getElementById('koji-select');
-    if (kojiList && kojiList.length > 0) {
-      kojiList.forEach(([no, name]) => {
-        const opt = document.createElement('option');
-        opt.value = no; opt.textContent = name || no;
-        sel.appendChild(opt);
-      });
-    }
-    // 初回は空欄のまま、2回目以降は前回選んだ工事名を記憶して自動選択する。
-    let lastKoji = null;
-    try { lastKoji = localStorage.getItem(KOJI_STORAGE_KEY); } catch (_) {}
-    if (lastKoji && [...sel.options].some(o => o.value === lastKoji)) {
-      sel.value = lastKoji;
-      updateStartBtn();
-    }
-  } else {
+  if (changed(koji, cached && cached.koji)) applyKojiList(koji);
+  if (weight && koji) {
+    try { localStorage.setItem(MASTER_STORAGE_KEY, JSON.stringify({ weight, koji })); } catch (_) {}
+  }
+  if (!koji) {
     // 工事一覧が取れないとモードを始められないので、理由を知らせる(2026-11-10)
-    showToast('工事一覧を読み込めませんでした: ' + kojiResult.reason.message + '(ページを開き直してください)', 'error');
+    showToast(cached ? '工事一覧を更新できませんでした。前回の一覧を表示しています: ' + kojiResult.reason.message
+      : '工事一覧を読み込めませんでした: ' + kojiResult.reason.message + '(ページを開き直してください)', 'error');
   }
 }
 
@@ -167,7 +188,7 @@ let resultsInfo = ''; // 今の抽出結果の件数表示(帳票チェック・
 
 function jointKeys() { return JOINT_HEADERS[resultsMode]; }
 
-// 梁モード⇔柱モードの切り替えで、抽出結果・件数表示・表の継手の見出しを入れ替える。
+// 梁モード⇔柱モードの切り替えで、抽出結果・件数表示を入れ替える(表は呼び出し側の startAppInner が描き直す)。
 function switchResults(mode) {
   if (mode === resultsMode) return;
   savedResults[resultsMode] = { rows: extractedResults, info: resultsInfo, batches: extractBatches };
@@ -176,9 +197,7 @@ function switchResults(mode) {
   resultsInfo = savedResults[mode].info;
   extractBatches = savedResults[mode].batches;
   document.getElementById('file-info').textContent = resultsInfo;
-  applyResultHead();
   document.getElementById('file-input').value = '';
-  if (extractedResults.length > 0) renderTable(extractedResults);
   renderBatches();
 }
 
@@ -419,11 +438,7 @@ async function saveToInputBook(recordRows) {
   showToast(`「ﾃﾞｰﾀ」の${res.firstRow}行目から ${res.count} 行を追記しました(表はリセットしました)` + ((dup.length + diff.length) ? `(すでにある ${dup.length + diff.length} 行は追記しませんでした)` : ''), 'success');
   if (dup.length) showErrorDialog('すでに入力データにあるため追記しませんでした', dup);
   showDiff();
-  try {
-    await apiPost('onExcelDownload', { kojiNo, productCount, rows: recordRows });
-  } catch (e) {
-    console.error('GAS記録エラー', e);
-  }
+  recordDownload({ kojiNo, productCount, rows: recordRows });
 }
 
 // 梁モード・柱モードの抽出結果を両方とも消す(工事を変えたとき)
@@ -787,6 +802,7 @@ async function processFilesInner(groups) {
 
   const errors = [];
   const noTableFiles = [];
+  let addedRows = 0; // 今回足した行の数(本数で分けたあと)
   const newBase = []; // 今回足した行(分ける前)。お知らせのポップアップは今回の分だけ出す
   const before = new Map(); // 前に取り込んだファイル名 → どの取り込みか(同じ名前の知らせ用)
   extractBatches.forEach(b => b.files.forEach(n => { if (!before.has(n)) before.set(n, b.label); }));
@@ -837,7 +853,9 @@ async function processFilesInner(groups) {
     baseRows.forEach(r => { r._batch = batchId; }); // 製品名の重複が、取り込みどうしの重なりかを見分ける
     newBase.push(...baseRows);
     // 本数で行を分けるのは取り込んだときに1回だけ(行の「確認した」印を、あとで足しても消さないため)
-    extractBatches.push({ id: batchId, label: g.label, files: names, rows: splitByCount(baseRows), base: baseRows, pick: g.pick });
+    const rows = splitByCount(baseRows);
+    addedRows += rows.length;
+    extractBatches.push({ id: batchId, label: g.label, files: names, rows, base: baseRows, pick: g.pick });
   }
 
   hideStatus();
@@ -848,7 +866,6 @@ async function processFilesInner(groups) {
     return;
   }
 
-  const addedRows = splitByCount(newBase).length;
   let msg = addedRows < extractedResults.length ? `${addedRows} 件を追加しました(合計 ${extractedResults.length} 件)` : extractedResults.length + ' 件を抽出しました';
   if (errors.length) msg += '（' + errors.length + ' ファイルでエラー）';
   showToast(msg, errors.length ? '' : 'success');
@@ -939,7 +956,7 @@ function removeBatch(id) {
 }
 
 // ---------- フォルダを選んで、その下の最新図だけを抽出する(2026-11-18 ユーザー指示) ----------
-// 選んだフォルダの下を全部たどり、名前に「旧」「発行歴」を含むフォルダは飛ばす(帳票チェックと同じ決まり
+// 選んだフォルダの下を全部たどり、名前に「旧」「発行歴」を含むフォルダは飛ばす(帳票チェックも同じ決まり
 // = それ以外が最新図)。TDFのあるフォルダを一覧にして、チェックしたフォルダだけ抽出する。
 // フォルダを選ぶ機能(showDirectoryPicker)は Edge・Chrome だけ。表紙など製品の無いTDFは、
 // 今までどおり「製品情報が見つからなかったファイル」に出るだけで、表・Excelには入らない。
@@ -1211,7 +1228,8 @@ function buildFileUrl(basePath, fileName) {
     path = path.replace(/^\/+/, '');
     url = 'file:///' + path;
   }
-  return url.replace(/ /g, '%20');
+  // フォルダ名の % と # は、そのままだとリンクが途中で切れる・別の文字に読まれるので置き換える(2026-12-22)
+  return url.replace(/%/g, '%25').replace(/#/g, '%23').replace(/ /g, '%20');
 }
 
 // 図面フォルダの絶対パス入力ポップアップ。ブラウザはセキュリティ上ドロップ/選択された
@@ -1324,11 +1342,27 @@ function downloadBlob(blob, filename) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+// 保存の途中と、終わってから1秒は、もう一度押されても始めない(同じ内容を2回保存・記録しないように。2026-12-22)
+let downloading = false;
 async function downloadExcel() {
+  if (downloading) return;
+  downloading = true;
+  try {
+    await downloadExcelInner();
+  } finally {
+    setTimeout(() => { downloading = false; }, 1000);
+  }
+}
+
+async function downloadExcelInner() {
   await ensureLibs();
   if (mergeMode) return downloadMergedExcel();
   if (checkMode) return downloadCheckExcel();
   if (extractedResults.length === 0) return;
+  if (masterRefreshing) { // 起動直後: 最新の重量表で重量を書く
+    showStatus('読込中', '重量表を取得しています…');
+    try { await masterRefreshing; } finally { hideStatus(); }
+  }
   const useInputBook = !!inputBook && (currentMode === 'beam' || currentMode === 'column');
   // 図番のリンクの起点。取り込んだ場所(ファイル選択1回・フォルダ選択1回)ごとに絶対パスを聞く。
   // フォルダを選んだときは、そのフォルダの絶対パス+下のフォルダの相対パス+ファイル名でリンクにする。
@@ -1429,11 +1463,7 @@ async function downloadExcel() {
   clearExtractView();
   showToast('Excelをダウンロードしました。表はリセットしました', 'success');
 
-  try {
-    await apiPost('onExcelDownload', { kojiNo, productCount, rows: recordExcelRows });
-  } catch (e) {
-    console.error('GAS記録エラー', e);
-  }
+  recordDownload({ kojiNo, productCount, rows: recordExcelRows });
 }
 
 function resetApp() {
@@ -1777,12 +1807,8 @@ async function downloadMergedExcel() {
 
   // 通常のダウンロードと同じ形式でスプレッドシートへ記録する(梁判別・段は、
   // ダウンロード済みExcelに無いため空欄)。失敗してもダウンロードは完了させる。
-  try {
-    const recordRows = [[...headers, '梁判別', '段'], ...rows.map(r => [...r, '', ''])];
-    await apiPost('onExcelDownload', { kojiNo: baseKoji, productCount: rows.length, rows: recordRows });
-  } catch (e) {
-    console.error('GAS記録エラー', e);
-  }
+  const recordRows = [[...headers, '梁判別', '段'], ...rows.map(r => [...r, '', ''])];
+  recordDownload({ kojiNo: baseKoji, productCount: rows.length, rows: recordRows });
 }
 
 document.getElementById('merge-file-input').addEventListener('change', e => {
@@ -1808,139 +1834,81 @@ function showToast(msg, type) {
 // 画面中央のダイアログで出し、「閉じる」を押すまで閉じない(その間は後ろの画面を操作させない)。
 // 1項目1行で並べ、項目の途中では改行しない。開いている間に別の一覧が来たら下に足す。
 function showErrorDialog(title, items) {
-  const body = document.getElementById('error-dialog-body');
+  let ul = null;
+  if (items.length) {
+    ul = document.createElement('ul');
+    ul.className = 'error-dialog-list';
+    items.forEach(s => {
+      const li = document.createElement('li');
+      li.textContent = s;
+      ul.appendChild(li);
+    });
+  }
+  addDialogSection(title, items.length, '', ul);
+}
+
+// ダイアログに1区切り(見出し(件数)・説明・一覧や表)を足して開く
+function addDialogSection(title, count, note, content) {
   const sec = document.createElement('div');
   sec.className = 'error-dialog-section';
   const h = document.createElement('div');
   h.className = 'error-dialog-title';
-  h.textContent = title + (items.length ? '(' + items.length + ' 件)' : '');
+  h.textContent = title + (count ? '(' + count + ' 件)' : '');
   sec.appendChild(h);
-  const ul = document.createElement('ul');
-  ul.className = 'error-dialog-list';
-  items.forEach(s => {
-    const li = document.createElement('li');
-    li.textContent = s;
-    ul.appendChild(li);
-  });
-  if (items.length) sec.appendChild(ul);
-  body.appendChild(sec);
+  if (note) {
+    const n = document.createElement('div');
+    n.className = 'error-dialog-note';
+    n.textContent = note;
+    sec.appendChild(n);
+  }
+  if (content) sec.appendChild(content);
+  document.getElementById('error-dialog-body').appendChild(sec);
   document.getElementById('error-dialog-overlay').classList.add('open');
   document.getElementById('error-dialog-close').focus();
 }
+
+// 見出し・説明・表のダイアログ。heads: 列の見出し / rows: 値の配列の配列
+function showTableDialog(title, note, heads, rows) {
+  const table = document.createElement('table');
+  table.className = 'error-dialog-table';
+  const addRow = (tag, vals) => {
+    const tr = document.createElement('tr');
+    vals.forEach(v => {
+      const cell = document.createElement(tag);
+      cell.textContent = v;
+      tr.appendChild(cell);
+    });
+    table.appendChild(tr);
+  };
+  addRow('th', heads);
+  rows.forEach(vals => addRow('td', vals));
+  addDialogSection(title, rows.length, note, table);
+}
+
 // 梁の線の長さに合う寸法が図面に無かった行(寸法線の不足の可能性)を、図番・製品マーク・
 // 長さ・状態の表で知らせる。推測=同じ寸法線の上の寸法の合計から求めた長さ、
 // 要確認=合う寸法が無く、今までの方法で選んだ長さ。結果の表の長さのセルにも同じ色を付ける。
 function showLengthCheckDialog(rows) {
-  const body = document.getElementById('error-dialog-body');
-  const sec = document.createElement('div');
-  sec.className = 'error-dialog-section';
-  const h = document.createElement('div');
-  h.className = 'error-dialog-title';
-  h.textContent = '寸法線が不足している可能性があります(' + rows.length + ' 件)';
-  sec.appendChild(h);
-  const note = document.createElement('div');
-  note.className = 'error-dialog-note';
-  note.textContent = '推測: 寸法の合計から求めた長さ / 要確認: 合う寸法が無く、確かめられなかった長さ';
-  sec.appendChild(note);
-  const table = document.createElement('table');
-  table.className = 'error-dialog-table';
-  const head = document.createElement('tr');
-  ['図番', '製品マーク', '長さ(m)', '状態'].forEach(t => {
-    const th = document.createElement('th');
-    th.textContent = t;
-    head.appendChild(th);
-  });
-  table.appendChild(head);
-  rows.forEach(r => {
-    const tr = document.createElement('tr');
-    const len = fmtLen(r['長さ']);
-    [r['図番'] ?? '', r['製品マーク'] ?? '', len, r['長さの確認']].forEach(v => {
-      const td = document.createElement('td');
-      td.textContent = v;
-      tr.appendChild(td);
-    });
-    table.appendChild(tr);
-  });
-  sec.appendChild(table);
-  body.appendChild(sec);
-  document.getElementById('error-dialog-overlay').classList.add('open');
-  document.getElementById('error-dialog-close').focus();
+  showTableDialog('寸法線が不足している可能性があります',
+    '推測: 寸法の合計から求めた長さ / 要確認: 合う寸法が無く、確かめられなかった長さ',
+    ['図番', '製品マーク', '長さ(m)', '状態'],
+    rows.map(r => [r['図番'] ?? '', r['製品マーク'] ?? '', fmtLen(r['長さ']), r['長さの確認']]));
 }
+
 // 長さが空の行(製品マーク・設計符号・サイズ・本数は読めたが、長さの範囲を図から
 // 決められなかった行)を、図番・製品マークの表で知らせる(26-16 の EA2-1P-10・11 等)。
 function showLengthUnclearDialog(rows) {
-  const body = document.getElementById('error-dialog-body');
-  const sec = document.createElement('div');
-  sec.className = 'error-dialog-section';
-  const h = document.createElement('div');
-  h.className = 'error-dialog-title';
-  h.textContent = '長さ抽出範囲が不明瞭(' + rows.length + ' 件)';
-  sec.appendChild(h);
-  const note = document.createElement('div');
-  note.className = 'error-dialog-note';
-  note.textContent = '長さ・継手は空欄です。図面で確認してください';
-  sec.appendChild(note);
-  const table = document.createElement('table');
-  table.className = 'error-dialog-table';
-  const head = document.createElement('tr');
-  ['図番', '製品マーク'].forEach(t => {
-    const th = document.createElement('th');
-    th.textContent = t;
-    head.appendChild(th);
-  });
-  table.appendChild(head);
-  rows.forEach(r => {
-    const tr = document.createElement('tr');
-    [r['図番'] ?? '', r['製品マーク'] ?? ''].forEach(v => {
-      const td = document.createElement('td');
-      td.textContent = v;
-      tr.appendChild(td);
-    });
-    table.appendChild(tr);
-  });
-  sec.appendChild(table);
-  body.appendChild(sec);
-  document.getElementById('error-dialog-overlay').classList.add('open');
-  document.getElementById('error-dialog-close').focus();
+  showTableDialog('長さ抽出範囲が不明瞭', '長さ・継手は空欄です。図面で確認してください',
+    ['図番', '製品マーク'], rows.map(r => [r['図番'] ?? '', r['製品マーク'] ?? '']));
 }
+
 // 同じ製品マークが複数ある製品を、製品マーク・図番・件数の表で知らせる。
 // dupMarks: [[製品マーク, 行の配列], ...]
 function showDuplicateMarkDialog(dupMarks, noteText) {
-  const body = document.getElementById('error-dialog-body');
-  const sec = document.createElement('div');
-  sec.className = 'error-dialog-section';
-  const h = document.createElement('div');
-  h.className = 'error-dialog-title';
-  h.textContent = '製品名が重複しています(' + dupMarks.length + ' 件)';
-  sec.appendChild(h);
-  const note = document.createElement('div');
-  note.className = 'error-dialog-note';
-  note.textContent = noteText || '図面を確認してください';
-  sec.appendChild(note);
-  const table = document.createElement('table');
-  table.className = 'error-dialog-table';
-  const head = document.createElement('tr');
-  ['製品マーク', '図番', '件数'].forEach(t => {
-    const th = document.createElement('th');
-    th.textContent = t;
-    head.appendChild(th);
-  });
-  table.appendChild(head);
-  dupMarks.forEach(([mark, rs]) => {
-    const tr = document.createElement('tr');
-    const zuban = [...new Set(rs.map(r => r['図番'] ?? ''))].join('、');
-    [mark, zuban, String(rs.length)].forEach(v => {
-      const td = document.createElement('td');
-      td.textContent = v;
-      tr.appendChild(td);
-    });
-    table.appendChild(tr);
-  });
-  sec.appendChild(table);
-  body.appendChild(sec);
-  document.getElementById('error-dialog-overlay').classList.add('open');
-  document.getElementById('error-dialog-close').focus();
+  showTableDialog('製品名が重複しています', noteText || '図面を確認してください', ['製品マーク', '図番', '件数'],
+    dupMarks.map(([mark, rs]) => [mark, [...new Set(rs.map(r => r['図番'] ?? ''))].join('、'), String(rs.length)]));
 }
+
 function closeErrorDialog() {
   document.getElementById('error-dialog-overlay').classList.remove('open');
   document.getElementById('error-dialog-body').innerHTML = '';
@@ -1999,15 +1967,29 @@ document.body.addEventListener('drop', e => {
   })();
 });
 
-// アプリ起動直後は「読込中」を表示し、工事名選択肢・重量表の取得(前回選択
-// した工事名の復元含む)が完了してから工場・工事名選択モーダルを表示する。
+// アプリの起動。前回の工事一覧の控えがあれば、すぐに工場・工事名の画面を出して裏で更新する。
+// 無ければ「読込中」を出し、工事一覧・重量表を取り終わってから画面を出す。
 (async () => {
-  // 抽出用のPython(Pyodide)は、工事情報の取得と同時に裏で読み込み始める(2026-11-10。以前は
-  // GAS の応答を待ってから始めていた)。失敗してもモードを押したときに読み直す
-  preparePyodide().catch(() => {});
-  showStatus('読込中', '工事情報を取得しています…');
-  await loadMasterData();
-  hideStatus();
+  const showStart = () => document.getElementById('beam-modal').classList.remove('hidden');
+  // 抽出用のPython(Pyodide)も裏で読み込み始める。失敗してもモードを押したときに読み直す
+  const prepare = () => { preparePyodide().catch(() => {}); };
+  const cached = readMasterCache();
+  if (cached) {
+    applyWeights(cached.weight);
+    applyKojiList(cached.koji);
+    showStart();
+    masterRefreshing = loadMasterData(cached).finally(() => { masterRefreshing = null; });
+    // Python の準備中は画面が止まるので、工場・工事名の画面を描き終えてから始める(裏のタブでは
+    // requestAnimationFrame が動かないので、setTimeout でも始める)
+    requestAnimationFrame(() => setTimeout(prepare));
+    setTimeout(prepare, 500);
+    await masterRefreshing;
+  } else {
+    prepare();
+    showStatus('読込中', '工事情報を取得しています…');
+    await loadMasterData(null);
+    hideStatus();
+    showStart();
+  }
   ensureLibs().catch(() => {}); // Excel の部品は、工事情報の取得のあとに裏で読み込んでおく
-  document.getElementById('beam-modal').classList.remove('hidden');
 })();

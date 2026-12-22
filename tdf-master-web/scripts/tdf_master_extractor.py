@@ -88,7 +88,6 @@ class ProductRow:
     # (本数は上中央、製品マーク・設計符号・サイズは左上)で書かれ、以前の記録の座標と同じ値になる
     y: float
     length: float | None = None
-    drawing_number: str | None = None
     # True: find_product_rows_no_size(「マーク|設計符号|本数」3項目パターン)由来の行。
     # この行だけ、継手・サイズの判定を別の専用ロジック(determine_joints_no_size等)に
     # 振り分ける(既存の4項目パターン向けdetermine_length等は一切変更しない)。
@@ -595,20 +594,26 @@ def determine_length(tdf: tb.TdfData, x_min: float, x_max: float, y_ref: float,
     def line_angle_deg(x1, y1, x2, y2):
         return math.degrees(math.atan2(y2 - y1, x2 - x1)) % 180
 
+    # 範囲の中の直線を長さ(1mm単位)で引ける表。寸法の値ごとに図面の全部の直線を見直さないため
+    by_len: dict[int, list] = {}
+    for ln in tdf.lines:
+        if (x_min <= (ln.x1 + ln.x2) / 2 <= x_max and ln.y1 > y_ref and ln.y2 > y_ref
+                and (y_max is None or (ln.y1 < y_max and ln.y2 < y_max))):
+            by_len.setdefault(round(ln.length), []).append(ln)
+
+    def lines_of_length(val):
+        """範囲の中の、長さが val と同じ(差0.5未満)直線"""
+        k = round(val)
+        return [ln for i in (k - 1, k, k + 1) for ln in by_len.get(i, ()) if abs(ln.length - val) < 0.5]
+
     def has_primary_line(val, angle_tol=5.0):
         """ref0==3(実寸法師が自動生成する主要な寸法線)の一致直線が
         1本でもあれば、取付ピッチ等の繰り返し寸法とみなす除外ロジックを
         無視して良いという確実な証拠になる(2026-09-14、EA2-1G-11で、本来
         の長さが他の数値と同じ行に並んでいたために誤って除外されていた
         問題を受けて追加)。"""
-        for ln in tdf.lines:
+        for ln in lines_of_length(val):
             if ln.ref0 != 3:
-                continue
-            mid_x = (ln.x1 + ln.x2) / 2
-            if not (x_min <= mid_x <= x_max and ln.y1 > y_ref and ln.y2 > y_ref
-                    and (y_max is None or (ln.y1 < y_max and ln.y2 < y_max))):
-                continue
-            if abs(ln.length - val) >= 0.5:
                 continue
             ang = line_angle_deg(ln.x1, ln.y1, ln.x2, ln.y2)
             diff = abs(ang - main_axis_deg)
@@ -631,13 +636,7 @@ def determine_length(tdf: tb.TdfData, x_min: float, x_max: float, y_ref: float,
     def count_matching_lines(val, angle_tol=5.0):
         cnt = 0
         primary_cnt = 0  # ref0==3(実寸法師が自動生成する主要な寸法線)の本数
-        for ln in tdf.lines:
-            mid_x = (ln.x1 + ln.x2) / 2
-            if not (x_min <= mid_x <= x_max and ln.y1 > y_ref and ln.y2 > y_ref
-                    and (y_max is None or (ln.y1 < y_max and ln.y2 < y_max))):
-                continue
-            if abs(ln.length - val) >= 0.5:
-                continue
+        for ln in lines_of_length(val):
             ang = line_angle_deg(ln.x1, ln.y1, ln.x2, ln.y2)
             diff = abs(ang - main_axis_deg)
             diff = min(diff, 180 - diff)
@@ -664,13 +663,7 @@ def determine_length(tdf: tb.TdfData, x_min: float, x_max: float, y_ref: float,
     if scored and scored[0][3] == 0:
         def _matched(val):
             out = []
-            for ln in tdf.lines:
-                mid_x = (ln.x1 + ln.x2) / 2
-                if not (x_min <= mid_x <= x_max and ln.y1 > y_ref and ln.y2 > y_ref
-                        and (y_max is None or (ln.y1 < y_max and ln.y2 < y_max))):
-                    continue
-                if abs(ln.length - val) >= 0.5:
-                    continue
+            for ln in lines_of_length(val):
                 ang = line_angle_deg(ln.x1, ln.y1, ln.x2, ln.y2)
                 diff = abs(ang - main_axis_deg)
                 if min(diff, 180 - diff) <= 5.0:
@@ -798,13 +791,7 @@ def determine_length(tdf: tb.TdfData, x_min: float, x_max: float, y_ref: float,
         for val, _a, b, _primary_cnt in scored:
             cnt = 0
             primary_cnt = 0
-            for ln in tdf.lines:
-                mid_x = (ln.x1 + ln.x2) / 2
-                if not (x_min <= mid_x <= x_max and ln.y1 > y_ref and ln.y2 > y_ref
-                        and (y_max is None or (ln.y1 < y_max and ln.y2 < y_max))):
-                    continue
-                if abs(ln.length - val) >= 0.5:
-                    continue
+            for ln in lines_of_length(val):
                 cnt += 1
                 if ln.ref0 == 3:
                     primary_cnt += 1
@@ -1002,7 +989,7 @@ def texts_in_capsule(tdf, capsule):
     return got
 
 
-def determine_joints_no_size(tdf: tb.TdfData, y_ref: float, length_value: float, endpoints,
+def determine_joints_no_size(tdf: tb.TdfData, y_ref: float, endpoints,
                               y_max: float | None = None, row_size: str | None = None):
     """3項目パターン専用の継手判定。確定した長さに一致する参照直線の実端点
     (endpoints、左右端点の(x, y))

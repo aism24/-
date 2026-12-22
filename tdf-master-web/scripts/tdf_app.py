@@ -166,7 +166,7 @@ def _flange_member(tdf, x_min, x_max, y_ref, y_max, tf, depth=None, with_others=
         return None
 
     def _finish(c):
-        return _finish_flange_member(tdf, c, joinable, depth)
+        return _finish_flange_member(c, joinable, depth)
     near = []
     for ln in tdf.lines:
         if not (min(ln.y1, ln.y2) > y_ref
@@ -180,14 +180,15 @@ def _flange_member(tdf, x_min, x_max, y_ref, y_max, tf, depth=None, with_others=
         # 軸方向の位置がpの側の端点
         return (ln.x1, ln.y1) if abs(ln.x1 * ux + ln.y1 * uy - p) <= abs(ln.x2 * ux + ln.y2 * uy - p) else (ln.x2, ln.y2)
 
-    by_end = {}  # 端点(1mm単位に丸めた座標) → (向き, 線, その端点, 反対側の端点)
-    for t, s in near:
-        for p, o in (((s.x1, s.y1), (s.x2, s.y2)), ((s.x2, s.y2), (s.x1, s.y1))):
-            by_end.setdefault((round(p[0]), round(p[1])), []).append((t, p, o))
+    by_end = {}  # 端点(1mm単位に丸めた座標) → (向き, その端点, 反対側の端点)。bevel で初めて使うときに作る
 
     def bevel(a, b, pa_end, pb_end, ux, uy):
         # 一方の線の端点から、もう一方の線の上で、その線の端から板厚以内の点へ
         # 斜めの線が引かれているか
+        if not by_end:
+            for t, s in near:
+                for p, o in (((s.x1, s.y1), (s.x2, s.y2)), ((s.x2, s.y2), (s.x1, s.y1))):
+                    by_end.setdefault((round(p[0]), round(p[1])), []).append((t, p, o))
         th = math.atan2(uy, ux) % math.pi
         for outer, p_end, inner, q_end in ((a, pa_end, b, pb_end), (b, pb_end, a, pa_end)):
             ex_, ey_ = end_point(outer, p_end, ux, uy)
@@ -226,6 +227,9 @@ def _flange_member(tdf, x_min, x_max, y_ref, y_max, tf, depth=None, with_others=
     for v in by_angle.values():
         v.sort()
     offs_by_angle = {t: [o for o, _k in v] for t, v in by_angle.items()}
+    pts_by_angle: dict[float, list] = {}
+    for k, (t, ln) in enumerate(long_segs):
+        pts_by_angle.setdefault(t, []).append((k, ln.x1, ln.y1))
     angles = sorted(by_angle)
     ang_win = math.radians(0.05) + 1e-9
     near_angles = {}
@@ -237,7 +241,7 @@ def _flange_member(tdf, x_min, x_max, y_ref, y_max, tf, depth=None, with_others=
             found.extend(angles[lo:hi])
         near_angles[t] = [u for u in found if u != t]
 
-    def pair_candidates(i, ta, da):
+    def pair_candidates(i, ta, da, ux, uy):
         js = set()
         group, offs = by_angle[ta], offs_by_angle[ta]
         for c in (da - tf, da + tf):
@@ -245,7 +249,7 @@ def _flange_member(tdf, x_min, x_max, y_ref, y_max, tf, depth=None, with_others=
             hi = bisect.bisect_right(offs, c + 0.6 + 1e-6)
             js.update(k for _o, k in group[lo:hi] if k > i)
         for u in near_angles[ta]:
-            js.update(k for _o, k in by_angle[u] if k > i)
+            js.update([k for k, x, y in pts_by_angle[u] if k > i and abs(abs(da - (-x * uy + y * ux)) - tf) < 0.6])
         return sorted(js)
 
     flanges = []  # (向き, 直交方向の位置lo, hi, 軸方向の始点, 終点)
@@ -253,7 +257,7 @@ def _flange_member(tdf, x_min, x_max, y_ref, y_max, tf, depth=None, with_others=
         ux, uy = math.cos(ta), math.sin(ta)
         pa = sorted((a.x1 * ux + a.y1 * uy, a.x2 * ux + a.y2 * uy))
         da = -a.x1 * uy + a.y1 * ux
-        for tb_, b in (long_segs[j] for j in pair_candidates(i, ta, da)):
+        for tb_, b in (long_segs[j] for j in pair_candidates(i, ta, da, ux, uy)):
             d = abs(ta - tb_)
             if min(d, math.pi - d) > math.radians(0.05):
                 continue
@@ -266,50 +270,36 @@ def _flange_member(tdf, x_min, x_max, y_ref, y_max, tf, depth=None, with_others=
                 continue
             flanges.append((ta, min(da, db), max(da, db), min(pa[0], pb[0]), max(pa[1], pb[1])))
 
+    perp_cache = {}
+
+    def perp_lines(th):
+        # 主軸に直交する線の (主軸方向の位置, 直交方向の下端, 上端)。向きごとに1回だけ集める
+        got = perp_cache.get(th)
+        if got is None:
+            ux, uy = math.cos(th), math.sin(th)
+            got = perp_cache[th] = []
+            for t, ln in segs:
+                d = abs(t - th)
+                if abs(min(d, math.pi - d) - math.pi / 2) > math.radians(0.05):
+                    continue
+                o1, o2 = -ln.x1 * uy + ln.y1 * ux, -ln.x2 * uy + ln.y2 * ux
+                got.append(((ln.x1 + ln.x2) / 2 * ux + (ln.y1 + ln.y2) / 2 * uy, min(o1, o2), max(o1, o2)))
+        return got
+
     def crossing_line(th, pos, lo, hi):
         # 主軸に直交し、主軸方向の位置がposで、梁全体(lo..hi)より外まで伸びる線があるか
-        ux, uy = math.cos(th), math.sin(th)
-        for t, ln in segs:
-            d = abs(t - th)
-            if abs(min(d, math.pi - d) - math.pi / 2) > math.radians(0.05):
-                continue
-            if abs((ln.x1 + ln.x2) / 2 * ux + (ln.y1 + ln.y2) / 2 * uy - pos) > 0.6:
-                continue
-            o = sorted((-ln.x1 * uy + ln.y1 * ux, -ln.x2 * uy + ln.y2 * ux))
-            if o[0] < lo - 0.6 and o[1] > hi + 0.6:
-                return True
-        return False
+        return any(abs(p - pos) <= 0.6 and o0 < lo - 0.6 and o1 > hi + 0.6 for p, o0, o1 in perp_lines(th))
 
     def mid_lines(th, p0, p1, lo, hi):
         # 主軸に直交し、主軸方向の位置がp0..p1にあり、梁せいの中央を横切る線があるか
-        ux, uy = math.cos(th), math.sin(th)
         mid = (lo + hi) / 2
-        for t, ln in segs:
-            d = abs(t - th)
-            if abs(min(d, math.pi - d) - math.pi / 2) > math.radians(0.05):
-                continue
-            if not p0 <= (ln.x1 + ln.x2) / 2 * ux + (ln.y1 + ln.y2) / 2 * uy <= p1:
-                continue
-            o = sorted((-ln.x1 * uy + ln.y1 * ux, -ln.x2 * uy + ln.y2 * ux))
-            if o[0] < mid < o[1]:
-                return True
-        return False
+        return any(p0 <= p <= p1 and o0 < mid < o1 for p, o0, o1 in perp_lines(th))
 
     def spanning_line(th, pos, lo, hi):
         # 主軸に直交し、主軸方向の位置がposで、梁せい全体(lo..hi)をまたぐ線があるか
-        ux, uy = math.cos(th), math.sin(th)
-        for t, ln in segs:
-            d = abs(t - th)
-            if abs(min(d, math.pi - d) - math.pi / 2) > math.radians(0.05):
-                continue
-            if abs((ln.x1 + ln.x2) / 2 * ux + (ln.y1 + ln.y2) / 2 * uy - pos) > 0.6:
-                continue
-            o = sorted((-ln.x1 * uy + ln.y1 * ux, -ln.x2 * uy + ln.y2 * ux))
-            if o[0] <= lo + 0.6 and o[1] >= hi - 0.6:
-                return True
-        return False
+        return any(abs(p - pos) <= 0.6 and o0 <= lo + 0.6 and o1 >= hi - 0.6 for p, o0, o1 in perp_lines(th))
 
-    def joinable(th, fs, depth_at, end, s1):
+    def joinable(th, depth_at, end, s1):
         # 同じ高さのフランジの隙間(end..s1)をはさんで、一続きの梁とみなせるか
         dl, dr = depth_at(end), depth_at(s1)
         if not dl or not dr:
@@ -376,7 +366,7 @@ def _flange_member(tdf, x_min, x_max, y_ref, y_max, tf, depth=None, with_others=
             ivs = [(s, e) for s, e in ivs if x_min <= (s + e) / 2 * ux - c_lv * uy <= x_max]
             for i, (start, end) in enumerate(ivs):
                 for s1, e1 in ivs[i + 1:]:
-                    if s1 < end - 0.6 or not joinable(th, fs, depth_at, end, s1):
+                    if s1 < end - 0.6 or not joinable(th, depth_at, end, s1):
                         break
                     end = e1
                 length = round(end - start, 1)
@@ -433,7 +423,7 @@ def _flange_member(tdf, x_min, x_max, y_ref, y_max, tf, depth=None, with_others=
     return _finish(best), [_finish(c) for c in keep if c is not best]
 
 
-def _finish_flange_member(tdf, c, joinable, depth):
+def _finish_flange_member(c, joinable, depth):
     """_flange_member の候補を、両端を伸ばして (長さ, (左端, 右端), 向き[度]) にする。"""
     # 選んだ梁の両端から、同じ高さの切れ端へ同じ条件でつながるときは、製品の範囲の
     # 外まで伸ばす(1枚の図面に製品が2つあると、梁の一部が次の製品マークより先まで
@@ -452,13 +442,13 @@ def _finish_flange_member(tdf, c, joinable, depth):
     for s1, e1 in ivs:
         if e1 <= end + 0.6:
             continue
-        if s1 < end - 0.6 or not joinable(th, fs, depth_at, end, s1):
+        if s1 < end - 0.6 or not joinable(th, depth_at, end, s1):
             break
         end = e1
     for s0, e0 in reversed(ivs):
         if s0 >= start - 0.6:
             continue
-        if e0 > start + 0.6 or not joinable(th, fs, depth_at, e0, start):
+        if e0 > start + 0.6 or not joinable(th, depth_at, e0, start):
             break
         start = s0
 
@@ -1478,7 +1468,7 @@ def _extract_small_beam(tdf: tb.TdfData, filename: str | None = None) -> list[di
             ) if length_value is not None else None
         )
         left, right, left_jobj, right_jobj = ex.determine_joints_no_size(
-            tdf, row.y, length_value, endpoints, y_max=tier_y_max
+            tdf, row.y, endpoints, y_max=tier_y_max
         ) if length_value is not None else (None, None, None, None)
         if (length_value is not None and endpoints is not None and (left is None or right is None)
                 and ex.determine_size_no_size(tdf, endpoints, left_jobj, right_jobj) is None):
@@ -1499,7 +1489,7 @@ def _extract_small_beam(tdf: tb.TdfData, filename: str | None = None) -> list[di
                     levels.append(y)
             for lvl in sorted(levels, key=lambda v: abs(v - ref_y0)):
                 alt_ep = ((endpoints[0][0], lvl), (endpoints[1][0], lvl))
-                al, ar, alj, arj = ex.determine_joints_no_size(tdf, row.y, length_value, alt_ep, y_max=tier_y_max)
+                al, ar, alj, arj = ex.determine_joints_no_size(tdf, row.y, alt_ep, y_max=tier_y_max)
                 if al is not None and ar is not None and                         ex.determine_size_no_size(tdf, alt_ep, alj, arj) is not None:
                     left, right, left_jobj, right_jobj, endpoints = al, ar, alj, arj, alt_ep
                     break
@@ -1512,7 +1502,7 @@ def _extract_small_beam(tdf: tb.TdfData, filename: str | None = None) -> list[di
                 # サイズが決まったら、すぐ下に別のサイズが書かれた長丸(取り付く別の部材の継手)を除いて
                 # 継手を選び直す(2026-11-13、26-17 B2M4B-05 の B2M4TH489-5 の SSJ3)
                 joints_no_size[id(row)] = ex.determine_joints_no_size(
-                    tdf, row.y, length_value, endpoints, y_max=tier_y_max, row_size=row.size)[:2]
+                    tdf, row.y, endpoints, y_max=tier_y_max, row_size=row.size)[:2]
 
     # 2つの製品の端が同じ位置で接する継ぎ目(1本の梁を継手でつないだもの)は、片方だけ継手が取れたとき、
     # もう片方の端にも同じ継手を使う(2026-12-07、K3Ab-2B-26 の 3Ab-2sb40M-2。継ぎ目の継手 BG40M の長丸が
