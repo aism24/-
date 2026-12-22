@@ -1,8 +1,11 @@
 // 画面の動き。図面を選ぶのは files.js、抽出は worker.js(extract.js)、並びは list.js、Excelは excel.js。
+// チェックは、注文書を読むのが order.js、図面と比べるのが check.js。
 
-import { scanFolder, olderCopies } from './files.js';
+import { scanFolder, olderCopies, looksLikeOrders, findOrders } from './files.js';
 import { buildList } from './list.js';
-import { buildWorkbook, toRows } from './excel.js';
+import { buildWorkbook, buildCheckWorkbook, toRows } from './excel.js';
+import { readOrder } from './order.js';
+import { compareOrder, checkRows } from './check.js';
 
 // GAS(gas/Code.gs)をデプロイしたウェブアプリのURL
 const GAS_URL = 'https://script.google.com/macros/s/AKfycbxbsRpxO8f40PPknxoNolOvcWVG7spZypO335a3m8opBz8Zaz8p76mMVnHPIIkZ3a0CSA/exec';
@@ -14,6 +17,8 @@ const LS_SETTINGS = 'column-kirihiraki:settings';
 const state = {
   factory: '', koji: null, kojiList: [], servers: [],
   server: null, root: null,      // 選んだサーバーと、その「①進行中工事」
+  orders: null,                  // 注文書 { from, files:[{ name, modified, sheets, use(比べるシートの番号。-1は使わない) }], message }
+  checking: false,               // チェックの結果を出しているか
   entries: new Map(),            // 図面の道 → { segs, row(表の行のフォルダ), name, modified, skip, error, result }
 };
 
@@ -108,6 +113,7 @@ $('start-btn').addEventListener('click', async () => {
     if (!await ask('工事を変えます', `${state.koji.no} ${state.koji.name} で取り込んだ図面を、表から全部外します。`, '変える', 'やめる')) return;
     state.entries.clear();
   }
+  if (state.koji?.no !== koji.no) Object.assign(state, { orders: null, checking: false });
   state.koji = koji;
   localStorage.setItem(LS_KEY, JSON.stringify({ koji: koji.no, factory: state.factory }));
   $('koji-label').textContent = `${state.factory}工場 / ${koji.no} ${koji.name}`;
@@ -115,6 +121,7 @@ $('start-btn').addEventListener('click', async () => {
   document.body.classList.add('app-started');
   record('start');
   render();
+  if (!state.orders) loadOrders();
 });
 $('btn-change').addEventListener('click', () => $('start-modal').classList.remove('hidden'));
 $('start-cancel-btn').addEventListener('click', () => {
@@ -371,8 +378,11 @@ let current = null;       // いま画面に出ている結果。Excelはこれ�
 function render() {
   renderServers();
   $('btn-reset').disabled = !state.server && !state.entries.size;
+  $('btn-check').disabled = true;
+  renderOrders();
   if (!state.entries.size) {
     current = null;
+    $('check').innerHTML = '';
     $('btn-excel').disabled = true;
     $('result').innerHTML = `<div class="empty-msg">${state.server ? '②で柱詳細図フォルダを選んでください。<br>下の階層のTDFも全部読みます。' : '①でサーバーを選んでください。'}</div>`;
     return;
@@ -380,6 +390,8 @@ function render() {
   current = summarize();
   $('btn-excel').disabled = !current.used.length;
   $('result').innerHTML = folderTable(current.entries) + (current.used.length ? sizeTable(current.used, current.list) : '') + checkTable(current.checks);
+  $('btn-check').disabled = !current.used.length || !orderRows().length;
+  renderCheck();
 }
 
 function removeFolders(dirs) {
@@ -404,6 +416,7 @@ $('btn-reset').addEventListener('click', async () => {
   if (state.entries.size && !await ask('リセットします', '取り込んだ図面を表から全部外し、サーバーの選択も戻します。サーバーの図面は消えません。', 'リセット', 'やめる')) return;
   state.entries.clear();
   state.server = state.root = null;
+  state.checking = false;
   render();
 });
 
@@ -419,24 +432,181 @@ const loadExcelJS = () => (exceljs ??= new Promise((resolve, reject) => {
 // 「#」はそのままだとリンクの途中の区切りになる
 const excelLink = path => 'file:///' + path.replace(/#/g, '%23');
 
+async function save(wb, kind) {
+  const buffer = await wb.xlsx.writeBuffer();
+  const now = new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString();
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
+  a.download = `${state.koji.no}_${state.koji.name}_${kind}_${now.slice(0, 10).replace(/-/g, '')}_${now.slice(11, 16).replace(':', '')}.xlsx`.replace(/[\\/:*?"<>|]/g, '');
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+}
+
 $('btn-excel').addEventListener('click', async () => {
   const { no, name } = state.koji;
   busy('Excelを作っています…');
   try {
     const wb = await buildWorkbook(await loadExcelJS(), current.list, { name: `${no} ${name}`, linkOf: r => excelLink(r.fileName) });
-    const buffer = await wb.xlsx.writeBuffer();
-    const now = new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString();
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
-    a.download = `${no}_${name}_コラム切開明細_${now.slice(0, 10).replace(/-/g, '')}_${now.slice(11, 16).replace(':', '')}.xlsx`.replace(/[\\/:*?"<>|]/g, '');
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+    await save(wb, 'コラム切開明細');
     record('download', { rows: toRows(current.list) });
   } catch (e) {
     toast(`Excelを作れませんでした: ${e.message}`, true);
     return;
   } finally { idle(); }
   await ask('Excelをダウンロードしました', '図番をクリックすると、実寸法師で図面が開きます。\n注意１　原本を開くので注意してください。\n注意２　図面の差し替えや移動があると、リンクが切れます。', '閉じる');
+});
+
+// ---- 注文書(切開明細のExcel) ------------------------------------------------------
+// 「注文番号」フォルダは最初の1回だけ選び、ブラウザが覚える。読んだものはドライブにも写し、
+// フォルダを読めないとき(社外など)は、その写しを使う
+const ORDERS_KEY = 'orders';
+const LS_SENT = 'column-kirihiraki:sent';
+
+async function getOrdersRoot(forcePick) {
+  const saved = forcePick ? null : await recall(ORDERS_KEY);
+  if (saved) {
+    try {
+      if (await within(saved.queryPermission({ mode: 'read' })) === 'granted' || await saved.requestPermission({ mode: 'read' }) === 'granted') return saved;
+    } catch { /* つながらない。写しを使う */ }
+    return null;
+  }
+  if (!await ask('「注文番号」フォルダを選びます', '次の画面で、注文書のある「注文番号」フォルダを選んでください（通常は最初の1回だけです）。\n選ばないときは、ドライブにある写しを使います。', '選ぶ', '写しを使う')) return null;
+  for (;;) {
+    const dir = await pickDirectory({ id: 'orders' });
+    if (!dir) return null;
+    if (await looksLikeOrders(dir)) {
+      await remember(ORDERS_KEY, dir);
+      return dir;
+    }
+    if (!await ask('「注文番号」フォルダではないようです', `選んだ「${dir.name}」の中に、工事番号で始まるフォルダがありません。`, '選び直す', 'やめる')) return null;
+  }
+}
+const toBase64 = buffer => new Promise((resolve, reject) => {
+  const r = new FileReader();
+  r.onload = () => resolve(r.result.slice(r.result.indexOf(',') + 1));
+  r.onerror = () => reject(r.error);
+  r.readAsDataURL(new Blob([buffer]));
+});
+const fromBase64 = text => Uint8Array.from(atob(text), c => c.charCodeAt(0)).buffer;
+
+// 前に写したものと同じなら送らない。写せなくてもチェックは続けられる
+async function copyToDrive(no, files) {
+  const sent = JSON.parse(localStorage.getItem(LS_SENT) ?? '{}');
+  const mark = JSON.stringify(files.map(f => [f.name, f.modified]));
+  if (sent[no] === mark) return;
+  const body = { action: 'saveOrders', koji: no, files: await Promise.all(files.map(async f => ({ name: f.name, modified: f.modified, data: await toBase64(f.buffer) }))) };
+  const answer = await (await fetch(GAS_URL, { method: 'POST', body: JSON.stringify(body) })).json();
+  if (answer.status === 'error') throw new Error(answer.message);
+  localStorage.setItem(LS_SENT, JSON.stringify({ ...sent, [no]: mark }));
+}
+async function readFromServer(no, forcePick) {
+  const root = await getOrdersRoot(forcePick);
+  if (!root) return [];
+  busy('注文書を読んでいます…');
+  const handles = await within(findOrders(root, no));
+  return Promise.all(handles.map(async h => {
+    const file = await h.getFile();
+    return { name: h.name, modified: file.lastModified, buffer: await file.arrayBuffer() };
+  }));
+}
+async function readFromDrive(no) {
+  busy('ドライブの写しを読んでいます…');
+  const answer = await (await fetch(`${GAS_URL}?action=orders&koji=${encodeURIComponent(no)}`)).json();
+  if (answer.status === 'error') throw new Error(answer.message);
+  return answer.files.map(f => ({ name: f.name, modified: f.modified, buffer: fromBase64(f.data) }));
+}
+
+async function loadOrders(forcePick) {
+  const { no } = state.koji;
+  const orders = { from: 'サーバー', files: [], message: '' };
+  try {
+    let files = [];
+    try { files = await readFromServer(no, forcePick); }
+    catch (e) { orders.message = `「注文番号」フォルダを読めませんでした（${e.message === 'timeout' ? 'つながりません' : e.message}）。`; }
+    if (files.length) copyToDrive(no, files).catch(e => toast(`注文書をドライブに写せませんでした: ${e.message}`, true));
+    else {
+      orders.from = 'ドライブの写し';
+      files = await readFromDrive(no);
+    }
+    if (files.length) {
+      busy('注文書を読んでいます…');
+      const ExcelJS = await loadExcelJS();
+      for (const { name, modified, buffer } of files.sort((a, b) => a.name.localeCompare(b.name, 'ja', { numeric: true }))) {
+        try {
+          const sheets = await readOrder(ExcelJS, buffer);
+          orders.files.push({ name, modified, sheets, use: sheets.length ? 0 : -1 });
+        } catch (e) { orders.files.push({ name, modified, sheets: [], use: -1, error: e.message }); }
+      }
+    }
+  } catch (e) { orders.message += `注文書を読めませんでした（${e.message}）。`; }
+  finally { idle(); }
+  if (state.koji.no !== no) return;                 // 読んでいる間に工事を変えた
+  state.orders = orders;
+  render();
+}
+
+// 比べる行。注文書が2つ以上あれば、行にファイル名を付けて全部まとめる
+function orderRows() {
+  const files = (state.orders?.files ?? []).filter(f => f.use >= 0);
+  return files.flatMap(f => f.sheets[f.use].rows.map(r => ({ ...r, file: files.length > 1 ? f.name : '' })));
+}
+
+function renderOrders() {
+  if (!state.koji || !state.orders) { $('orders').innerHTML = ''; return; }
+  const { from, files, message } = state.orders;
+  const time = ms => (ms ? new Date(ms).toLocaleString('ja-JP', { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }) : '');
+  const choice = (f, i) => (f.error ? `読めませんでした（${esc(f.error)}）` : !f.sheets.length ? '明細のシートがありません'
+    : `<select data-order="${i}" aria-label="比べるシート">${f.sheets.map((s, k) => `<option value="${k}"${k === f.use ? ' selected' : ''}>${esc(s.name)}（${s.rows.length}行）</option>`).join('')}<option value="-1"${f.use < 0 ? ' selected' : ''}>比べない</option></select>`);
+  const unnamed = f => (f.use >= 0 && f.sheets[f.use].unnamed ? `製品名の無い${f.sheets[f.use].unnamed}行は比べません` : '');
+  $('orders').innerHTML = `<div class="card"><div class="list-bar"><h2>比べる注文書${files.length ? `（${esc(from)}）` : ''}</h2>
+    <button type="button" class="header-btn" id="orders-reload">最新に更新</button><button type="button" class="header-btn" id="orders-repick">「注文番号」フォルダを選び直す</button></div>
+    ${message ? `<p class="lead">${esc(message)}</p>` : ''}
+    ${files.length ? `<table><thead><tr><th>ファイル名</th><th>更新日時</th><th>比べるシート</th><th>備考</th></tr></thead>
+      <tbody>${files.map((f, i) => `<tr><td class="path">${esc(f.name)}</td><td>${time(f.modified)}</td><td>${choice(f, i)}</td><td>${unnamed(f)}</td></tr>`).join('')}</tbody></table>`
+    : '<p>この工事の注文書が、サーバーにもドライブにも見つかりません。</p>'}</div>`;
+}
+$('orders').addEventListener('click', e => {
+  if (e.target.id === 'orders-reload') loadOrders();
+  if (e.target.id === 'orders-repick') loadOrders(true);
+});
+$('orders').addEventListener('change', e => {
+  state.orders.files[e.target.dataset.order].use = Number(e.target.value);
+  render();
+});
+
+// ---- チェック ---------------------------------------------------------------------
+let checked = null;
+function renderCheck() {
+  const orders = orderRows();
+  if (!state.checking || !current?.used.length || !orders.length) { checked = null; $('check').innerHTML = ''; return; }
+  checked = checkRows(compareOrder(current.list.sheets.flatMap(s => s.blocks.flatMap(b => b.rows)), orders));
+  const { main, cut, sameButName, blank, notLoaded } = checked;
+  const table = rows => `<div class="scroll"><table><thead><tr><th>図番</th><th>製品名</th><th>フロア</th><th>サイズ</th><th class="num">長さ</th><th>備考</th></tr></thead><tbody>${rows.map(r =>
+    `<tr><td>${r.fileName ? `<a href="${esc(jissunUrl(r.fileName))}">${esc(r.drawingNo)}</a>` : ''}</td><td>${esc(r.product)}</td><td>${esc(r.floor)}</td><td>${esc(r.size)}</td><td class="num">${esc(r.length)}</td><td>${esc(r.note)}</td></tr>`).join('')}</tbody></table></div>`;
+  const button = '<button type="button" class="header-action-btn excel check-excel">📥 Excelダウンロード</button>';
+  const columns = [...new Set(notLoaded.map(r => r.product.slice(0, r.product.lastIndexOf('-') + 1 || undefined).replace(/-$/, '')))];
+  const info = [
+    blank && `注文書の長さが空欄の${blank}行は、サイズと本数だけを比べました。`,
+    sameButName && `コアとシャフトの呼び方だけが違う${sameButName}本は、寸法が同じなので載せていません。`,
+    columns.length && `<details><summary>取り込んだ図面に無い柱が、注文書に${columns.length}本（${notLoaded.length}行）あります。</summary><div>${columns.map(esc).join('、')}</div></details>`,
+  ].filter(Boolean);
+  $('check').innerHTML = `<div class="card ng"><div class="list-bar"><h2>注文書との食い違い（${main.length}件）</h2>${main.length || cut.length ? button : ''}</div>
+      ${main.length ? table(main) : '<p>サイズ・詳細長さ・本数の食い違いはありません。</p>'}${info.length ? `<ul style="margin-top:8px">${info.map(t => `<li>${t}</li>`).join('')}</ul>` : ''}</div>
+    ${cut.length ? `<div class="card cut"><div class="list-bar"><h2>切断長さだけが違うもの（${cut.length}件）</h2>${button}</div><p class="lead">サイズと詳細長さは同じで、引く数だけが違います。</p>${table(cut)}</div>` : ''}`;
+}
+$('btn-check').addEventListener('click', () => {
+  state.checking = true;
+  renderCheck();
+  $('check').scrollIntoView({ behavior: 'smooth' });
+});
+$('check').addEventListener('click', async e => {
+  if (!e.target.classList.contains('check-excel')) return;
+  busy('Excelを作っています…');
+  try {
+    const tables = [{ name: '食い違い', title: '食い違い', rows: checked.main }, { name: '切断長さだけ', title: '切断長さだけが違うもの', rows: checked.cut }];
+    await save(await buildCheckWorkbook(await loadExcelJS(), tables, { name: `${state.koji.no} ${state.koji.name}`, linkOf: r => excelLink(r.fileName) }), 'コラム切開明細チェック');
+  } catch (err) { toast(`Excelを作れませんでした: ${err.message}`, true); }
+  finally { idle(); }
 });
 
 loadSettings();
