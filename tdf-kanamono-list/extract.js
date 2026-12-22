@@ -2922,12 +2922,38 @@
         });
         vsec.forEach(function (L1) { var f = flagsBySec[L1]; if (cnt[L1] && cnt[L1] > f.unmatched) f.unmatched = cnt[L1]; });
       })();
+      // 斜めに付く板(2026-12-22、桜島 3B-33 の 3Sb582-4: 45°の小梁 Sb15W の GPL-9〈F断面〉は、立面図では 9/sin45° = 12.7 の幅に見え、PL-12 の板として
+      // A断面を引き継ぎ OBRY94 が 1 → 2 になっていた)。平面図のその位置(横30以内)に、この図に旗のある断面の板厚だけ離れた斜めの平行線の組があり、
+      // その見かけの幅(板厚 ÷ sin)が立面図の板の幅と同じ(0.3以内)なら、斜めの板とみなす(ほかの断面を引き継がない)
+      var oblLines = null;
+      var obliquePlate = function (p) {
+        if (!elev || p.ts.length !== 1) return false;
+        if (!oblLines) oblLines = L.filter(function (l) {
+          return Math.abs(l[0] - l[2]) > 20 && Math.abs(l[1] - l[3]) > 20 && Math.hypot(l[0] - l[2], l[1] - l[3]) >= 100 &&
+            Math.min(l[1], l[3]) > elev.top + 300 && inView(v, { x: (l[0] + l[2]) / 2, y: (l[1] + l[3]) / 2 });
+        });
+        return oblLines.some(function (a) {
+          if (Math.min(a[0], a[2]) - 30 > p.x || Math.max(a[0], a[2]) + 30 < p.x) return false;
+          var n = Math.hypot(a[2] - a[0], a[3] - a[1]), ux = (a[2] - a[0]) / n, uy = (a[3] - a[1]) / n;
+          return oblLines.some(function (b) {
+            if (b === a || b[4] !== a[4]) return false;
+            var m = Math.hypot(b[2] - b[0], b[3] - b[1]);
+            if (Math.abs(ux * (b[3] - b[1]) - uy * (b[2] - b[0])) / m > 0.01) return false;
+            var cx = (b[0] + b[2] - a[0] - a[2]) / 2, cy = (b[1] + b[3] - a[1] - a[3]) / 2;
+            if (Math.abs(cx * ux + cy * uy) > 50) return false;
+            var d = Math.abs(cx * uy - cy * ux);
+            return d >= 4 && p.ts[0] - d > 1.6 && Math.abs(d / Math.abs(uy) - p.ts[0]) <= 0.3 &&
+              Object.keys(flagsBySec).some(function (L1) { return Array.from(secInfo[L1].plateT).some(function (u) { return Math.abs(u - d) <= 0.3; }); });
+          });
+        });
+      };
       // 旗の無い板 → 同じ板厚で旗のある場所の断面を引き継ぐ
       positions.forEach(function (p) {
         if (p.secs.length) return;
         // 小梁の取り合いの部品(3段の部品 EP100 など。拾わない)の書き込みが立面図のその場所(横200以内・梁の上下600以内)にあれば、断面を引き継がない
         // (2026-12-01、26-14 N2B-16 N1: 敷居受材 EBS150 の継手 EP100(L-100x100x10)の板が A断面を引き継ぎ、ABR20 が 2 → 4 になっていた)
         if (T.some(function (u) { return /^(E?S?P)[0-9]+[A-Z]?$/.test(u.text) && !/J/.test(u.text) && Math.abs(u.x + 18 * u.text.length - p.x) < 200 && u.y < elev.top + 600 && u.y > elev.bot - 600; })) return;
+        if (obliquePlate(p)) return;
         var same = positions.filter(function (q) { return q.secs.length && q.ts.length === p.ts.length && q.ts.every(function (t, i) { return Math.abs(t - p.ts[i]) <= 1.6; }); });
         // 一番近い同じ板厚の旗の場所(1000以内)の断面の表記がすべて「2PL-16」のように2枚以上なら、旗の無い板はその「2」に含まれる(下の EA2-RG-05 と同じ決まり)。
         // 同じ板厚の旗の場所が別々の断面のときも、線の形で決める前にこれを見る(2026-12-16 ユーザー指摘「OBRY194・195 の枚数が違う」、桜島 3B-05: 束 H300W の
