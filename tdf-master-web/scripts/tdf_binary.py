@@ -286,10 +286,15 @@ def load(path: str) -> TdfData:
 
 
 def same_row(a: TextRecord, b: TextRecord, tol: float) -> bool:
-    """2つの文字が同じ行か(表のセル)。上ぞろえ・中央ぞろえ・下ぞろえのどれかで、差が tol 未満(2026-12-22)。
-    表の文字は上の基準(左上・上中央)で書かれることが多いが、基準の種類と高さが違っても同じ行と分かるように、
-    実際の箱の上端・中央・下端で比べる。"""
-    return abs(a.top - b.top) < tol or abs(a.cy - b.cy) < tol or abs(a.bottom - b.bottom) < tol
+    """2つの文字が同じ行か(表のセル)。文字の高さが同じ(差5%以内)で、実際の箱の上端か下端の差が
+    tol 未満(2026-12-22)。表の文字は上の基準(左上・上中央)で書かれることが多いが、基準の種類が違っても
+    同じ行と分かるように箱で比べる。表の1行の文字は同じ高さで書かれる。高さの違う文字を許すと、表の横に
+    書かれた注記(「シャッター下地有り」「スリーブ有り」〈高さ84〉、方角の「南」〈120〉)が、表の行〈135〉と
+    中央や上端だけがたまたまそろって同じ行に入り、製品マーク・設計符号・サイズが1つずつずれた
+    (26-17 B2M4B-05・D1M2B-14・EMRB-47・48)。"""
+    if abs(a.h - b.h) > 0.05 * max(a.h, b.h):
+        return False
+    return abs(a.top - b.top) < tol or abs(a.bottom - b.bottom) < tol
 
 
 def same_col(a: TextRecord, b: TextRecord, tol: float) -> bool:
