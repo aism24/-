@@ -190,9 +190,10 @@ def _inside(H, x, y, tol=1.0):
 def measure(t, mark, colsize, want=None):
     """板の外形を測る。戻り値 dict(H=外形の頂点, cx, cy, dim=[短辺,長辺], ...) / 測れないときは None。
     want: 手配書の縦横(_outline)。手配書の大きさの輪を選んだときは戻り値の alt にいつもの選び方の輪の大きさ"""
-    lab = [r for r in t.texts if t.resolve_text(r) in (mark, "<" + mark + ">")]   # 「<ADF1>」(26-14 心斎橋。山かっこで囲んで書く)
+    # 板マークの位置は文字の箱の中央(2026-12-22 から。以前は記録の座標 = 文字の基準の位置)
+    lab = [type("P", (), dict(x=r.cx, y=r.cy))() for r in t.texts if t.resolve_text(r) in (mark, "<" + mark + ">")]   # 「<ADF1>」(26-14 心斎橋。山かっこで囲んで書く)
     if not lab:   # 印の付いた文字の板マーク(26-16 WA2 の M900-50H 等。tdf_binary.flagged_texts)
-        lab = [type("F", (), dict(x=x, y=y))() for s, x, y, rot, h in getattr(t, "flagged_texts", []) if s == mark]
+        lab = [type("P", (), dict(x=a.cx, y=a.cy))() for a in getattr(t, "flagged_texts", []) if a[0] == mark]
     if not lab:
         return None
     for cen in _centers(t, mark, lab):
