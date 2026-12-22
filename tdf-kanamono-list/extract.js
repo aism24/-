@@ -3111,6 +3111,26 @@
         secCount[L1] = f.matched.length + f.unmatched;
         if (f.unmatched) addSecPlatesOnce([L1], f.unmatched);
       });
+      // 設備ピースの断面は、図の中の設備ピースのレイヤの板(板厚の幅の縦長の長方形)の数で数える(2026-12-22 ユーザー回答「OBRKPY1 は場所の数で数える。
+      // H の断面の印が無い 3Sb596-16 も梁の下の2か所を2枚」、桜島 3B-17 の 3Sb596-15: 旗 H は1つで、梁の下の設備ピースは4か所〈315・815・1315・2615〉。
+      // 立面図の梁が見つからず〈フランジの線が小梁の取合いで切れる〉場所を数えていなかった)。平面図と立面図に同じ板が描かれるので、同じ高さの並びの多いほう
+      (function () {
+        var sLay = P.layers.indexOf('設備ピース') + 1; if (!sLay) return;
+        Object.keys(secInfo).forEach(function (L1) {
+          var si = secInfo[L1]; if (si.title.sub !== '設備ピース' || si.parentCopy) return;
+          var ts = []; Object.keys(si.plates).forEach(function (m) { var t0 = thickOf(si.plates[m].size); if (t0 && ts.indexOf(t0) < 0) ts.push(t0); });
+          if (!ts.length) return;
+          var vs = vlines.filter(function (l) { return l.lay === sLay && l.y1 - l.y0 >= 60 && inView(v, { x: l.x, y: (l.y0 + l.y1) / 2 }) && !sectionOf({ x: l.x, y: (l.y0 + l.y1) / 2, text: '' }, titles); });
+          var rows = {};
+          vs.forEach(function (a) {
+            if (!vs.some(function (b) { return b.x > a.x && ts.some(function (t0) { return Math.abs(b.x - a.x - t0) < 0.6; }) && Math.abs(b.y0 - a.y0) < 0.6 && Math.abs(b.y1 - a.y1) < 0.6; })) return;
+            var k = Math.round(a.y0) + '_' + Math.round(a.y1); rows[k] = rows[k] || {}; rows[k][Math.round(a.x)] = 1;
+          });
+          var n = 0; Object.keys(rows).forEach(function (k) { n = Math.max(n, Object.keys(rows[k]).length); });
+          var have = secCount[L1] || 0;
+          if (n > have) { addSecPlatesOnce([L1], n - have); secCount[L1] = n; }
+        });
+      })();
       // 断面図の中の断面記号(例: C断面の中の E断面)
       // 入れ子の中の入れ子も数える(C断面の中のア、アの中のエ)。数 = 親の断面の数 × 中の記号の数(2026-11-19 ユーザー決定)
       function addNested(L1, cnt, depth) {
@@ -3976,6 +3996,47 @@
         var ul = L.find(function (l) { return Math.abs(l[1] - l[3]) < 0.5 && Math.abs(l[1] - t.y) < 20 && Math.abs(l[0] - l[2]) > 300 && (Math.abs(Math.max(l[0], l[2]) - t.x) < 20 || Math.abs(Math.min(l[0], l[2]) - t.x) < 20); });
         // 下線の無い表記(2026-12-11 ユーザー指摘「仕口に取り付く FB-6x100 が漏れてる」、桜島 4G-17): 文字の左下(30以内)から出る引出線(縦線のあと斜めの線も)
         var fbW = parseFloat(/^FB-[0-9.]+x([0-9.]+)$/.exec(t.text)[1]);
+        // 傾いた梁に沿って回して書いた表記(2026-12-22 ユーザー回答「-22 の継手のそばの FB-6x50 240 は4枚」、桜島 3B-19 の 3Sb596-22: 斜めの小梁の取合いの継手で、
+        // 表記・下線・引出線・FB の箱〈240x50〉がすべて約80°傾く): 表記と平行な下線の端から出る引出線の先が、長さ = 幅(50)の同じレイヤの辺の上にあり、
+        // その辺の両端から直角に同じ長さの線が出ていれば、長さ = その線の長さ
+        var rLen = null;
+        if (!ul && t.tb && Math.abs(Math.sin(t.tb.rot)) > 0.05) {
+          rLen = (function () {
+            var ca = Math.cos(t.tb.rot), sa = Math.sin(t.tb.rot), lay = t.lay;
+            var segLen = function (l) { return Math.hypot(l[2] - l[0], l[3] - l[1]); };
+            var par = function (l) { var d = segLen(l); return d > 0 && Math.abs(((l[2] - l[0]) * sa - (l[3] - l[1]) * ca) / d) < 0.05; };
+            var bx = tbBox(t), cx = (bx.x0 + bx.x1) / 2, cy = (bx.y0 + bx.y1) / 2, hh = tbH(t);
+            var under = L.filter(function (l) {
+              if (l[4] !== lay || !par(l) || segLen(l) < 0.8 * t.tb.w) return false;
+              var d = segLen(l), dist0 = Math.abs(((cx - l[0]) * (l[3] - l[1]) - (cy - l[1]) * (l[2] - l[0])) / d);
+              return dist0 < 1.5 * hh && Math.min(Math.hypot(l[0] - cx, l[1] - cy), Math.hypot(l[2] - cx, l[3] - cy)) < d;
+            })[0];
+            if (!under) return null;
+            var tips = [];
+            [[under[0], under[1]], [under[2], under[3]]].forEach(function (e) {
+              L.forEach(function (l) {
+                if (l === under || l[4] !== lay || par(l)) return;
+                if (Math.hypot(l[0] - e[0], l[1] - e[1]) < 3) tips.push([l[2], l[3]]); else if (Math.hypot(l[2] - e[0], l[3] - e[1]) < 3) tips.push([l[0], l[1]]);
+              });
+            });
+            var res = null;
+            tips.forEach(function (tp) {
+              if (res !== null) return;
+              L.forEach(function (a) {
+                if (res !== null || a[4] !== lay || Math.abs(segLen(a) - fbW) > 1) return;
+                var d = segLen(a), ux = (a[2] - a[0]) / d, uy = (a[3] - a[1]) / d, pr = (tp[0] - a[0]) * ux + (tp[1] - a[1]) * uy;
+                if (pr < -2 || pr > d + 2 || Math.abs((tp[0] - a[0]) * uy - (tp[1] - a[1]) * ux) > 3) return;
+                var sideFrom = function (px, py) { return L.filter(function (b) { if (b === a || b[4] !== lay) return false; var bl = segLen(b); if (bl < fbW || Math.abs(((b[2] - b[0]) * ux + (b[3] - b[1]) * uy) / bl) > 0.05) return false; return Math.hypot(b[0] - px, b[1] - py) < 1 || Math.hypot(b[2] - px, b[3] - py) < 1; }).map(segLen); };
+                var s1 = sideFrom(a[0], a[1]), s2 = sideFrom(a[2], a[3]);
+                var m = s1.filter(function (x) { return s2.some(function (y) { return Math.abs(x - y) < 1; }); }).sort(function (x, y) { return y - x; })[0];
+                if (m) res = m;
+              });
+            });
+            return res;
+          })();
+        }
+        // 上の読み方は、今までの読み方で長さが1つも読めないときだけ使う(5G-17 の傾いた表記は今までの読み方で1つの表記から2本)
+        var rotFallback = function () { if (rLen) add(t.text, Math.round(rLen * 10) / 10, mul, 'デッキ受け'); };
         var ends = ul ? [[ul[0], ul[1]], [ul[2], ul[3]]] : [], lens = {};
         if (!ul) {
           var st = [t.x, t.y], seen = [];
@@ -3988,7 +4049,7 @@
             seen.push(nx);
             st = Math.hypot(nx[0] - st[0], nx[1] - st[1]) < Math.hypot(nx[2] - st[0], nx[3] - st[1]) ? [nx[2], nx[3]] : [nx[0], nx[1]];
           }
-          if (!ends.length) return;
+          if (!ends.length) { rotFallback(); return; }
         }
         // 箱 = 同じレイヤの縦線2本(FB の幅だけ離れる)。引出線の先が箱の角でなく、上の辺の中(4G-17 の Sb29A・Sb248 の仕口)や箱の中(FB-6x100)でもよい。
         // 長さ = 箱の縦線の、上下につながる線を合わせた長さ(FB-6x100: 50 + 60 = 110)
@@ -4076,9 +4137,28 @@
         });
         // 下線の無い表記(4G-17 の仕口の FB-6x100)は備考を空欄(2026-12-11 ユーザー回答「FB-6x100 110 はデッキ受けではない。空欄で OK」)
         // 下線の無い FB-6x50(2026-12-14、桜島 5G-17: 4G-17 と同じデッキ受けの FB-6x50 が下線なしで書かれ、備考が空欄になっていた)はデッキ受けのまま。空欄は幅100(仕口の FB-6x100)だけ
+        if (!Object.keys(lens).length) rotFallback();
         Object.keys(lens).forEach(function (ln) { add(t.text, parseFloat(ln), lens[ln] * mul, ul || fbW <= 50 ? 'デッキ受け' : ''); });
       });
 
+      // 下地のレイヤの長さの無い「FB-9x150」で、同じ行の左の寸法の数字(長さ)と、同じレイヤの 長さ x 幅 の長方形があるもの(2026-12-22 ユーザー回答
+      // 「LGS下地 FB-9x150 は長さ 3240・1本」、桜島 3B-16 の 3Sb596-12: 表記の下線が寸法 3240 の線の端まで伸び、その下に 3240x150 の箱)。本数 = その長方形の数
+      T.forEach(function (t) {
+        var fm = /^FB-([0-9.]+)x([0-9.]+)$/.exec(t.text); if (!fm || !inView(v, t) || !t.lay) return;
+        var layN = P.layers[t.lay - 1] || ''; if (!/下地/.test(layN) || /デッキ受け/.test(layN)) return;
+        var fw = parseFloat(fm[2]);
+        var ds = T.filter(function (u) { return /^[0-9]+(\.[0-9]+)?$/.test(u.text) && rowDy(u, t) < 0.6 * tbH(t) && textRightX(u) < textLeftX(t) && inView(v, u); }).sort(function (a, b) { return b.x - a.x; });
+        var d = ds[0]; if (!d) return;
+        var len = parseFloat(d.text);
+        var hs = L.filter(function (l) { return l[4] === t.lay && Math.abs(l[1] - l[3]) < 0.5 && Math.abs(Math.abs(l[0] - l[2]) - len) < 1 && inView(v, { x: (l[0] + l[2]) / 2, y: l[1] }); });
+        var n = 0, seen = {};
+        hs.forEach(function (a) {
+          var x0 = Math.min(a[0], a[2]);
+          if (!hs.some(function (b) { return Math.abs(b[1] - a[1] - fw) < 0.6 && Math.abs(Math.min(b[0], b[2]) - x0) < 1; })) return;
+          var k = Math.round(x0) + '_' + Math.round(a[1]); if (seen[k]) return; seen[k] = 1; n++;
+        });
+        if (n && !Object.keys(items).some(function (k) { return items[k].size === t.text; })) add(t.text, len, n, layN.replace(/^_/, ''));
+      });
       // FB: 表記の寸法の□(長さ×幅)を数える。梁が傾いていると□も傾くので、向きを問わず「長さLの平行な2本の線が幅Wだけ離れている」組を数える
       fbDims.forEach(function (fb) {
         var ls = L.filter(function (l) { return Math.abs(Math.hypot(l[2] - l[0], l[3] - l[1]) - fb.l) < 0.6 && inView(v, { x: (l[0] + l[2]) / 2, y: (l[1] + l[3]) / 2 }); });
