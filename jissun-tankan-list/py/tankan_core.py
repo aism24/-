@@ -534,8 +534,29 @@ def _has_plate(t, T, fx, lo, hi, skip_marked=False):
             if skip_marked and any(_dymark(a[0]) and 0 < y - a[2] < 200 and abs(a[1] - x) < 300 for a in T):
                 continue
             if any(-200 < c.cx - x < 0 and -40 < c.cy - y - (h or 90) / 2 < 40 and 25 < c.r < 80 for c in t.arcs):
+                if _in_part_detail(T, x, y):
+                    continue
                 return True
     return False
+
+
+def _in_part_detail(T, x, y):
+    """(x, y) が部品の詳細図の中か: いちばん近い断面の題「○ SEC」が 2000 以内で、その記号がカタカナ(「カ SEC」「イ SEC」。
+    柱の断面は英字の「E SEC」等)。26-12 1節 1C-25・1C-26: デッキ受け(カ SEC)・OCD-V3AK(イ SEC)の詳細図の ○PL-12・○PL-22 を
+    柱の取り付けと読み、上下の短管を1つにしていた(文字の位置が正しくなって見えるようになった。2026-12-22 ユーザー確認)。
+    取り付けに使う ○PL は、いちばん近い題が英字か、カタカナの題から 3000 以上離れている(26-12 1C-01 の PL-22 は エ SEC から 3330)"""
+    best = None
+    for a in T:
+        if a[0] != "SEC":
+            continue
+        d = abs(a.cx - x) + abs(a.cy - y)
+        if best is None or d < best[0]:
+            best = (d, a)
+    if best is None or best[0] > 2000:
+        return False
+    sec = best[1]
+    lab = [b[0] for b in T if 1 <= len(b[0]) <= 2 and b[0] != "SEC" and abs(b.cy - sec.cy) < 30 and 0 < sec.cx - b.cx < 400]
+    return bool(lab) and all("\u30a0" <= ch <= "\u30ff" for ch in lab[0])
 
 
 def _gap_chain(T, chain_all, zone, fx, lx):
