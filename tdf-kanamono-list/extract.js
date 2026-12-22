@@ -2096,6 +2096,17 @@
         });
       });
     }
+    // 設備ピース の断面で、符号の付いた板が1つも無い「PL-9」(2026-12-23 ユーザー回答「マーク漏れ」、桜島 4B-01 の E断面。3階までは OBRKPY1 が書かれていた):
+    // 切板名は空欄・備考 設備ピース・マーク漏れ。旗が省略された場所は、下の「設備ピースの断面は図の中の板の数で数える」で足す(旗1つ・板3か所 = 3)
+    T.forEach(function (t) {
+      if (!RE_PLATE.test(t.text) || isLeft(t)) return;
+      if (labels.some(function (lb) { return Math.abs(lb.sx - t.x) < 1 && Math.abs(lb.sy - t.y) < 1; })) return;
+      var sE = sectionOf(t, titles); if (!sE || sE.sub !== '設備ピース') return;
+      var siE = secInfo[sE.letter], szE = plateSize(t.text);
+      if (Object.keys(siE.plates).length) return;
+      siE.plates['#' + szE] = { size: szE, n: plateCount(t.text), mekki: false, note: '設備ピース・マーク漏れ' };
+      siE.plateT.add(thickOf(szE));
+    });
     // 副題が「捨てPL」の断面の符号の無い板の表記(2026-11-27 ユーザー指示、26-14 N2G-10 の a断面「PL-12」左右2つ): 表記1つ = 1枚、切板名は空欄・備考 捨てPL
     T.forEach(function (t) {
       if (!RE_PLATE.test(t.text) || isLeft(t)) return;
