@@ -23,7 +23,7 @@
  * 最初に1回 setup を実行する。
  * デプロイ: ウェブアプリ ／ 次のユーザーとして実行=自分 ／ アクセスできるユーザー=全員
  */
-const CODE_VERSION = '2026-12-24a';
+const CODE_VERSION = '2026-12-24b';
 const HEAD = {
   '取り込み': ['工事番号', '工事名', '出荷リスト', '取込日時', '版', '出荷リストの更新日時', 'リンクの印'],
   '塗装記録': ['記録日時', '工事番号', 'キー', '値', '担当者', '送信番号', 'Excel保存日時'],
@@ -142,7 +142,7 @@ function imported_() {
 function list_(roster) {
   const info = info_(), done = imported_();
   const koji = Object.keys(done).sort().reverse().map(function (no) {
-    return { no: no, name: nameOf_(info, no) || done[no].name, ready: true, file: done[no].file, updated: done[no].updated, links: done[no].links };
+    return { no: no, name: nameOf_(info, no) || done[no].name, ready: true /* 前の版の画面が見る */, file: done[no].file, updated: done[no].updated, links: done[no].links };
   });
   // known は「情報」シートにある工事番号。社内PCが、取り込む工事を決めるのに使う
   return { roster: roster ? info.roster : undefined, koji: koji, people: info.people, offices: info.offices || [], known: info.koji.map(function (k) { return k.no; }) };
@@ -151,12 +151,6 @@ function nameOf_(info, no) {
   const hit = info.koji.filter(function (k) { return k.no === no; })[0];
   return hit ? hit.name : '';
 }
-// あとから増やした右端の列に、見出しが無ければ入れる
-function lastHead_(name) {
-  const head = HEAD[name], cell = sheet_(name).getRange(1, head.length);
-  if (!cell.getDisplayValues()[0][0]) cell.setValues([[head[head.length - 1]]]).setFontWeight('bold').setBackground('#d9e1f2');
-}
-
 // 製品は、画面が持っている版と違うときだけ返す。記録は、製品ごとに今の状態だけを返す
 function state_(koji, version) {
   const info = imported_()[koji], names = info_();
@@ -252,7 +246,6 @@ function excelDone_(body) {
 // Excelに書いた記録(送信番号)に、Excel保存日時を入れる
 function stampExcel_(ids) {
   const sh = sheet_('塗装記録'), col = HEAD['塗装記録'].length, rows = rows_('塗装記録'), hit = {}, at = time_();
-  lastHead_('塗装記録');
   if (!rows.length) return;
   ids.forEach(function (id) { hit[id] = true; });
   sh.getRange(2, col, rows.length, 1).setNumberFormat('@').setValues(rows.map(function (r) { return [r[col - 1] || (hit[r[5]] ? at : '')]; }));
@@ -271,7 +264,6 @@ function import_(body) {
 
   const version = Utilities.getUuid();
   pack_(koji, version, rows);
-  lastHead_('取り込み');
   const row = [koji, nameOf_(info_(), koji) || String(body.name || ''), String(body.file || ''), time_(), version, String(body.updated || ''), String(body.links || '')];
   const list = sheet_('取り込み'), at = rows_('取り込み').findIndex(function (r) { return r[0] === koji; });
   if (at < 0) append_(list, [row]);
@@ -349,7 +341,7 @@ function keyId_(key) {
 // 今日の回数の表をロックの中で読み書きする。前の日の表は、その日の最初の1回で消す
 function keyUse_(fn) {
   const lock = LockService.getScriptLock();
-  lock.waitLock(20000);
+  if (!lock.tryLock(20000)) throw new Error('出荷リストの取り込みなどと重なっています。1分ほど待って、もう一度撮影してください');
   try {
     const props = PropertiesService.getScriptProperties(), name = OCR_USE + time_().slice(0, 10).replace(/[/]/g, ''), old = props.getProperty(name);
     const use = old ? JSON.parse(old) : {}, result = fn(use);
@@ -359,7 +351,7 @@ function keyUse_(fn) {
   } finally { lock.releaseLock(); }
 }
 function gemini_(st, parts, schema) {
-  const skip = {}; let busy = false;
+  const skip = {}; let busy = false, down = '';
   for (let n = 0; n < st.keys.length * 2; n++) {
     const cur = keyUse_(function (use) {
       let best = null;
@@ -378,12 +370,18 @@ function gemini_(st, parts, schema) {
       else { skip[cur.id] = true; busy = true; }                                          // 1分あたりの上限: この回だけ次のキーで
       continue;
     }
+    if (code >= 500 && !down) {         // Gemini側の一時的なエラー: 1回だけ、別のキー(1つしか無ければ同じキー)でやり直す
+      down = '写真を読み取るサービスが混み合っています(' + code + ')。少し待って、もう一度撮影してください';
+      if (st.keys.length > 1) skip[cur.id] = true;
+      continue;
+    }
+    if (code >= 500) throw new Error(down);
     if (code !== 200) throw new Error('写真の読み取りでエラーになりました(' + code + '): ' + text.slice(0, 200).split(cur.key).join('***'));
     const c = (JSON.parse(text).candidates || [])[0], part = c && c.content && c.content.parts && c.content.parts[0];
     if (!part || !part.text) throw new Error('写真の読み取り結果が空でした。もう一度撮影してください');
     return JSON.parse(part.text);
   }
-  throw new Error(busy ? '読み取りが混み合っています。1分ほど待って、もう一度撮影してください' : '写真の読み取りは、今日の上限に達しました。明日の0時に戻ります');
+  throw new Error(down || (busy ? '読み取りが混み合っています。1分ほど待って、もう一度撮影してください' : '写真の読み取りは、今日の上限に達しました。明日の0時に戻ります'));
 }
 // エディタで1回実行すると、外部通信の許可を求められ、キーとモデル名が使えるかを「実行ログ」に出す(キーの値は出さない)
 function checkOcr() {
