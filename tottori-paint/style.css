@@ -1,15 +1,18 @@
+/* 上の行=薄いピンク・黒文字、その下=濃いグレー(2026-12-24 ユーザー指示) */
+:root{--back:#565b60}
 *{box-sizing:border-box}
 [hidden]{display:none!important}
-body{margin:0;font-family:"Hiragino Sans","Yu Gothic UI","Meiryo",sans-serif;color:#1c2733;background:#eef2f5;padding-bottom:60px;font-size:16px}
+body{margin:0;font-family:"Hiragino Sans","Yu Gothic UI","Meiryo",sans-serif;color:#1c2733;background:var(--back);padding-bottom:60px;font-size:16px}
 button,select,input{font:inherit;color:inherit}
 button{min-height:44px;padding:6px 14px;border:1px solid #b8c4cf;border-radius:8px;background:#fff;cursor:pointer}
 select,input:not([type=checkbox]){min-height:44px;padding:6px 10px;border:1px solid #b8c4cf;border-radius:8px;background:#fff}
 input[type=checkbox]{width:22px;height:22px;vertical-align:middle}
 .main{background:#0b6b4f;border-color:#0b6b4f;color:#fff;font-weight:700}
 /* 工事名などは画面の中央、保存のボタンは右端 */
-header{display:grid;grid-template-columns:1fr auto 1fr;gap:10px 14px;align-items:center;padding:10px 16px;background:#17344d;color:#fff}
+header{display:grid;grid-template-columns:1fr auto 1fr;gap:10px 14px;align-items:center;padding:10px 16px;background:#fde4ec;color:#000}
 #title{grid-column:2;display:flex;flex-wrap:wrap;gap:10px 14px;align-items:center;justify-content:center}
-header h1{font-size:20px;margin:0}
+header h1{font-size:20px;margin:0;white-space:nowrap}
+.logo{display:block}
 header select{color:#1c2733}
 nav{display:flex;gap:6px}
 /* 選んでいる画面のボタンだけ色を付け、もう一方はグレー(ユーザー指示。色もユーザー指定) */
@@ -35,7 +38,7 @@ main{max-width:1680px;margin:0 auto;padding:12px 14px}
 #login #edit fieldset button{width:auto;flex:none;min-height:44px;font-size:15px}
 #who{color:#1c2733;font-weight:700;text-align:left}
 #login-msg{margin:0;color:#b3261e}
-.tools{display:flex;flex-wrap:wrap;gap:8px;align-items:center;position:sticky;top:0;background:#eef2f5;padding:8px 0;z-index:2}
+.tools{display:flex;flex-wrap:wrap;gap:8px;align-items:center;position:sticky;top:0;background:var(--back);padding:8px 0;z-index:2}
 #f-text{flex:1;min-width:200px}
 /* 先に塗るもの: 赤=期限が過ぎている、黄=明日・明後日、オレンジ=その先の建方日3日分(色はユーザー指定) */
 .zone:not(:empty){border:2px solid var(--line);border-radius:12px;background:var(--bg);padding:8px 10px 0;margin:4px 0 14px}
@@ -48,7 +51,7 @@ main{max-width:1680px;margin:0 auto;padding:12px 14px}
 #parts{display:flex;flex-wrap:wrap;gap:6px;margin:4px 0 8px}
 #parts button{font-size:17px}
 .legend>span{display:inline-block;white-space:nowrap;margin-right:10px}
-.legend{font-size:13px;color:#4d5b68;margin:4px 0 10px}
+.legend{font-size:13px;color:#fff;margin:4px 0 10px}
 .made{background:#ffeb3b;border-radius:4px;padding:1px 6px;color:#1c2733}
 .block{background:#fff;border:1px solid #d5dde4;border-radius:10px;margin-bottom:10px;overflow:clip}
 .block>.head{display:flex;flex-wrap:wrap;gap:4px 14px;align-items:center;padding:6px 12px;background:#dde6ed}
@@ -60,11 +63,12 @@ main{max-width:1680px;margin:0 auto;padding:12px 14px}
 #saves button{color:#1c2733;font-weight:700}
 #saves #save{background:#ffd84d;border-color:#d9ae00}
 #saves #excel{background:#217346;border-color:#fff;color:#fff}
-#sync{text-align:center;padding:5px 16px;background:#dde6ed;font-size:14px;line-height:1.6}
-#sync .bad{color:#b3261e;font-weight:700}
-#toast{position:fixed;left:50%;bottom:40px;transform:translateX(-50%);background:#1c2733;color:#fff;padding:10px 18px;border-radius:8px;opacity:0;transition:opacity .2s;pointer-events:none;z-index:9}
+#sync{text-align:center;padding:5px 16px;background:#3f4347;color:#fff;font-size:14px;line-height:1.6}
+#sync .bad{color:#ffb4ab;font-weight:700}
+#toast{position:fixed;left:50%;bottom:40px;transform:translateX(-50%);background:#1c2733;color:#fff;border:1px solid #fff;padding:10px 18px;border-radius:8px;opacity:0;transition:opacity .2s;pointer-events:none;z-index:9}
 #toast.show{opacity:1}
 #office h2{font-size:17px;margin:20px 0 8px}
+#office>h2,#office>p,#office>.row>span,#list>p{color:#fff}
 .scroll{overflow-x:auto}
 table{border-collapse:collapse;background:#fff;width:100%}
 th,td{border:1px solid #d5dde4;padding:6px 10px;text-align:right;white-space:nowrap}
@@ -75,7 +79,7 @@ th:first-child,td:first-child,th.l,td.l{text-align:left}
 #office .pick:hover td{background:#f0f6fa}
 #office .pick button{min-height:36px;border:0;background:none;padding:0;font-weight:700;text-align:left;white-space:normal}
 #office .products{padding:0;text-align:left;white-space:normal}
-.hint{margin:0 0 6px;font-size:14px;color:#4d5b68}
+.hint{margin:0 0 6px;font-size:14px}
 .row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:8px}
 .note{background:#fff6d6;border:1px solid #e3c65a;border-radius:8px;padding:8px 12px;margin:8px 0;line-height:1.7}
 /* 製品の一覧: 1製品1行。列の幅は中身に合わせる。製品名とサイズは左、製品長と重量は右、ほかは中央(2026-12-23 ユーザー指示)。行と列は罫線で区切る */
@@ -149,7 +153,7 @@ th:first-child,td:first-child,th.l,td.l{text-align:left}
  #title,#saves{grid-column:1}
 }
 /* 図面を開く準備 */
-#reg{min-height:0;margin:0 0 10px;padding:2px 0;border:0;background:none;color:#0b57d0;font-size:13px;text-decoration:underline}
+#reg{min-height:0;margin:0 0 10px;padding:2px 0;border:0;background:none;color:#cfe6ff;font-size:13px;text-decoration:underline}
 #reg-box h2{margin:0 0 10px;font-size:18px}
 #reg-msg{margin:0 0 10px;padding:6px 10px;border-radius:8px;background:#d9f2e6;font-weight:700}
 #reg-msg.bad{background:#fff6d6}
