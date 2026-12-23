@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
 <title>鳥取 塗装管理</title>
-<link rel="stylesheet" href="style.css?v=20261224c">
+<link rel="stylesheet" href="style.css?v=20261224d">
 </head>
 <body>
 <header>
@@ -46,7 +46,9 @@
     <input id="f-text" type="search" placeholder="製品名・図番で探す" aria-label="製品名・図番で探す">
     <div id="picked" hidden></div>
   </div>
-  <div id="soon"></div>
+  <div id="zone-late" class="zone"></div>
+  <div id="zone-near" class="zone"></div>
+  <div id="zone-next" class="zone"></div>
   <div id="parts" role="group" aria-label="部位"></div>
   <p class="legend"><span><span class="made">製品名</span> 黄色=加工済</span> <span>全=全面塗装</span> <span>天=天端残し</span> <span>※=詳細図参照</span> <span>メ=メッキ製品</span></p>
   <button type="button" id="reg" hidden>製品名を押しても図面が開かないとき（図面を開く準備）</button>
@@ -80,6 +82,6 @@ window.PAINT_GAS_URL = 'https://script.google.com/macros/s/AKfycbwHplg4OOAJGgV0R
 // 塗装の一覧に出す列と順番。使える名前は app.js の COLUMNS を参照
 window.PAINT_COLUMNS = ['plant', 'zu', 'mark', 'size', 'note1', 'note2', 'len', 'weight', 'kind', 'shape', 'j1', 'j2', 'splf'];
 </script>
-<script src="app.js?v=20261224c"></script>
+<script src="app.js?v=20261224d"></script>
 </body>
 </html>
