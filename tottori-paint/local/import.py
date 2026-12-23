@@ -66,7 +66,7 @@ def main():
                 say(f'    ※ {n}')
             if check:
                 continue
-            gas(conf['GASのURL'], {'action': 'import', 'pass': conf['合言葉'], 'koji': no, 'name': koji['name'], 'file': name, 'products': products})
+            gas(conf['GASのURL'], {'action': 'import', 'koji': no, 'name': koji['name'], 'file': name, 'products': products})
             state[no] = stamp
             with open(STATE, 'w', encoding='utf-8') as f:
                 json.dump(state, f, ensure_ascii=False, indent=1)
