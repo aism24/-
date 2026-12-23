@@ -9,16 +9,13 @@ import collections
 import datetime as dt
 import json
 import os
-import re
 import shutil
 import sys
 import tempfile
-import urllib.request
 
-from paint_excel import nfkc, read_book
+from common import HERE, gas, newest_list, settings
+from paint_excel import read_book
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-SETTINGS = os.path.join(HERE, '設定.json')
 STATE = os.path.join(HERE, '取り込んだ記録.json')
 LOG = os.path.join(HERE, '結果.txt')
 FIELDS = 'key setsu block date part plant zu mark size len n weight kind shape made paint'.split()
@@ -30,44 +27,10 @@ def say(text=''):
     lines.append(text)
 
 
-def newest_list(root, places, no):
-    """名前の先頭6桁の日付がいちばん新しい出荷リスト。保存日時は前後することがあるので、同じ日付のときだけ使う"""
-    found = []
-    for koji in os.scandir(root):
-        name = nfkc(koji.name)
-        if not koji.is_dir() or not re.match(re.escape(no) + r'(?![0-9A-Za-z])', name):
-            continue
-        for place in places:
-            base = os.path.join(koji.path, place)
-            for folder in (base, os.path.join(base, '出来高更新')):
-                if not os.path.isdir(folder):
-                    continue
-                for e in os.scandir(folder):
-                    m = re.match(r'(\d{6})(?!\d).*出荷リスト.*出来高更新\.xlsx$', nfkc(e.name))
-                    if m and e.is_file():
-                        try:
-                            dt.datetime.strptime(m[1], '%y%m%d')
-                        except ValueError:
-                            continue
-                        st = e.stat()
-                        found.append((m[1], st.st_mtime, st.st_size, e.path))
-    return max(found) if found else None
-
-
-def gas(url, body):
-    req = urllib.request.Request(url, data=json.dumps(body).encode(), headers={'Content-Type': 'text/plain'})
-    with urllib.request.urlopen(req, timeout=180) as res:
-        answer = json.loads(res.read())
-    if answer.get('status') != 'success':
-        raise RuntimeError(answer.get('message', 'GASから返事がありません'))
-    return answer
-
-
 def main():
     check, everything = '--check' in sys.argv, '--all' in sys.argv
     say(f'出荷リストの取り込み　{dt.datetime.now():%Y/%m/%d %H:%M}')
-    with open(SETTINGS, encoding='utf-8-sig') as f:
-        conf = json.load(f)
+    conf = settings()
     if not check and not (conf['GASのURL'] and conf['合言葉']):
         raise RuntimeError('設定.json の「GASのURL」と「合言葉」を入れてください')
     state = {}

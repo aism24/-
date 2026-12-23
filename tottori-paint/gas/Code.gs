@@ -5,18 +5,22 @@
  *   情報  A=項目 B=値。「合言葉」のB列に、塗装班と事務所で使う合言葉を入れる
  *   工事  取り込んだ工事と、元にした出荷リストの名前
  *   製品  出荷リストの製品。取り込みのたびに、その工事の分だけ入れ替える
+ *   担当者 塗装班の氏名を、A列に1行ずつ入れる。アプリで選べるようになる
+ *   依頼  「Excel保存」の依頼。社内PCが受け取り、出荷リストに書いて結果を返す
  *   記録  塗装の記録。足すだけで、書き換えも削除もしない(同じ製品は、いちばん下の行が今の状態)
  *         値: 2026/12/23=塗装した日 ／ ×=対象外 ／ 未=未塗装に戻した
  *
  * 最初に1回、setup を実行する。
  * デプロイ: ウェブアプリ ／ 次のユーザーとして実行=自分 ／ アクセスできるユーザー=全員
  */
-const CODE_VERSION = '2026-12-23a';
+const CODE_VERSION = '2026-12-23b';
 const HEAD = {
   '情報': ['項目', '値'],
   '工事': ['工事番号', '工事名', '出荷リスト', '取込日時', '版'],
   '製品': ['工事番号', 'キー', '節', 'ブロック', '建方日', '部位', '加工先', '図番', '製品マーク', 'サイズ', '長さ', '本数', '重量', '塗装', '形状', '加工日', '出荷リストの塗装'],
-  '記録': ['記録日時', '工事番号', 'キー', '値', '送信番号'],
+  '記録': ['記録日時', '工事番号', 'キー', '値', '担当者', '送信番号'],
+  '担当者': ['氏名'],
+  '依頼': ['依頼日時', '工事番号', '担当者', '状態', '結果', '依頼番号'],
 };
 const VALUE = /^(\d{4}\/\d{2}\/\d{2}|×|未)$/;
 
@@ -41,13 +45,16 @@ function doPost(e) {
   return answer_(function () {
     const body = JSON.parse(e.postData.contents);
     checkPass_(body.pass);
-    if (body.action === 'list') return { koji: kojiList_() };
+    if (body.action === 'list') return { koji: kojiList_(), people: people_() };
+    if (body.action === 'excelJobs') return { jobs: rows_('依頼').filter(function (r) { return r[3] === '依頼中'; }).map(function (r) { return { koji: r[1], id: r[5] }; }) };
     if (body.action === 'state') return state_(String(body.koji), String(body.version || ''));
     const lock = LockService.getScriptLock();
     lock.waitLock(30000);
     try {
       if (body.action === 'record') return record_(String(body.koji), body.events);
       if (body.action === 'import') return import_(body);
+      if (body.action === 'excel') return excel_(body);
+      if (body.action === 'excelDone') return excelDone_(body);
       throw new Error('不明なaction: ' + body.action);
     } finally {
       SpreadsheetApp.flush();
@@ -88,32 +95,58 @@ function state_(koji, version) {
   const info = kojiList_().filter(function (k) { return k.no === koji; })[0];
   if (!info) throw new Error('取り込まれていない工事です: ' + koji);
   const marks = {};
-  rows_('記録').forEach(function (r) { if (r[1] === koji) marks[r[2]] = r[3]; });
-  const result = { koji: info, marks: marks };
+  rows_('記録').forEach(function (r) { if (r[1] === koji) marks[r[2]] = [r[3], r[4], r[0]]; });
+  const jobs = rows_('依頼').filter(function (r) { return r[1] === koji; }), job = jobs[jobs.length - 1];
+  const result = { koji: info, marks: marks, people: people_(), excel: job ? { at: job[0], who: job[2], state: job[3], result: job[4] } : null };
   if (version !== info.version) {
     result.products = rows_('製品').filter(function (r) { return r[0] === koji; }).map(function (r) { return r.slice(1); });
   }
   return result;
 }
 
-// events=[{id, key, value}]。通信が切れて同じものが2回届いても、送信番号で見分けて1回だけ残す
+// events=[{id, key, value, name, base}]。base は、その人の画面に出ていた記録(無ければ空)。
+// 先にほかの人が記録していたら、上書きせずに conflicts で返す。
+// 通信が切れて同じものが2回届いても、送信番号で見分けて1回だけ残す
 function record_(koji, events) {
   if (!Array.isArray(events) || !events.length) throw new Error('記録するものがありません');
   events.forEach(function (ev) {
-    if (!ev || !ev.id || !ev.key || !VALUE.test(ev.value)) throw new Error('記録の形が正しくありません');
+    if (!ev || !ev.id || !ev.key || !VALUE.test(ev.value) || !String(ev.name || '').trim()) throw new Error('記録の形が正しくありません');
   });
   if (!kojiList_().some(function (k) { return k.no === koji; })) throw new Error('取り込まれていない工事です: ' + koji);
-  const sh = sheet_('記録'), last = sh.getLastRow(), seen = {};
-  if (last > 1) sh.getRange(2, 5, last - 1, 1).getDisplayValues().forEach(function (r) { seen[r[0]] = true; });
-  const now = Utilities.formatDate(new Date(), 'Asia/Tokyo', 'yyyy/MM/dd HH:mm:ss');
-  const rows = [];
+  const seen = {}, now = {}, rows = [], conflicts = [];
+  rows_('記録').forEach(function (r) { seen[r[5]] = true; if (r[1] === koji) now[r[2]] = [r[3], r[4]]; });
+  const at = time_();
   events.forEach(function (ev) {
     if (seen[ev.id]) return;
+    const name = String(ev.name).trim(), last = now[ev.key];
+    if (last && last[0] !== String(ev.base || '') && last[1] !== name) { conflicts.push({ key: ev.key, value: last[0], name: last[1] }); return; }
     seen[ev.id] = true;
-    rows.push([now, koji, String(ev.key), ev.value, String(ev.id)]);
+    now[ev.key] = [ev.value, name];
+    rows.push([at, koji, String(ev.key), ev.value, name, String(ev.id)]);
   });
-  append_(sh, rows);
-  return { added: rows.length };
+  append_(sheet_('記録'), rows);
+  return { added: rows.length, conflicts: conflicts };
+}
+
+function people_() {
+  return rows_('担当者').map(function (r) { return r[0].trim(); }).filter(Boolean);
+}
+function time_() { return Utilities.formatDate(new Date(), 'Asia/Tokyo', 'yyyy/MM/dd HH:mm:ss'); }
+
+// Excel保存の依頼を残す。社内PCの write.py が excelJobs で受け取り、終わったら excelDone で結果を返す
+function excel_(body) {
+  if (!body.id) throw new Error('依頼番号がありません');
+  if (!rows_('依頼').some(function (r) { return r[5] === body.id; })) {
+    append_(sheet_('依頼'), [[time_(), String(body.koji), String(body.name || ''), '依頼中', '', String(body.id)]]);
+  }
+  return {};
+}
+function excelDone_(body) {
+  const sh = sheet_('依頼');
+  rows_('依頼').forEach(function (r, i) {
+    if (body.ids.indexOf(r[5]) >= 0) sh.getRange(i + 2, 4, 1, 2).setValues([[body.ok ? '保存済' : '失敗', String(body.message || '').slice(0, 1000)]]);
+  });
+  return {};
 }
 
 // 出荷リストの取り込み。その工事の製品だけを入れ替え、記録には触らない
@@ -130,7 +163,7 @@ function import_(body) {
   sh.getRange(2, 1, all.length, width).setNumberFormat('@').setValues(all);
   if (before > all.length) sh.getRange(all.length + 2, 1, before - all.length, width).clearContent();
 
-  const now = Utilities.formatDate(new Date(), 'Asia/Tokyo', 'yyyy/MM/dd HH:mm:ss');
+  const now = time_();
   const row = [koji, String(body.name || ''), String(body.file || ''), now, Utilities.getUuid()];
   const list = sheet_('工事'), at = rows_('工事').findIndex(function (r) { return r[0] === koji; });
   if (at < 0) append_(list, [row]);
