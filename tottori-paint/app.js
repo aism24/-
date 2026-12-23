@@ -171,10 +171,16 @@
 
   // ---- 塗装の記録 ----
   const byDate = (a, b) => (a.date || '9999').localeCompare(b.date || '9999') || a.block.localeCompare(b.block, 'ja');
+  // 急ぎ: 建方日が明日まで(過ぎたものも)。部位のボタンに関係なく一番上に出し、下の一覧と件数には入れない。
+  // 「10月中旬」のような文字の建方日は、過ぎたかどうかが分からないので急ぎにしない
+  const isDay = (s) => /^\d{4}\/\d\d\/\d\d$/.test(s);
+  const tomorrow = () => { const d = new Date(); d.setDate(d.getDate() + 1); return ymd(d); };
+  const soon = (p) => isDay(p.date) && p.date <= tomorrow();
+  let groups = new Map();         // 画面に出ているまとまり。「全部完了」が使う
   // anyPart=true は部位を絞らない(部位ごとの件数用)。文字で探すときも、全部の部位から探す
   function shown(anyPart) {
     const word = $('f-text').value.normalize('NFKC').trim().toUpperCase();
-    return products.filter((p) => listed(p) && (anyPart || word || !part || p.part === part)
+    return products.filter((p) => listed(p) && (word || !soon(p)) && (anyPart || word || !part || p.part === part)
       && (!word || (p.mark + ' ' + p.zu).normalize('NFKC').toUpperCase().includes(word)));
   }
   const uniq = (f) => [...new Set(products.map((p) => p[f]).filter(Boolean))];
@@ -216,23 +222,35 @@
   }
   function renderPaint() {
     renderParts();
-    const list = $('list'), items = shown(), blocks = new Map(), searching = $('f-text').value.trim() !== '';
-    items.forEach((p) => { if (!blocks.has(p.block)) blocks.set(p.block, []); blocks.get(p.block).push(p); });
+    const searching = $('f-text').value.trim() !== '', rest = shown(), first = searching ? [] : products.filter((p) => listed(p) && soon(p));
+    groups = new Map();
+    // 急ぎは部位ごとに分ける(部位で担当が違うため)
+    fill($('soon'), first, (p) => ['急ぎ', p.block, p.part, p.date].join('|'), true);
+    if (first.length) {
+      const todo = first.filter((p) => !state(p));
+      $('soon').prepend(el('h2', '', `建方日が明日まで・過ぎているもの　未塗装 ${todo.length}件　${ton(todo)}`));
+    }
+    fill($('list'), rest, (p) => p.block, false);
+    if (!rest.length) $('list').append(el('p', '', !products.length ? '読み込み中…' : searching ? '当てはまる製品はありません' : first.length ? 'このほかに未塗装の製品はありません' : '未塗装の製品はありません'));
+  }
+  function fill(list, items, keyOf, withPart) {
+    const mine = new Map(), searching = $('f-text').value.trim() !== '';
+    items.forEach((p) => { const k = keyOf(p); if (!mine.has(k)) mine.set(k, []); mine.get(k).push(p); });
     list.textContent = '';
-    if (!items.length) list.append(el('p', '', !products.length ? '読み込み中…' : searching ? '当てはまる製品はありません' : '未塗装の製品はありません'));
-    [...blocks.values()].sort((a, b) => byDate(a[0], b[0])).forEach((ps) => {
-      const block = ps[0].block, open = searching || opened.has(block), chosen = ps.filter((p) => waiting[p.key]).length;
-      const box = el('section', 'block'), head = el('div', 'head'), title = el('button', 'open'); title.type = 'button'; title.dataset.block = block;
+    [...mine].sort((a, b) => byDate(a[1][0], b[1][0])).forEach(([key, ps]) => {
+      groups.set(key, ps);
+      const open = searching || opened.has(key), chosen = ps.filter((p) => waiting[p.key]).length;
+      const box = el('section', 'block'), head = el('div', 'head'), title = el('button', 'open'); title.type = 'button'; title.dataset.block = key;
       title.setAttribute('aria-expanded', open);
       const todo = ps.filter((p) => !state(p)), full = todo.length > 0 && todo.every((p) => waiting[p.key]);
-      const late = todo.length && ps[0].date && ps[0].date < today();
-      title.append(el('span', '', open ? '▼' : '▶'), el('b', '', block), el('span', late ? 'late' : '', '建方 ' + dayText(ps[0].date) + (late ? ' 過ぎています' : '')),
+      const late = todo.length && isDay(ps[0].date) && ps[0].date < today();
+      title.append(el('span', '', open ? '▼' : '▶'), el('b', '', ps[0].block + (withPart ? '　' + ps[0].part : '')), el('span', late ? 'late' : '', '建方 ' + dayText(ps[0].date) + (late ? ' 過ぎています' : '')),
         el('span', '', `未塗装 ${todo.length}件　${ton(todo)}`));
       if (ps.length > todo.length) title.append(el('span', 'painted', `塗装済 ${ps.length - todo.length}`));
       if (chosen) title.append(el('span', 'made', `未保存 ${chosen}`));
       head.append(title);
       if (open && todo.length) {
-        const all = el('button', '', full ? '全部とりけす' : '全部完了'); all.type = 'button'; all.dataset.all = block; head.append(all);
+        const all = el('button', '', full ? '全部とりけす' : '全部完了'); all.type = 'button'; all.dataset.all = key; head.append(all);
       }
       box.append(head);
       if (open) { box.append(labels()); ps.forEach((p) => box.append(itemRow(p))); }
@@ -355,12 +373,12 @@
   const refilter = () => renderPaint();
   $('parts').addEventListener('click', (e) => { const v = e.target.dataset.part; if (v !== undefined) { part = v; $('f-text').value = ''; refilter(); } });
   $('f-text').addEventListener('input', refilter);
-  $('list').addEventListener('click', (e) => {
+  $('paint').addEventListener('click', (e) => {
     const done = e.target.closest('.do'), open = e.target.closest('[data-block]'), all = e.target.closest('[data-all]');
     if (done) return press(products.filter((p) => p.key === done.dataset.key), !waiting[done.dataset.key]);
     if (all) {
-      const ps = shown().filter((p) => p.block === all.dataset.all && !state(p)), full = ps.every((p) => waiting[p.key]);
-      if (full || confirm(`${all.dataset.all} の${ps.length}件を、全部「完了」にします。`)) press(ps, !full);
+      const ps = groups.get(all.dataset.all).filter((p) => !state(p)), full = ps.every((p) => waiting[p.key]);
+      if (full || confirm(`${all.closest('.head').querySelector('b').textContent} の${ps.length}件を、全部「完了」にします。`)) press(ps, !full);
       return;
     }
     if (!open) return;
