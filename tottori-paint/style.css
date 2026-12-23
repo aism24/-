@@ -37,8 +37,14 @@ main{max-width:1680px;margin:0 auto;padding:12px 14px}
 #login-msg{margin:0;color:#b3261e}
 .tools{display:flex;flex-wrap:wrap;gap:8px;align-items:center;position:sticky;top:0;background:#eef2f5;padding:8px 0;z-index:2}
 #f-text{flex:1;min-width:200px}
-#soon:not(:empty){border:2px solid #b3261e;border-radius:12px;background:#fdf1ef;padding:8px 10px 0;margin:4px 0 14px}
-#soon h2{font-size:17px;margin:2px 2px 8px;color:#b3261e}
+/* 先に塗るもの: 赤=期限が過ぎている、黄=明日・明後日、オレンジ=その先の建方日3日分(色はユーザー指定) */
+.zone:not(:empty){border:2px solid var(--line);border-radius:12px;background:var(--bg);padding:8px 10px 0;margin:4px 0 14px}
+.zone h2{display:flex;flex-wrap:wrap;gap:2px 16px;font-size:17px;margin:2px 2px 8px;color:var(--ink)}
+.zone .days{font-weight:400}
+.zone .block>.head{background:var(--head-bg)}
+#zone-late{--line:#c62828;--bg:#fdecea;--head-bg:#f8cdc8;--ink:#b3261e}
+#zone-near{--line:#e0b800;--bg:#fffbe0;--head-bg:#fff09a;--ink:#665200}
+#zone-next{--line:#ef7d00;--bg:#fff1e2;--head-bg:#ffd0a0;--ink:#944200}
 #parts{display:flex;flex-wrap:wrap;gap:6px;margin:4px 0 8px}
 #parts button{font-size:17px}
 .legend>span{display:inline-block;white-space:nowrap;margin-right:10px}

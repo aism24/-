@@ -204,18 +204,32 @@
 
   // ---- 塗装の記録 ----
   const byDate = (a, b) => (a.date || '9999').localeCompare(b.date || '9999') || a.block.localeCompare(b.block, 'ja');
-  // 急ぎ: 今日より先の、未塗装が残っている建方日を3日分(暦の3日ではない)数え、その日以前の全部(今日と過ぎたものも)。部位のボタンに関係なく一番上に出し、下の一覧と件数には入れない。
+  // 先に塗るものを3つに分け、部位のボタンに関係なく一番上に出す。下の一覧と件数には入れない(2026-12-24 ユーザー指示)
+  //  late=建方日が今日以前 / near=明日・明後日 / next=その先の、未塗装が残っている建方日を3日分(暦の3日ではない)
+  // 全部塗り終わって、Excel保存を待つだけのまとまりは、下の一覧に出す
   // 「10月中旬」のような文字の建方日は、過ぎたかどうかが分からないので急ぎにしない
   const isDay = (s) => /^\d{4}\/\d\d\/\d\d$/.test(s);
-  let soonEnd = '';
-  const setSoon = () => { soonEnd = [...new Set(products.filter((p) => group(p) === 'todo' && isDay(p.date) && p.date > today()).map((p) => p.date))].sort().slice(0, 3).pop() || today(); };
-  const soon = (p) => isDay(p.date) && p.date <= soonEnd;
+  const dayAfter = (n) => { const d = new Date(); d.setDate(d.getDate() + n); return ymd(d); };
+  const zoneKey = (p) => ['急ぎ', p.block, p.part, p.date].join('|');
+  let nextDays = [], zoneKeys = new Set();
+  function setZones() {
+    const todo = products.filter((p) => group(p) === 'todo' && isDay(p.date)), near = dayAfter(2);
+    nextDays = [...new Set(todo.map((p) => p.date))].filter((d) => d > near).sort().slice(0, 3);
+    const last = nextDays[nextDays.length - 1] || near;
+    zoneKeys = new Set(todo.filter((p) => p.date <= last).map(zoneKey));
+  }
+  const zone = (p) => (!zoneKeys.has(zoneKey(p)) ? '' : p.date <= today() ? 'late' : p.date <= dayAfter(2) ? 'near' : 'next');
+  const ZONES = {
+    late: () => ['期限が過ぎているもの', '建方日が今日以前'],
+    near: () => ['急ぐもの', `建方日が明日 ${dayText(dayAfter(1))}・明後日 ${dayText(dayAfter(2))}`],
+    next: () => ['優先して塗装するもの', `その先の建方日 ${nextDays.length}日分 ${nextDays.map(dayText).join('・')}`],
+  };
   let groups = new Map();         // 画面に出ているまとまり。「全部完了」が使う
   // anyPart=true は部位を絞らない(部位ごとの件数用)。文字で探すときも、全部の部位から探す
   function shown(anyPart) {
     const word = $('f-text').value.normalize('NFKC').trim().toUpperCase();
     if (pick && !anyPart) return products.filter((p) => listed(p) && inPick(p));
-    return products.filter((p) => listed(p) && (word || !soon(p)) && (anyPart || word || !part || p.part === part)
+    return products.filter((p) => listed(p) && (word || !zone(p)) && (anyPart || word || !part || p.part === part)
       && (!word || (p.mark + ' ' + p.zu).normalize('NFKC').toUpperCase().includes(word)));
   }
   const inPick = (p) => p.block === pick.block && p.date === pick.date;
@@ -263,16 +277,17 @@
     });
   }
   function renderPaint() {
-    setSoon();
+    setZones();
     renderParts(); $('reg').hidden = !PC || !regFile;
-    const searching = $('f-text').value.trim() !== '', rest = shown(), first = searching || pick ? [] : products.filter((p) => listed(p) && soon(p));
+    const searching = $('f-text').value.trim() !== '', rest = shown(), first = searching || pick ? [] : products.filter((p) => listed(p) && zone(p));
     groups = new Map(); showPick();
-    // 急ぎは部位ごとに分ける(部位で担当が違うため)
-    fill($('soon'), first, (p) => ['急ぎ', p.block, p.part, p.date].join('|'), true);
-    if (first.length) {
-      const todo = first.filter((p) => !state(p));
-      $('soon').prepend(el('h2', '', `建方日が${dayText(soonEnd)}まで・過ぎているもの　未塗装 ${todo.length}件　${ton(todo)}`));
-    }
+    // 部位ごとに分ける(部位で担当が違うため)
+    Object.keys(ZONES).forEach((z) => {
+      const box = $('zone-' + z), ps = first.filter((p) => zone(p) === z), todo = ps.filter((p) => !state(p));
+      fill(box, ps, zoneKey, true); if (!ps.length) return;
+      const h = el('h2'), [name, days] = ZONES[z]();
+      h.append(el('span', '', name), el('span', 'days', days), el('span', '', `未塗装 ${todo.length}件　${ton(todo)}`)); box.prepend(h);
+    });
     fill($('list'), rest, (p) => p.block, false);
     if (!rest.length) $('list').append(el('p', '', !products.length ? '読み込み中…' : pick ? 'このブロックに、未塗装の製品はもうありません' : searching ? '当てはまる製品はありません' : first.length ? 'このほかに未塗装の製品はありません' : '未塗装の製品はありません'));
     fit();
@@ -303,7 +318,7 @@
       const box = el('section', 'block'), head = el('div', 'head'), title = el('button', 'open'); title.type = 'button'; title.dataset.block = key;
       title.setAttribute('aria-expanded', !!open);
       const todo = ps.filter((p) => !state(p)), full = todo.length > 0 && todo.every((p) => waiting[p.key]);
-      const late = todo.length && isDay(ps[0].date) && ps[0].date < today();
+      const late = todo.length && isDay(ps[0].date) && ps[0].date <= today();
       title.append(el('span', '', open ? '▼' : '▶'), el('b', '', ps[0].block + (withPart ? '　' + ps[0].part : '')), el('span', late ? 'late' : '', '建方 ' + dayText(ps[0].date) + (late ? ' 過ぎています' : '')),
         el('span', '', `未塗装 ${todo.length}件　${ton(todo)}`));
       if (ps.length > todo.length) title.append(el('span', 'painted', `塗装済 ${ps.length - todo.length}`));
