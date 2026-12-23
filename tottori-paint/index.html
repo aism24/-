@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
 <title>鳥取 塗装管理</title>
-<link rel="stylesheet" href="style.css?v=20261223v">
+<link rel="stylesheet" href="style.css?v=20261223w">
 </head>
 <body>
 <header>
@@ -28,6 +28,12 @@
   <div id="pick-box">
     <label>工事名<select id="koji"></select></label>
     <label>担当者<select id="name"></select></label>
+    <button type="button" id="edit-open">担当者を編集する</button>
+  </div>
+  <div id="edit" hidden>
+    <fieldset><legend>塗装担当者</legend><div id="edit-people"></div><button type="button" data-add="people">＋ 追加</button></fieldset>
+    <fieldset><legend>事務所担当者（Excel保存ができる人）</legend><div id="edit-offices"></div><button type="button" data-add="offices">＋ 追加</button></fieldset>
+    <div class="row"><button type="button" id="edit-cancel">やめる</button><button type="submit" class="main" id="edit-save">保存</button></div>
   </div>
   <button type="submit" class="main" id="enter">開く</button>
   <p id="login-msg" role="status"></p>
@@ -52,6 +58,6 @@ window.PAINT_GAS_URL = 'https://script.google.com/macros/s/AKfycbwHplg4OOAJGgV0R
 // 塗装の一覧に出す列と順番。使える名前は app.js の COLUMNS を参照
 window.PAINT_COLUMNS = ['plant', 'zu', 'mark', 'size', 'note1', 'note2', 'len', 'weight', 'kind', 'shape', 'j1', 'j2', 'splf'];
 </script>
-<script src="app.js?v=20261223v"></script>
+<script src="app.js?v=20261223w"></script>
 </body>
 </html>

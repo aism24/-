@@ -24,6 +24,14 @@ main{max-width:1680px;margin:0 auto;padding:12px 14px}
 #login label{display:grid;gap:6px;font-weight:700}
 #pick-box{display:grid;gap:18px}
 #login select,#login input,#login button{width:100%;min-height:56px;font-size:19px}
+#login #edit-open{width:auto;min-height:36px;justify-self:start;margin-top:-10px;padding:4px 0;border:0;background:none;color:#0b57d0;font-size:14px;text-decoration:underline}
+#edit{display:grid;gap:18px}
+#edit fieldset{margin:0;padding:10px 12px;border:1px solid #b8c4cf;border-radius:8px}
+#edit legend{font-weight:700;padding:0 4px}
+#edit .row{flex-wrap:nowrap}
+#edit .row button{flex:1}
+#login #edit fieldset input{min-width:0;min-height:44px;font-size:17px}
+#login #edit fieldset button{width:auto;flex:none;min-height:44px;font-size:15px}
 #who{color:#1c2733;font-weight:700;text-align:left}
 #login-msg{margin:0;color:#b3261e}
 .tools{display:flex;flex-wrap:wrap;gap:8px;align-items:center;position:sticky;top:0;background:#eef2f5;padding:8px 0;z-index:2}
