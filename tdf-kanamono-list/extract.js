@@ -1318,6 +1318,12 @@
       if (up) { push2(cands(-300, 0, m), m, bt); push2(cands(up.t.y - h.y, up.t.y - h.y + 450, up.m), up.m, up.t); return; }
       // 線の下に縦に並ぶ2つが -300 を少し超えるもの(2026-12-22、桜島 3B-30 の BT-250x300x6x6: OBBY151 が線の 188 下・OBBY150 が 331 下)は、-400 まで見る
       var c2 = cands(-300, 450, m); if (c2.length < 2) c2 = cands(-400, 450, m);
+      // 2種類の BT の表記が近くに並ぶとき(2026-12-23、桜島 4B-06: BT-250x300x6x6 の上に OBBY150・151、すぐ右下の BT-250x300x9x9 の下に OBBY170・171。どちらの範囲にも
+      // もう一方の符号が1つ入って3つになり、4つとも拾われなかった): 縦に2つそろって並ぶ組が1つだけなら、その組
+      if (c2.length > 2) {
+        var st2 = []; c2.forEach(function (u) { var g = st2.filter(function (q) { return Math.abs(q[0].x - u.x) <= 30; })[0]; if (g) g.push(u); else st2.push([u]); });
+        st2 = st2.filter(function (q) { return q.length === 2 && Math.abs(q[0].y - q[1].y) < 250; }); if (st2.length === 1) c2 = st2[0];
+      }
       push2(c2, m, bt);
     });
     // 立面図の BT の✕の箱のすぐ横に、符号が縦に2つ並ぶもの(2026-12-22、桜島 3B-34 の 3Sb582-6: 右端の表記は「BT-250x300x9x9」「BT-250x300x12x12」の2段で、
