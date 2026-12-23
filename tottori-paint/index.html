@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
 <title>鳥取 塗装管理</title>
-<link rel="stylesheet" href="style.css?v=20261223a">
+<link rel="stylesheet" href="style.css?v=20261223b">
 </head>
 <body>
 <header>
@@ -33,10 +33,10 @@
       <button type="button" data-mode="out">対象外</button>
     </div>
     <select id="f-setsu" aria-label="節"></select>
-    <select id="f-part" aria-label="部位"></select>
     <label><input type="checkbox" id="f-made"> 加工済だけ</label>
     <input id="f-text" type="search" placeholder="製品マーク・図番で探す" aria-label="製品マーク・図番で探す">
   </div>
+  <div id="parts" role="group" aria-label="部位"></div>
   <p class="legend"><span><span class="made">部位</span> 黄色=加工済</span> <span>全=全面塗装</span> <span>天=天端残し</span> <span>※=詳細図参照</span> <span>メ=メッキ製品</span></p>
   <div id="list"></div>
 </main>
@@ -57,7 +57,7 @@
 // 管理用スプレッドシートのGAS(ウェブアプリ)のURL
 window.PAINT_GAS_URL = '';
 </script>
-<script src="app.js?v=20261223a"></script>
+<script src="app.js?v=20261223b"></script>
 <script src="to-launcher.js?v=20261019" data-target="header h1" data-mode="in"></script>
 </body>
 </html>

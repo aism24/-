@@ -23,6 +23,8 @@ main{max-width:1180px;margin:0 auto;padding:12px 14px}
 .seg button:first-child{border-radius:8px 0 0 8px}
 .seg button:last-child{border-radius:0 8px 8px 0}
 #f-text{flex:1;min-width:200px}
+#parts{display:flex;flex-wrap:wrap;gap:6px;margin:4px 0 8px}
+#parts button{font-size:17px}
 .legend>span{display:inline-block;white-space:nowrap;margin-right:10px}
 .legend{font-size:13px;color:#4d5b68;margin:4px 0 10px}
 .made{background:#ffeb3b;border-radius:4px;padding:1px 6px;color:#1c2733}
