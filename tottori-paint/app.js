@@ -174,8 +174,8 @@
   // 急ぎ: 建方日が明日まで(過ぎたものも)。部位のボタンに関係なく一番上に出し、下の一覧と件数には入れない。
   // 「10月中旬」のような文字の建方日は、過ぎたかどうかが分からないので急ぎにしない
   const isDay = (s) => /^\d{4}\/\d\d\/\d\d$/.test(s);
-  const tomorrow = () => { const d = new Date(); d.setDate(d.getDate() + 1); return ymd(d); };
-  const soon = (p) => isDay(p.date) && p.date <= tomorrow();
+  const within = (p, days) => { const d = new Date(); d.setDate(d.getDate() + days); return isDay(p.date) && p.date <= ymd(d); };
+  const soon = (p) => within(p, 1);
   let groups = new Map();         // 画面に出ているまとまり。「全部完了」が使う
   // anyPart=true は部位を絞らない(部位ごとの件数用)。文字で探すときも、全部の部位から探す
   function shown(anyPart) {
@@ -299,10 +299,11 @@
         ps.map((p) => [p.setsu, p.block, p.part, p.zu, p.mark, p.weight ? Number(p.weight).toFixed(3) : '', whoOf(p), savedAt(p), p.excel === officeDay ? '記入済み' : p.excel || '未記入']), [1, 2, 3, 4, 6, 7, 8]));
     } else root.append(el('p', '', '塗装済の製品はまだありません'));
 
-    root.append(el('h2', '', '未塗装の残り(建方日順)'));
-    const left = new Map(); pick(products, 'todo').forEach((p) => { if (!left.has(p.block)) left.set(p.block, []); left.get(p.block).push(p); });
-    root.append(table(['ブロック', '建方日', '未塗装', 'うち加工済'], [...left.values()].sort((a, b) => byDate(a[0], b[0]))
-      .map((ps) => [ps[0].block, dayText(ps[0].date), cell(ps), cell(ps.filter((p) => p.made))])));
+    root.append(el('h2', '', '未塗装の残り(建方日が10日先まで)'));
+    const left = new Map(); pick(products, 'todo').filter((p) => within(p, 10)).sort(byDate).forEach((p) => { if (!left.has(p.block)) left.set(p.block, []); left.get(p.block).push(p); });
+    if (!left.size) root.append(el('p', '', '10日先までに建方がある未塗装の製品はありません'));
+    else root.append(table(['ブロック', '建方日', '未塗装'], [...left.values()].sort((a, b) => byDate(a[0], b[0]))
+      .map((ps) => [ps[0].block, dayText(ps[0].date), cell(ps)])));
   }
   function saveCsv() {
     const q = (v) => '"' + String(v).replace(/"/g, '""') + '"';
