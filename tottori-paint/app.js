@@ -15,7 +15,6 @@
   const store = {
     get(k, d) { try { const v = localStorage.getItem('tottori-paint:' + k); return v === null ? d : JSON.parse(v); } catch (e) { return d; } },
     set(k, v) { try { localStorage.setItem('tottori-paint:' + k, JSON.stringify(v)); return true; } catch (e) { return false; } },
-    del(k) { localStorage.removeItem('tottori-paint:' + k); },
   };
   const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
   const pad = (n) => String(n).padStart(2, '0');
@@ -29,7 +28,7 @@
   }
   const ton = (list) => { const t = list.reduce((a, p) => a + (Number(p.weight) || 0), 0); return t.toFixed(t && t < 1 ? 2 : 1) + 't'; };
 
-  let pass = store.get('pass', ''), kojis = store.get('kojis', []), koji = store.get('koji', '');
+  let kojis = store.get('kojis', []), koji = store.get('koji', '');
   let view = store.get('view', 'paint'), mode = 'todo', part = null;     // part: null=まだ選んでいない、''=全部
   let info = null, products = [], marks = {};
   // 「完了」「戻す」を押して、まだデータ保存していないもの。端末に残るので、閉じても消えない
@@ -46,7 +45,7 @@
       const stop = new AbortController(), timer = setTimeout(() => stop.abort(), 60000);
       let answer = null;
       try {
-        const res = await fetch(GAS, { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify({ ...body, pass }), signal: stop.signal });
+        const res = await fetch(GAS, { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify(body), signal: stop.signal });
         answer = JSON.parse(await res.text());
       } catch (e) { error = e; }
       clearTimeout(timer);
@@ -59,7 +58,6 @@
     }
     throw error;
   }
-  const badPass = (e) => e.server && /合言葉が違います/.test(e.message);
 
   function showSync() {
     const box = $('sync'), n = mine().length; box.textContent = '';
@@ -105,7 +103,6 @@
     }
   }
   function failed(e) {
-    if (badPass(e)) return askPass('合言葉が違います');
     offline = !e.server; problem = e.server ? e.message : '';
     showSync();
   }
@@ -323,14 +320,12 @@
   let toastTimer;
   function toast(text) { const t = $('toast'); t.textContent = text; t.classList.add('show'); clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('show'), 2500); }
 
-  // 開いたときの画面。合言葉は初めてのときだけ。工事名と担当者は、この端末で前に選んだものを最初から選んでおく
-  function entry(needPass, msg) {
+  // 開いたときの画面。工事名と担当者は、この端末で前に選んだものを最初から選んでおく
+  function entry(msg) {
     $('login').hidden = false; $('paint').hidden = $('office').hidden = $('sync').hidden = $('saves').hidden = $('who').hidden = document.querySelector('nav').hidden = true;
-    $('pass-box').hidden = !needPass; $('pick-box').hidden = needPass; $('enter').textContent = needPass ? '次へ' : '開く';
     $('login-msg').textContent = msg || '';
-    if (needPass) $('pass').focus(); else fillPick(koji, me);
+    fillPick(koji, me);
   }
-  const askPass = (msg) => { pass = ''; store.del('pass'); entry(true, msg); };
   function fillPick(no, name) {
     const k = $('koji'), n = $('name'); k.textContent = n.textContent = '';
     k.append(new Option('選んでください', '')); n.append(new Option('選んでください', ''));
@@ -340,7 +335,7 @@
   }
   async function loadList() {
     const a = await call({ action: 'list' });
-    kojis = a.koji; people = a.people; store.set('kojis', kojis); store.set('people', people); store.set('pass', pass);
+    kojis = a.koji; people = a.people; store.set('kojis', kojis); store.set('people', people);
   }
   function openKoji(no, name) {
     koji = no; me = name; store.set('koji', koji); store.set('me', me);
@@ -349,29 +344,23 @@
     info = c ? c.info : null; products = c ? c.products : []; marks = c ? c.marks : {};
     $('login').hidden = true; $('sync').hidden = $('who').hidden = document.querySelector('nav').hidden = false;
     render(); refresh();
+    call({ action: 'opened', koji: no }, 1).catch(() => {});      // 利用記録。書けなくても、使うのに支障はない
   }
   async function start() {
-    if (!GAS) { entry(true, 'GASのURLがまだ設定されていません'); return; }
-    if (!pass) return entry(true);
-    entry(false);                                   // 覚えている一覧で先に出し、裏で最新にする
+    if (!GAS) return entry('GASのURLがまだ設定されていません');
+    entry(kojis.length ? '' : '読み込んでいます…');                                   // 覚えている一覧で先に出し、裏で最新にする
     try {
       await loadList();
+      $('login-msg').textContent = '';
       if (!$('login').hidden) fillPick($('koji').value || koji, $('name').value || me);
       for (const no of [...want]) await save(no);
     } catch (e) {
-      if (badPass(e)) return askPass('合言葉が違います');
       if (!$('login').hidden && !kojis.length) $('login-msg').textContent = e.server ? e.message : 'つながりません。電波を確かめてください';
     }
   }
 
-  $('login').addEventListener('submit', async (e) => {
+  $('login').addEventListener('submit', (e) => {
     e.preventDefault();
-    if (!$('pass-box').hidden) {
-      pass = $('pass').value.trim(); if (!pass || !GAS) return;
-      $('login-msg').textContent = '確認しています…';
-      try { await loadList(); entry(false); } catch (err) { if (badPass(err)) askPass('合言葉が違います'); else { pass = ''; $('login-msg').textContent = err.server ? err.message : 'つながりません。電波を確かめてください'; } }
-      return;
-    }
     if (!$('koji').value || !$('name').value) { $('login-msg').textContent = `${$('koji').value ? '担当者' : '工事名'}を選んでください`; return; }
     openKoji($('koji').value, $('name').value);
   });
@@ -404,7 +393,7 @@
   const setDate = () => { if (dateDay !== today()) { dateDay = today(); $('date').value = dateDay.replace(/\//g, '-'); } };
   setDate();
   const again = async () => {
-    if (document.hidden || !pass || !info || !$('login').hidden) return;
+    if (document.hidden || !info || !$('login').hidden) return;
     setDate(); for (const no of [...want]) await save(no);
     refresh();
   };

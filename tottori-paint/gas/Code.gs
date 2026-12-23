@@ -2,18 +2,22 @@
  * 鳥取塗装管理のGAS。管理用スプレッドシートの Apps Script に貼り付けて使う。
  *
  * 「情報」シート(ユーザーが管理。ここからは読むだけ)
- *   見出し「工事番号」「工事名」「塗装担当者」「サーバー」「ファイルパス」の列を、見出しの名前で探す
- * setup が作るシート(「情報」「記録」など、ほかのシートには触らない)
+ *   見出し「工事番号」「工事名」「塗装担当者」の列を、見出しの名前で探す
+ * 「記録」シート(ユーザーが作成。アプリの利用記録)
+ *   工事を開くたびに1行足す。見出し「日時」「工場」「工事名」「シート名」の列を、見出しの名前で探す
+ * setup が作るシート(ほかのシートには触らない)
  *   取り込み       取り込んだ工事と、元にした出荷リストの名前
  *   塗装記録       塗装の記録。足すだけで、書き換えも削除もしない(同じ製品は、いちばん下の行が今の状態)
  *                  値: 2026/12/23=塗装した日 ／ 未=未塗装に戻した
  *   Excel保存依頼  「Excel保存」の依頼。社内PCが受け取り、出荷リストに書いて結果を返す
  *   製品_工事番号  出荷リストの製品。取り込みのたびに作り、中身を入れ替える
  *
- * 最初に1回 setup を実行し、「プロジェクトの設定」→「スクリプト プロパティ」に「合言葉」を入れる。
+ * 合言葉は使わない(2026-12-23 ユーザー指示)。URLを知っていれば読み書きできるので、サーバーの場所などは返さない。
+ *
+ * 最初に1回 setup を実行する。
  * デプロイ: ウェブアプリ ／ 次のユーザーとして実行=自分 ／ アクセスできるユーザー=全員
  */
-const CODE_VERSION = '2026-12-23c';
+const CODE_VERSION = '2026-12-23e';
 const HEAD = {
   '取り込み': ['工事番号', '工事名', '出荷リスト', '取込日時', '版'],
   '塗装記録': ['記録日時', '工事番号', 'キー', '値', '担当者', '送信番号'],
@@ -44,15 +48,14 @@ function doGet() {
 function doPost(e) {
   return answer_(function () {
     const body = JSON.parse(e.postData.contents);
-    checkPass_(body.pass);
     if (body.action === 'list') return list_();
-    if (body.action === 'sources') { const info = info_(); return { koji: info.koji, servers: info.servers }; }
     if (body.action === 'excelJobs') return { jobs: rows_('Excel保存依頼').filter(function (r) { return r[3] === '依頼中'; }).map(function (r) { return { koji: r[1], id: r[5] }; }) };
     if (body.action === 'state') return state_(String(body.koji), String(body.version || ''));
     const lock = LockService.getScriptLock();
     lock.waitLock(30000);
     try {
       if (body.action === 'record') return record_(String(body.koji), body.events);
+      if (body.action === 'opened') return opened_(String(body.koji));
       if (body.action === 'import') return import_(body);
       if (body.action === 'excel') return excel_(body);
       if (body.action === 'excelDone') return excelDone_(body);
@@ -78,12 +81,6 @@ function sheet_(name) {
 }
 function rows_(name) { return sheet_(name).getDataRange().getDisplayValues().slice(1); }
 
-function checkPass_(pass) {
-  const right = (PropertiesService.getScriptProperties().getProperty('合言葉') || '').trim();
-  if (!right) throw new Error('スクリプト プロパティの「合言葉」が空です');
-  if (String(pass || '').trim() !== right) throw new Error('合言葉が違います');
-}
-
 // 「情報」シートを1回だけ読み、見出しの名前で列を探す
 function info_() {
   const rows = sheet_('情報').getDataRange().getDisplayValues();
@@ -92,12 +89,11 @@ function info_() {
     if (i < 0) throw new Error('「情報」シートに見出し「' + name + '」がありません');
     return rows.slice(1).map(function (r) { return r[i].trim(); });
   };
-  const names = col('工事名'), paths = col('ファイルパス');
+  const names = col('工事名');
   const people = col('塗装担当者').filter(function (n, i, all) { return n && all.indexOf(n) === i; });
-  const koji = [], servers = {};
+  const koji = [];
   col('工事番号').forEach(function (no, i) { if (no) koji.push({ no: no, name: names[i] }); });
-  col('サーバー').forEach(function (n, i) { if (n) servers[n] = paths[i]; });
-  return { koji: koji, people: people, servers: servers };
+  return { koji: koji, people: people };
 }
 function imported_() {
   const map = {};
@@ -147,6 +143,15 @@ function record_(koji, events) {
   return { added: rows.length, conflicts: conflicts };
 }
 
+// 利用記録。シート名には、開いた出荷リストの名前を入れる
+function opened_(koji) {
+  const k = imported_()[koji];
+  if (!k) throw new Error('取り込まれていない工事です: ' + koji);
+  const value = { '日時': time_(), '工場': '鳥取', '工事名': k.no + ' ' + k.name, 'シート名': k.file };
+  const sh = sheet_('記録'), head = sh.getRange(1, 1, 1, sh.getLastColumn()).getDisplayValues()[0];
+  sh.appendRow(head.map(function (h) { return value[h.trim()] || ''; }));
+  return {};
+}
 function time_() { return Utilities.formatDate(new Date(), 'Asia/Tokyo', 'yyyy/MM/dd HH:mm:ss'); }
 
 // Excel保存の依頼を残す。社内PCの write.py が excelJobs で受け取り、終わったら excelDone で結果を返す

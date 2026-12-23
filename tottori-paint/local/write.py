@@ -13,7 +13,7 @@ import sys
 import tempfile
 import time
 
-from common import gas, newest_list, settings, sources
+from common import gas, newest_list, settings
 from paint_excel import write_book
 
 WAIT = 30          # 依頼を見に行く間隔(秒)
@@ -24,9 +24,9 @@ def say(text):
 
 
 def save(conf, no):
-    state = gas(conf['GASのURL'], {'action': 'state', 'pass': conf['合言葉'], 'koji': no, 'version': ''})
+    state = gas(conf['GASのURL'], {'action': 'state', 'koji': no, 'version': ''})
     changes = {k: tuple(v) for k, v in state['marks'].items()}
-    newest = newest_list(sources(conf)[1], conf['出荷リストの場所'], no)
+    newest = newest_list(conf['進行中工事フォルダ'], conf['出荷リストの場所'], no)
     if not newest:
         raise RuntimeError('出荷リストが見つかりません')
     path, folder = newest[3], conf['保存先フォルダ']
@@ -54,7 +54,7 @@ def save(conf, no):
 
 def once(conf):
     jobs = collections.defaultdict(list)
-    for j in gas(conf['GASのURL'], {'action': 'excelJobs', 'pass': conf['合言葉']})['jobs']:
+    for j in gas(conf['GASのURL'], {'action': 'excelJobs'})['jobs']:
         jobs[j['koji']].append(j['id'])
     for no, ids in jobs.items():
         say(f'[{no}] Excel保存を始めます')
@@ -63,13 +63,13 @@ def once(conf):
         except Exception as e:
             ok, message = False, str(e)
         say(f'[{no}] ' + ('保存しました ' if ok else '【失敗】') + message)
-        gas(conf['GASのURL'], {'action': 'excelDone', 'pass': conf['合言葉'], 'ids': ids, 'ok': ok, 'message': message})
+        gas(conf['GASのURL'], {'action': 'excelDone', 'ids': ids, 'ok': ok, 'message': message})
 
 
 def main():
     conf = settings()
-    if not (conf['GASのURL'] and conf['合言葉']):
-        raise RuntimeError('設定.json の「GASのURL」と「合言葉」を入れてください')
+    if not conf['GASのURL']:
+        raise RuntimeError('設定.json の「GASのURL」を入れてください')
     if '--once' in sys.argv:
         return once(conf)
     say('Excel保存の受付を始めました。この画面は閉じないでください')
