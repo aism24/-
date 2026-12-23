@@ -261,6 +261,23 @@
     }
     fill($('list'), rest, (p) => p.block, false);
     if (!rest.length) $('list').append(el('p', '', !products.length ? '読み込み中…' : searching ? '当てはまる製品はありません' : first.length ? 'このほかに未塗装の製品はありません' : '未塗装の製品はありません'));
+    fit();
+  }
+  // 固定する行の位置を、実際の高さから決める。一覧が横に入りきらないときだけ .wide にする
+  const height = (e) => e.getBoundingClientRect().height;
+  function fit() {
+    const paint = $('paint'); if (paint.hidden) return;
+    paint.style.setProperty('--top', height(paint.querySelector('.tools')) + 'px');
+    [...paint.querySelectorAll('.block')].filter((b) => b.querySelector('.scroll'))
+      .map((b) => { const s = b.querySelector('.scroll'); return [b, s, height(b.querySelector('.head')), s.firstChild.offsetWidth > s.clientWidth]; })
+      .forEach(([b, s, h, wide]) => { b.style.setProperty('--head', h + 'px'); s.classList.toggle('wide', wide); });
+    follow();
+  }
+  function follow() {
+    document.querySelectorAll('#paint .wide').forEach((s) => {
+      const r = s.getBoundingClientRect(), under = s.previousSibling.getBoundingClientRect().bottom;
+      s.style.setProperty('--y', Math.max(0, Math.min(under - 1 - r.top, r.height - height(s.querySelector('thead')))) + 'px');
+    });
   }
   function fill(list, items, keyOf, withPart) {
     const mine = new Map(), searching = $('f-text').value.trim() !== '';
@@ -431,7 +448,12 @@
     if (!open) return;
     const b = open.dataset.block; if (!opened.delete(b)) opened.add(b);
     const y = window.scrollY; renderPaint(); window.scrollTo(0, y);
+    // 固定した行を押して閉じたときは、そのブロックが見える所まで戻す
+    const now = [...document.querySelectorAll('#paint [data-block]')].find((x) => x.dataset.block === b), up = now.closest('.block').getBoundingClientRect().top - height(document.querySelector('.tools'));
+    if (up < 0) window.scrollBy(0, up);
   });
+  window.addEventListener('resize', fit);
+  window.addEventListener('scroll', follow, { passive: true });
   $('office').addEventListener('change', (e) => { if (e.target.id === 'office-day') { officeDay = e.target.value; renderOffice(); } });
   $('office').addEventListener('click', (e) => {
     if (e.target.id === 'csv') return saveCsv();
