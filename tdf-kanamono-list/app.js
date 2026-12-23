@@ -123,6 +123,20 @@ function setOrderThick(items, marks) {
     if (it.tOpts.some(x => Math.abs(x - t) < 0.01)) { it.size = 'PL-' + t; delete it.tOpts; }
   });
 }
+// 注文書と板厚・形状(縦×横)が違う切板は、備考の最後に「板厚不一致」「形状不一致」(2026-12-23 ユーザー指示。赤文字)。1つの行に1回だけ(備考を直したら戻さない)
+function markDiff(items, marks) {
+  if (!marks) return;
+  items.forEach(it => {
+    if (it.diffNoted) return;
+    const d = KanamonoExcel.orderDiff(it, marks); if (!d.length) return;
+    it.note = (it.note ? it.note + '・' : '') + d.join('・'); it.diffNoted = true;
+  });
+}
+const DIFF_RE = /板厚不一致|形状不一致/;
+// 総まとめの備考: 不一致の部分だけ赤
+const noteHtml = s => String(s || '').split('・').map(x => DIFF_RE.test(x) ? `<span class="diff">${esc(x)}</span>` : esc(x)).join('・');
+// 注文書を読めたら行に反映する(板厚の候補 → BH手配 → 板厚・形状の不一致 の順)
+function applyOrders(items, marks) { setOrderThick(items, marks); markBh(items, marks); markDiff(items, marks); }
 // 利用記録は画面に何も出さない(成功・失敗とも)。docs/know-how/usage-log-hidden-check.md
 function apiPostQuiet(payload) {
   if (!GAS_URL) return;
@@ -717,7 +731,7 @@ function render() {
   // 重量と注文書の照合(工事ごと)。不足(注文書の合計より使う枚数が多い符号)は枚数を赤に
   const chkBy = new Map();
   prods.forEach(({ t, p }) => { const k = kojiOf(t); if (!chkBy.has(k)) chkBy.set(k, []); chkBy.get(k).push(p); });
-  prods.forEach(({ t, p }) => { const mk = (ordersOf(kojiOf(t)) || {}).marks; setOrderThick(p.items, mk); markBh(p.items, mk); });
+  prods.forEach(({ t, p }) => { applyOrders(p.items, (ordersOf(kojiOf(t)) || {}).marks); });
   chkBy.forEach((ps, k) => chkBy.set(k, KanamonoExcel.checkMarks(ps, (ordersOf(k) || {}).marks)));
   let html = orderInfoHtml();
   prods.forEach(({ t, p }) => {
@@ -735,7 +749,7 @@ function render() {
         const c = chk[it.name], u = KanamonoExcel.unitWeight(it, marks);
         return `<tr class="item${g}"><td class="b">${esc(it.size)}</td><td class="b">${esc(it.name)}</td>
           <td class="b"><input class="qty${it.n !== it.n0 ? ' changed' : ''}${c && c.diff < 0 ? ' short' : ''}" type="number" min="0" value="${it.n}" data-t="${t.id}" data-p="${pIdx}" data-i="${idx}"${c ? ` title="手配総数 ${c.ord}・リスト全体で ${c.used}"` : ''}></td>
-          <td class="note"><input class="note-in" value="${esc(it.note)}" data-t="${t.id}" data-p="${pIdx}" data-i="${idx}"></td><td></td><td class="gap"></td>
+          <td class="note"><input class="note-in${DIFF_RE.test(it.note) ? ' diff' : ''}" value="${esc(it.note)}" data-t="${t.id}" data-p="${pIdx}" data-i="${idx}"></td><td></td><td class="gap"></td>
           <td class="wcol w-unit">${u === null ? '' : u}</td><td class="wcol w-total">${weightText(u, it.n)}</td></tr>`;
       }).join('') +
       `<tr class="sub"><td></td><td>小計</td><td>${subTotal(p)}</td><td></td><td></td><td class="gap"></td><td class="wcol"></td><td class="wcol w-sub">${subWeight(p, marks)}</td></tr></table></div>`;
@@ -760,7 +774,7 @@ function orderInfoHtml() {
     if (!o) return `注文書(${esc(k)}): 読み込み中…`;
     if (o.error) return `<span class="order-ng">注文書(${esc(k)})を読めませんでした: ${esc(o.error)}。重量は形鋼などだけ入れ、枚数の照合はしません</span>`;
     if (!o.name) return `<span class="order-ng">注文書(${esc(k)}.csv)がありません。重量は形鋼などだけ入れ、枚数の照合はしません</span>`;
-    return `注文書: ${esc(o.name)}(${esc(o.updated)} 更新)。注文書より使う枚数が多い切板は、枚数が<span class="short-sample">赤</span>`;
+    return `注文書: ${esc(o.name)}(${esc(o.updated)} 更新)。注文書より使う枚数が多い切板は、枚数が<span class="short-sample">赤</span><br>板厚・縦横の寸法が注文書と違う切板は、備考に<span class="short-sample">板厚不一致・形状不一致</span>(縦横は、図面に寸法がある板だけ)`;
   }).join('<br>') + '</div>';
 }
 // 総まとめ(Excelと同じ並び)
@@ -775,7 +789,7 @@ function summaryHtml() {
     if (!inSum) return;
     if (r.kind === 'cat') { sumHtml += (sumHtml.includes('<table') ? '</table></div>' : '') + `<div class="prod-card"><div class="cat-title">${esc(r.vals[0])}</div><table class="kl">`; return; }
     if (r.kind === 'shead') { sumHtml += '<tr class="shead"><td>サイズ</td><td>切板名（長さ）</td><td>枚数（本数）</td><td>備考</td><td>注文番号</td><td>単重（kg）</td><td>重量（kg）</td><td>手配総数</td><td>残数</td></tr>'; return; }
-    if (r.kind === 'sitem' || r.kind === 'sitem_gpl') sumHtml += `<tr class="sitem${r.kind === 'sitem_gpl' ? ' gpl' : ''}"><td class="b">${cell(r.vals[0])}</td><td class="b">${cell(r.vals[1])}</td><td class="b">${cell(r.vals[2])}</td><td class="note">${cell(r.vals[3])}</td><td class="nos">${cell(r.vals[4])}</td><td>${cell(r.vals[6])}</td><td>${cell(r.vals[7])}</td><td>${cell(r.vals[10])}</td><td${r.short ? ' class="short"' : ''}>${cell(r.vals[11])}</td></tr>`;
+    if (r.kind === 'sitem' || r.kind === 'sitem_gpl') sumHtml += `<tr class="sitem${r.kind === 'sitem_gpl' ? ' gpl' : ''}"><td class="b">${cell(r.vals[0])}</td><td class="b">${cell(r.vals[1])}</td><td class="b">${cell(r.vals[2])}</td><td class="note">${noteHtml(r.vals[3])}</td><td class="nos">${cell(r.vals[4])}</td><td>${cell(r.vals[6])}</td><td>${cell(r.vals[7])}</td><td>${cell(r.vals[10])}</td><td${r.short ? ' class="short"' : ''}>${cell(r.vals[11])}</td></tr>`;
   });
   if (sumHtml.includes('<table')) sumHtml += '</table></div>';
   return sumHtml;
@@ -790,7 +804,7 @@ document.addEventListener('change', e => {
   const it = t.res.products[+el.dataset.p].items[+el.dataset.i];
   const p = t.res.products[+el.dataset.p];
   if (el.classList.contains('qty')) { const v = parseInt(el.value, 10); it.n = isNaN(v) || v < 0 ? 0 : v; el.value = it.n; el.classList.toggle('changed', it.n !== it.n0); }
-  if (el.classList.contains('note-in')) { it.note = el.value.trim(); el.value = it.note; }
+  if (el.classList.contains('note-in')) { it.note = el.value.trim(); el.value = it.note; el.classList.toggle('diff', DIFF_RE.test(it.note)); }
   // 直した欄・その製品の小計・総まとめだけ書き換える(2026-11-21。以前は全体を描き直していて、Tab で次の欄へ移ると選択が外れた)
   const sub = el.closest('table.kl') && el.closest('table.kl').querySelector('tr.sub td:nth-child(3)');
   if (sub) sub.textContent = subTotal(p);
@@ -1203,7 +1217,7 @@ async function runPlan(plan) {
   if (!groups.size) { await notice('金物リストを作れませんでした', rows.map(r => `${r.abbr} ${r.mark}: ${r.status}`).join('\n')); await importNotices(excluded, included, [], warns); return; }
   // 注文書(工事ごと。startPlan で読み始めている)が届いてから Excel を作る
   await Promise.all(gs.map(g => ordersFor(g.head.kojiNo)));
-  gs.forEach(g => { g.orders = ordersOf(g.head.kojiNo); g.products.forEach(x => { setOrderThick(x.items, (g.orders || {}).marks); markBh(x.items, (g.orders || {}).marks); }); });
+  gs.forEach(g => { g.orders = ordersOf(g.head.kojiNo); g.products.forEach(x => { applyOrders(x.items, (g.orders || {}).marks); }); });
   render();
   // 画面の「Excelダウンロード」で作り直すときのために、一覧の行と工事ごとの製品(並び順 ord・リンク)を覚えておく
   state.planCtx = { rows, groups: gs.map(g => ({ sheet: g.sheet, head: g.head, prods: g.products.map(x => ({ ord: x.ord, link: x.link })) })) };

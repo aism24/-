@@ -13,7 +13,7 @@
  * 利用記録は利用者に分からないようにする(アプリ側は結果を表示しない)。
  * デプロイ: ウェブアプリ / 次のユーザーとして実行=自分 / アクセスできるユーザー=全員
  */
-const CODE_VERSION = '2026-12-21a';
+const CODE_VERSION = '2026-12-23a';
 const ORDERS_FOLDER_ID = '1Pp68pZl9gki8WfOLmrV1L0UG6-hPjyER';   // ドライブ「切板CSV工事別まとめ」(短管リストと同じフォルダ)
 const SHEET_SETTING = '設定';
 const SHEET_RECORD = '記録';
@@ -128,7 +128,7 @@ function addDataSheet_(rows) {
   return name;
 }
 
-// 注文書(切板の手配書)を符号ごとに合計する → {koji, name, updated, marks:{符号:{n:数量の合計, w:ネット重量(1枚当り), nos:[注文番号の末尾]}}}
+// 注文書(切板の手配書)を符号ごとに合計する → {koji, name, updated, marks:{符号:{n:数量の合計, w:ネット重量(1枚当り), nos:[注文番号の末尾], t:板厚, s:[[板厚, 縦寸法, 横寸法]]}}}
 // 注文番号 = 工事名の先頭「＜16-2-172＞」(無ければファイル名の先頭の「数字-数字-数字」。「16-2-172TLPLATE.CSV」「11-2-915.CSV」)。末尾 = 最後の「-」より後ろ(172)
 // ファイルが無ければ marks は空(アプリは形鋼の重量だけ入れ、照合はしない)
 // f・fl = 注文書の CSV・注文番号リスト.csv(readOrdersCached_ が探したもの。省略したらここで探す)
@@ -142,7 +142,7 @@ function readOrders_(kojiNo, f, fl) {
   }
   const rows = Utilities.parseCsv(readCsvText_(f).replace(/^\uFEFF/, ''));
   const head = rows[0] || [], col = function (h) { return head.indexOf(h); };
-  const iMark = col('符号'), iN = col('数量'), iNet = col('ネット重量(kg)') + 1, iName = col('工事名'), iFile = col('ファイル名'), iT = col('板厚(mm)');
+  const iMark = col('符号'), iN = col('数量'), iNet = col('ネット重量(kg)') + 1, iName = col('工事名'), iFile = col('ファイル名'), iT = col('板厚(mm)'), iA = col('縦寸法(mm)'), iB = col('横寸法(mm)');
   if (iMark < 0 || iN < 0 || iNet < 1) throw new Error(koji + '.csv の見出し(符号・数量・ネット重量)が見つかりません');
   const marks = {};
   for (let r = 1; r < rows.length; r++) {
@@ -153,6 +153,14 @@ function readOrders_(kojiNo, f, fl) {
     const w = parseFloat(v[iNet]); if (o.w === null && w > 0) o.w = w;
     // 板厚(2026-12-16。画面で BT の符号のサイズ〈ウェブかフランジか〉を決めるのに使う)
     if (iT >= 0 && o.t === undefined) { const t = parseFloat(v[iT]); if (t > 0) o.t = t; }
+    // 板厚・縦・横の組(2026-12-23。画面・Excel の備考の「板厚不一致」「形状不一致」に使う)。同じ符号で違う組が手配されていれば全部入れる
+    if (iT >= 0 && iA >= 0 && iB >= 0) {
+      const s = [parseFloat(v[iT]), parseFloat(v[iA]), parseFloat(v[iB])];
+      if (s.every(function (x) { return x > 0; })) {
+        const ss = o.s || (o.s = []);
+        if (!ss.some(function (x) { return x.join() === s.join(); })) ss.push(s);
+      }
+    }
     const nm = String(v[iName] || '').normalize('NFKC'), m = /<([^>]+)>/.exec(nm);
     // ファイル名の「TLPLATE」が無いもの(26-11 の「11-2-915.CSV」)で「915.CSV」になっていた(2026-11-26)→ 数字と「-」の並びだけを取る
     const no = m ? m[1] : ((/\d+(?:-\d+)+/.exec(String(v[iFile] || '')) || [])[0] || '');
@@ -174,7 +182,8 @@ function readOrdersCached_(kojiNo) {
   if (!it.hasNext()) return { koji: koji, name: '', updated: '', marks: {} };
   const f = it.next();
   const it2 = folder.getFilesByName('注文番号リスト.csv'), fl = it2.hasNext() ? it2.next() : null;
-  const key = 'ord_' + koji + '_' + f.getLastUpdated().getTime() + '_' + (fl ? fl.getLastUpdated().getTime() : 0);
+  // 名前の頭の ord2_ は、返す中身を変えたら数字を上げる(前の版が覚えたものを使わないため。2026-12-23)
+  const key = 'ord2_' + koji + '_' + f.getLastUpdated().getTime() + '_' + (fl ? fl.getLastUpdated().getTime() : 0);
   const cache = CacheService.getScriptCache();
   try {
     const n = parseInt(cache.get(key) || '0', 10);
