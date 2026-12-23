@@ -5,16 +5,18 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
 <title>鳥取 塗装管理</title>
-<link rel="stylesheet" href="style.css?v=20261223g">
+<link rel="stylesheet" href="style.css?v=20261223h">
 </head>
 <body>
 <header>
-  <h1>鳥取 塗装管理</h1>
-  <button type="button" id="who" title="工事名と担当者を選び直す"></button>
-  <nav>
-    <button type="button" data-view="paint">塗装の記録</button>
-    <button type="button" data-view="office">事務所</button>
-  </nav>
+  <div id="title">
+    <h1>鳥取 塗装管理</h1>
+    <button type="button" id="who" title="工事名と担当者を選び直す"></button>
+    <nav>
+      <button type="button" data-view="paint">塗装の記録</button>
+      <button type="button" data-view="office">事務所</button>
+    </nav>
+  </div>
   <div id="saves">
     <button type="button" id="save" class="main">データ保存</button>
     <button type="button" id="excel">Excel保存</button>
@@ -35,6 +37,7 @@
   <div class="tools">
     <input id="f-text" type="search" placeholder="製品マーク・図番で探す" aria-label="製品マーク・図番で探す">
   </div>
+  <div id="soon"></div>
   <div id="parts" role="group" aria-label="部位"></div>
   <p class="legend"><span><span class="made">製品マーク</span> 黄色=加工済</span> <span>全=全面塗装</span> <span>天=天端残し</span> <span>※=詳細図参照</span> <span>メ=メッキ製品</span></p>
   <div id="list"></div>
@@ -49,6 +52,6 @@ window.PAINT_GAS_URL = 'https://script.google.com/macros/s/AKfycbwHplg4OOAJGgV0R
 // 塗装の一覧に出す列と順番。使える名前は app.js の COLUMNS を参照
 window.PAINT_COLUMNS = ['mark', 'zu', 'size', 'weight', 'kind'];
 </script>
-<script src="app.js?v=20261223g"></script>
+<script src="app.js?v=20261223h"></script>
 </body>
 </html>
