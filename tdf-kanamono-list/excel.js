@@ -62,6 +62,31 @@
     return out;
   }
 
+  // 注文書と図面の食い違い(2026-12-23 ユーザー指示): 「板厚不一致」「形状不一致」の配列(無ければ空)
+  //   板厚 = サイズの厚さ(PL-9/12 はどちらか)。形状 = 縦×横(CSV の「形状」の列は「型切」か空欄だけなので使わない)。図面のサイズに寸法が書いてある板だけ比べる:
+  //   PL-厚x幅x長さ は縦・横の両方、PL-厚x幅・FB-幅x厚 は縦か横の一方、PL-厚xφ径 は両方が径(どれも ±1mm)
+  //   同じ符号で違う板が手配されていれば、どれか1つに合えばよい。「切断流用」は切って使うので形状は比べない
+  //   GAS が古く縦・横(s)が無いときは、板厚(t)だけ比べる
+  function orderDiff(it, marks) {
+    var o = isMark(it.name) && marks && marks[it.name]; if (!o) return [];
+    var m = new RegExp('^(G?PL|FB)-' + NUM + '(?:/' + NUM + ')?((?:xφ?' + NUM + ')*)$').exec(it.size || ''); if (!m) return [];
+    var ts = m[3] ? [+m[2], +m[3]] : [+m[2]], ds = m[4] ? m[4].slice(1).split('x').map(function (x) { return +x.replace('φ', ''); }) : [];
+    if (m[1] === 'FB' && ds.length === 1) { var a = ts[0], b = ds[0]; ts = [Math.min(a, b)]; ds = [Math.max(a, b)]; }
+    if (/φ/.test(m[4]) && ds.length === 1) ds = [ds[0], ds[0]];
+    ds.sort(function (x, y) { return x - y; });
+    var specs = o.s && o.s.length ? o.s : (o.t > 0 ? [[o.t]] : []); if (!specs.length) return [];
+    var okT = function (s) { return ts.some(function (t) { return Math.abs(t - s[0]) < 0.01; }); };
+    var okD = function (s) {
+      if (!ds.length || s.length < 3 || /切断流用/.test(it.note || '')) return true;
+      var ab = [s[1], s[2]].sort(function (x, y) { return x - y; }), near = function (x, y) { return Math.abs(x - y) <= 1; };
+      return ds.length === 1 ? near(ds[0], ab[0]) || near(ds[0], ab[1]) : near(ds[0], ab[0]) && near(ds[1], ab[1]);
+    };
+    var hit = specs.filter(okT), out = [];
+    if (!hit.length) out.push('板厚不一致');
+    if (!(hit.length ? hit : specs).some(okD)) out.push('形状不一致');   // 板厚の合う手配があれば、その板の縦・横と比べる
+    return out;
+  }
+
   // products: [{zuban, name, size, length, dai, items:[{size,name,n,note}], link}]
   // 戻り値: { rows:[{kind, vals, link}], breaks:[行番号(この行の後で改ページ)] }
   // orders: 注文書 {marks:{符号:{n, w, nos}}}(無ければ null。重量は形鋼だけ、照合はしない)
@@ -181,6 +206,7 @@
   var RED = 'FFFF0000';
   // 特記コメント(2026-12-01 ユーザー決定): 図面NG(…)・マーク漏れ・要確認(…)
   function isSpecial(t) { return /^図面NG/.test(t) || t === 'マーク漏れ' || /^要確認/.test(t); }
+  function isDiff(t) { return t === '板厚不一致' || t === '形状不一致'; }   // 注文書との食い違い(2026-12-23 ユーザー指示。赤文字)
   var SHORT_FILL = 'FFFF00';   // 不足のセルの塗り(黄色。2026-11-27 ユーザー指示「赤テキストに加えてセルに黄色着色」)
   function styleExtra(cell, kind, red) {
     var box = { left: THIN, right: THIN, top: THIN, bottom: THIN };
@@ -225,13 +251,14 @@
         // 注文書より使う枚数が多い符号は、製品の表の枚数を赤に(2026-11-25 ユーザー指示)
         if (r.short && c === 2 && (r.kind === 'item' || r.kind === 'item_gpl')) { cell.font = Object.assign({}, cell.font, { color: { argb: RED } }); cell.fill = fill(SHORT_FILL); }
         // 特記コメント(図面NG(…)・マーク漏れ・要確認(…))の入った備考(2026-12-01 ユーザー指示): セルを赤く塗り、特記の部分だけ白の太字。通常の備考(副題・めっき など)は黒のまま
-        if (c === 3 && typeof v === 'string' && /^(item|item_gpl|sitem|sitem_gpl)$/.test(r.kind) && v.split('・').some(isSpecial)) {
-          var base = cell.font || font();
+        // 「板厚不一致」「形状不一致」だけのときは塗らずに赤の太字(2026-12-23)。特記コメントもあるセルは赤く塗るので、見えるように白の太字
+        if (c === 3 && typeof v === 'string' && /^(item|item_gpl|sitem|sitem_gpl)$/.test(r.kind) && v.split('・').some(function (t) { return isSpecial(t) || isDiff(t); })) {
+          var base = cell.font || font(), paint = v.split('・').some(isSpecial);
           cell.value = { richText: v.split('・').map(function (t, i) {
-            var f = isSpecial(t) ? Object.assign({}, base, { bold: true, color: { argb: 'FFFFFFFF' } }) : Object.assign({}, base, { color: { argb: 'FF000000' } });
+            var f = isSpecial(t) || isDiff(t) ? Object.assign({}, base, { bold: true, color: { argb: paint ? 'FFFFFFFF' : RED } }) : Object.assign({}, base, { color: { argb: 'FF000000' } });
             return { text: (i ? '・' : '') + t, font: f };
           }) };
-          cell.fill = fill('FF0000');
+          if (paint) cell.fill = fill('FF0000');
         }
       }
     });
@@ -277,7 +304,7 @@
   var FORMATS = { '本社': buildStandard, '夢前': buildStandard, '鳥取': buildStandard };
   function build(ExcelJS, factory, head, products, multi, orders) { return (FORMATS[factory] || buildStandard)(ExcelJS, head, products, multi, orders); }
 
-  var api = { layout: layout, toValues: toValues, build: build, buildPlan: buildPlan, unitWeight: unitWeight, checkMarks: checkMarks };
+  var api = { layout: layout, toValues: toValues, build: build, buildPlan: buildPlan, unitWeight: unitWeight, checkMarks: checkMarks, orderDiff: orderDiff };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.KanamonoExcel = api;
 })(typeof window !== 'undefined' ? window : this);
