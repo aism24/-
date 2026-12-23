@@ -1,6 +1,6 @@
 // 電波があるときはいつも最新を取り、無いときだけ前回の画面を出す。GASとの通信には触らない
 const CACHE = 'tottori-paint';
-const FILES = ['./', 'style.css', 'app.js'];
+const FILES = ['./', 'style.css', 'app.js', 'assets/logo.svg'];
 self.addEventListener('install', (e) => {
   self.skipWaiting();
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES.map((f) => new Request(f, { cache: 'reload' })))));
