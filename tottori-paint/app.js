@@ -406,26 +406,36 @@
   // ---- 担当者の編集(「情報」シートの「塗装担当者」「事務所担当者」)。「保存」を押すまでシートは変わらない ----
   let base = null;          // 編集を始めたときの一覧。null=編集していない
   function editing(b) { base = b; $('edit').hidden = !b; $('pick-box').hidden = $('enter').hidden = !!b; }
-  function nameRow(kind, name) {
-    const row = el('div', 'row'), input = el('input'), del = el('button', '', '削除');
-    input.type = 'text'; input.value = name; input.maxLength = 20; input.setAttribute('aria-label', kind === 'people' ? '塗装担当者' : '事務所担当者');
-    del.type = 'button'; del.dataset.del = ''; del.setAttribute('aria-label', `${name} を削除`);
-    row.append(input, del); $('edit-' + kind).append(row); return input;
+  // 足せるのは、名簿(塗装=工場名簿、事務所=事務名簿)にあって、まだどちらの担当者にもなっていない人だけ(ユーザー指示)
+  let roster = null, next = null;
+  const bare = (n) => n.normalize('NFKC').replace(/\s/g, '');          // 空白や半角・全角の違いは同じ名前とみる
+  function showEdit() {
+    const used = new Set(next.people.concat(next.offices).map(bare));
+    ['people', 'offices'].forEach((kind) => {
+      const box = $('edit-' + kind), sel = $('add-' + kind), rest = roster[kind].filter((n) => !used.has(bare(n))); box.textContent = '';
+      next[kind].forEach((name) => {
+        const row = el('div', 'row'), del = el('button', '', '削除');
+        del.type = 'button'; del.dataset.del = name; del.dataset.kind = kind; del.setAttribute('aria-label', `${name} を削除`);
+        row.append(el('span', '', name), del); box.append(row);
+      });
+      sel.textContent = ''; sel.disabled = !rest.length;
+      sel.append(new Option(rest.length ? '＋ 追加する人を選ぶ' : '追加できる人が名簿にいません', '')); rest.forEach((n) => sel.append(new Option(n, n)));
+    });
   }
-  const namesIn = (kind) => [...$('edit-' + kind).querySelectorAll('input')].map((x) => x.value.trim()).filter((n, i, all) => n && all.indexOf(n) === i);
   async function openEdit() {
     const b = $('edit-open'); b.disabled = true; $('login-msg').textContent = '読み込んでいます…';
     try {
-      await loadList();
+      const a = await loadList(true);
       if ($('login').hidden) return;          // 待つ間に「開く」を押した
       fillPick($('koji').value, $('name').value);
-      ['people', 'offices'].forEach((kind) => { $('edit-' + kind).textContent = ''; ({ people, offices })[kind].forEach((n) => nameRow(kind, n)); });
+      if (!a.roster) throw Object.assign(new Error('GASが古い版です。Code.gs を貼り替えてください'), { server: true });
+      roster = a.roster; next = { people: [...people], offices: [...offices] }; showEdit();
       editing({ people, offices }); $('login-msg').textContent = '';
     } catch (e) { $('login-msg').textContent = e.server ? e.message : '電波がないため、担当者を編集できません'; }
     finally { b.disabled = false; }
   }
   async function saveEdit() {
-    const next = { people: namesIn('people'), offices: namesIn('offices') }, empty = !next.people.length ? '塗装担当者' : !next.offices.length ? '事務所担当者' : '';
+    const empty = !next.people.length ? '塗装担当者' : !next.offices.length ? '事務所担当者' : '';
     if (empty) { $('login-msg').textContent = `${empty}は1人以上入れてください`; return; }
     const b = $('edit-save'); if (b.disabled) return;
     b.disabled = $('edit-cancel').disabled = true; $('login-msg').textContent = '保存しています…';
@@ -440,9 +450,10 @@
     } catch (e) { $('login-msg').textContent = e.server ? e.message : '保存できませんでした。電波を確かめて、もう一度「保存」を押してください'; }
     finally { b.disabled = $('edit-cancel').disabled = false; }
   }
-  async function loadList() {
-    const a = await call({ action: 'list' });
+  async function loadList(withRoster) {
+    const a = await call({ action: 'list', roster: withRoster });
     kojis = a.koji.filter((k) => k.ready); store.set('kojis', kojis); setNames(a);
+    return a;
   }
   function openKoji(no, name) {
     koji = no; me = name; store.set('koji', koji); store.set('me', me);
@@ -476,9 +487,10 @@
   $('edit-open').addEventListener('click', openEdit);
   $('edit-cancel').addEventListener('click', () => { editing(null); $('login-msg').textContent = ''; });
   $('edit').addEventListener('click', (e) => {
-    if (e.target.dataset.add) nameRow(e.target.dataset.add, '').focus();
-    else if (e.target.dataset.del !== undefined) e.target.closest('.row').remove();
+    const { del, kind } = e.target.dataset; if (!del) return;
+    next[kind] = next[kind].filter((n) => n !== del); showEdit();
   });
+  $('edit').addEventListener('change', (e) => { const kind = e.target.dataset.add; if (kind && e.target.value) { next[kind].push(e.target.value); showEdit(); } });
   document.querySelector('nav').addEventListener('click', (e) => { const v = e.target.dataset.view; if (v && info) { view = v; store.set('view', v); render(); } });
   const refilter = () => renderPaint();
   $('parts').addEventListener('click', (e) => { const v = e.target.dataset.part; if (v !== undefined) { part = v; $('f-text').value = ''; refilter(); } });
