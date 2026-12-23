@@ -1,6 +1,6 @@
 """出荷リスト(Excel)の塗装日を読み書きする。import.py と write.py から使う。
 
-大元は「ﾃﾞｰﾀ」シートのA列(A3=塗装日)。製品は 図番+製品マーク で見分ける。
+大元は「ﾃﾞｰﾀ」シートのA列(A3=塗装日)・AZ列(塗装班担当者氏名)・BA列(データ保存日時)。製品は 図番+製品マーク で見分ける。
 書くときは、Excelの中の該当するマスだけを書き換え、ほかの部分は元のまま写す(計算式・書式・印刷設定を壊さないため)。
 """
 import collections
@@ -12,9 +12,12 @@ from xml.sax.saxutils import escape
 
 import openpyxl
 
-DATA, HEAD = 'ﾃﾞｰﾀ', '塗装日'
+DATA, HEAD, WHO = 'ﾃﾞｰﾀ', '塗装日', '塗装班担当者氏名'
+SAVED, SAVED_AT = 'データ保存日時', 52       # 「データ保存」でGoogleドライブに入った日時。「ﾃﾞｰﾀ」のBA列だけ
+WHO_DATA, WHO_LIST = 51, 25          # 担当者氏名の列。「ﾃﾞｰﾀ」はAZ、「リスト」シートはZ(0始まり)
 EPOCH = dt.datetime(1899, 12, 30)
 DAY = re.compile(r'\d{4}/\d\d/\d\d')
+TIME = re.compile(DAY.pattern + r' \d\d:\d\d:\d\d')
 nfkc = lambda s: unicodedata.normalize('NFKC', '' if s is None else str(s)).strip()
 is_list = lambda name: name.startswith('リスト【') and '原紙' not in name
 
@@ -25,6 +28,10 @@ def text(v):
     if isinstance(v, dt.datetime):
         return f'{v:%Y/%m/%d}'
     return str(v).strip()
+
+
+def stamp(v):
+    return f'{v + dt.timedelta(seconds=.5):%Y/%m/%d %H:%M:%S}' if isinstance(v, dt.datetime) else text(v)
 
 
 def number(v, digits):
@@ -64,6 +71,10 @@ def read_book(path):
         head = nfkc(rows[2][0])
         if head not in ('', HEAD):
             raise RuntimeError(f'「{DATA}」のA3が「{head}」になっています。塗装日の列として使えません')
+        for i, title in ((WHO_DATA, WHO), (SAVED_AT, SAVED)):
+            v = nfkc(rows[2][i]) if len(rows[2]) > i else ''
+            if v not in ('', title):
+                raise RuntimeError(f'「{DATA}」の{letter(i)}3が「{v}」になっています。「{title}」の列として使えません')
         products, same = [], collections.defaultdict(list)
         for i, r in enumerate(rows[3:], 4):
             if r[at['製品マーク']] is None:
@@ -72,7 +83,8 @@ def read_book(path):
             zu, mark, block = text(g('図番')), text(g('製品マーク')), text(g('ブロック'))
             p = dict(row=i, setsu=text(g('節/フロア')), block=block, date=dates.get(block, ''), part=text(g('部位')), plant=text(g('加工先')),
                      zu=zu, mark=mark, size=text(g('サイズ')), len=number(g('長さ'), 3), n=text(g('本数')), weight=number(g('重量'), 4),
-                     kind=text(g('塗装')), shape=text(g('形状')), made='', a=text(r[0]) if head else '', rows=[])
+                     kind=text(g('塗装')), shape=text(g('形状')), made='', a=text(r[0]) if head else '', who=text(r[WHO_DATA]) if len(r) > WHO_DATA else '',
+                     saved=stamp(r[SAVED_AT]) if len(r) > SAVED_AT else '', rows=[])
             same[(zu, mark)].append(p)
             # 図番も製品マークも同じ製品は、上から順に #2、#3 を付けて別の製品として扱う
             n = len(same[(zu, mark)])
@@ -91,6 +103,8 @@ def read_book(path):
             block_at = [i for i, v in enumerate(rows[2]) if nfkc(v) == 'ブロック']
             if len(paint) < 2:
                 raise RuntimeError(f'「{name}」に塗装日の列がありません')
+            if len(rows[2]) > WHO_LIST and nfkc(rows[2][WHO_LIST]) not in ('', WHO):
+                raise RuntimeError(f'「{name}」の{letter(WHO_LIST)}3が「{nfkc(rows[2][WHO_LIST])}」になっています。担当者氏名の列として使えません')
             here = collections.defaultdict(list)
             for i, r in enumerate(rows[3:], 4):
                 if r[at['製品名']] is not None:
@@ -110,7 +124,7 @@ def read_book(path):
                             unsure.append(f'{k[1]}(「{name}」{i}行目)')
                             continue
                         p = fit[0]
-                    p['rows'].append(dict(sheet=name, row=i, col=paint[1], value=text(r[paint[1]])))
+                    p['rows'].append(dict(sheet=name, row=i, col=paint[1], value=text(r[paint[1]]), who=text(r[WHO_LIST]) if len(r) > WHO_LIST else ''))
                     made = text(r[at['加工']])
                     if not p['made'] and re.match(r'\d', made):
                         p['made'] = made
@@ -160,7 +174,7 @@ def order(col):
 class Styles:
     """元のマスの書式を写し、表示形式だけ m/d にした書式を足す"""
     def __init__(self, xml):
-        self.xml, self.made = xml, {}
+        self.xml, self.made, self.fmt_time = xml, {}, None
         m = re.search(r'<cellXfs count="\d+">(.*?)</cellXfs>', xml, re.S)
         self.xfs = re.findall(r'<xf [^>]*?/>|<xf [^>]*?[^/]>.*?</xf>', m[1], re.S)
         self.old = len(self.xfs)
@@ -171,15 +185,25 @@ class Styles:
         if not self.fmt:
             raise RuntimeError('「m/d」の表示形式が見つかりません')
 
-    def day(self, base):
-        if f'numFmtId="{self.fmt}"' in self.xfs[base].split('>')[0]:
+    def time(self, base):
+        """「12/23 14:35」の形。表示形式が無ければ足す"""
+        if not self.fmt_time:
+            ids = [int(i) for i in re.findall(r'<numFmt numFmtId="(\d+)"', self.xml)]
+            self.fmt_time = str(max(ids + [199]) + 1)
+            n = len(ids) + 1
+            self.xml = re.sub(r'<numFmts count="\d+">', f'<numFmts count="{n}"><numFmt numFmtId="{self.fmt_time}" formatCode="m/d\\\\ hh:mm"/>', self.xml, count=1)
+        return self.day(base, self.fmt_time)
+
+    def day(self, base, fmt=None):
+        fmt = fmt or self.fmt
+        if f'numFmtId="{fmt}"' in self.xfs[base].split('>')[0]:
             return base
-        if base not in self.made:
-            xf = re.sub(r'numFmtId="\d+"', f'numFmtId="{self.fmt}"', self.xfs[base], count=1)
+        if (base, fmt) not in self.made:
+            xf = re.sub(r'numFmtId="\d+"', f'numFmtId="{fmt}"', self.xfs[base], count=1)
             xf = re.sub(r' applyNumberFormat="\d"', '', xf).replace('<xf ', '<xf applyNumberFormat="1" ', 1)
             self.xfs.append(xf)
-            self.made[base] = len(self.xfs) - 1
-        return self.made[base]
+            self.made[(base, fmt)] = len(self.xfs) - 1
+        return self.made[(base, fmt)]
 
     def result(self):
         if len(self.xfs) == self.old:
@@ -189,14 +213,14 @@ class Styles:
 
 
 def edit_sheet(xml, wants, styles, formulas):
-    """wants = {行: [(列の文字, 値, 書式を借りる列)]}。計算式の入ったマスには書かず、formulas に数える"""
+    """wants = {行: [(列の文字, 値, 書式を借りる列, 日付の書式にするか)]}。計算式の入ったマスには書かず、formulas に数える"""
     def one(m):
         todo = wants.get(int(m[2]))
         if not todo:
             return m[0]
         cells = {c[1]: c for c in CELL.finditer(m[3] or '')}
         out = {k: c[0] for k, c in cells.items()}
-        for col, value, base in todo:
+        for col, value, base, day in todo:
             now = cells.get(col)
             if now and '<f' in (now[4] or ''):
                 formulas.append(f'{col}{m[2]}')
@@ -204,56 +228,93 @@ def edit_sheet(xml, wants, styles, formulas):
             src = now if now and base == col else cells.get(base)
             s = re.search(r'\bs="(\d+)"', src[3]) if src else None
             s = int(s[1]) if s else 0
-            if value != HEAD:
-                s = styles.day(s)
+            if day:
+                s = styles.time(s) if TIME.fullmatch(value) else styles.day(s)
             if not value:
                 out[col] = f'<c r="{col}{m[2]}" s="{s}"/>'
+            elif TIME.fullmatch(value):
+                t = dt.datetime.strptime(value, '%Y/%m/%d %H:%M:%S') - EPOCH
+                out[col] = f'<c r="{col}{m[2]}" s="{s}"><v>{t.days + t.seconds / 86400!r}</v></c>'
             elif DAY.fullmatch(value):
                 out[col] = f'<c r="{col}{m[2]}" s="{s}"><v>{(dt.datetime.strptime(value, "%Y/%m/%d") - EPOCH).days}</v></c>'
             else:
                 out[col] = f'<c r="{col}{m[2]}" s="{s}" t="inlineStr"><is><t>{escape(value)}</t></is></c>'
-        return m[1] + '>' + ''.join(out[k] for k in sorted(out, key=order)) + '</row>'
+        return re.sub(r' spans="[^"]*"', '', m[1]) + '>' + ''.join(out[k] for k in sorted(out, key=order)) + '</row>'
     return ROW.sub(one, xml)
 
 
-def widen(xml):
-    """A列を、日付が入る幅にする"""
-    m = re.search(r'<col min="1" max="(\d+)"[^>]*/>', xml)
-    if not m:
-        new = '<col min="1" max="1" width="6.625" customWidth="1"/>'
-        return xml.replace('<cols>', '<cols>' + new, 1) if '<cols>' in xml else xml.replace('<sheetData>', f'<cols>{new}</cols><sheetData>', 1)
-    width = re.search(r' width="([\d.]+)"', m[0])
-    if width and float(width[1]) >= 6:
-        return xml
-    first = re.sub(r' (?:width|customWidth|bestFit)="[^"]*"', '', m[0]).replace(f'max="{m[1]}"', 'max="1"').replace('/>', ' width="6.625" customWidth="1"/>')
-    rest = m[0].replace('min="1"', 'min="2"', 1) if m[1] != '1' else ''
-    return xml.replace(m[0], first + rest, 1)
+def reach(xml, col):
+    """シートの使用範囲に col の列まで含める(含めないと、読むソフトによっては見落とされる)"""
+    def one(m):
+        return f'<dimension ref="{m[1]}:{max(m[2], col, key=order)}{m[3]}"/>'
+    return re.sub(r'<dimension ref="([A-Z]+\d+):([A-Z]+)(\d+)"/>', one, xml, count=1)
 
 
-def write_book(src, dst, changes):
-    """changes = {製品のキー: 日付・×・未(=未塗装に戻す)}。src は読むだけで、dst に新しく書く。
+def widen(xml, n, width):
+    """n番目(1始まり)の列を、width より狭いときだけ広げる"""
+    for m in re.finditer(r'<col min="(\d+)" max="(\d+)"[^>]*/>', xml):
+        lo, hi = int(m[1]), int(m[2])
+        if lo <= n <= hi:
+            now = re.search(r' width="([\d.]+)"', m[0])
+            if now and float(now[1]) >= width - .7:
+                return xml
+            span = lambda i, j: m[0].replace(f'min="{lo}" max="{hi}"', f'min="{i}" max="{j}"')
+            mine = re.sub(r' (?:width|customWidth|bestFit)="[^"]*"', '', span(n, n)).replace('/>', f' width="{width}" customWidth="1"/>')
+            return xml.replace(m[0], (span(lo, n - 1) if lo < n else '') + mine + (span(n + 1, hi) if hi > n else ''), 1)
+        if lo > n:
+            return xml[:m.start()] + f'<col min="{n}" max="{n}" width="{width}" customWidth="1"/>' + xml[m.start():]
+    new = f'<col min="{n}" max="{n}" width="{width}" customWidth="1"/>'
+    return xml.replace('</cols>', new + '</cols>', 1) if '</cols>' in xml else xml.replace('<sheetData>', f'<cols>{new}</cols><sheetData>', 1)
+
+
+def write_book(src, dst, changes, people=()):
+    """changes = {製品のキー: (日付・×・未(=未塗装に戻す), 担当者氏名, 保存日時)}。src は読むだけで、dst に新しく書く。
 
     A列が空の製品には、今「リスト」シートにある塗装日・済・×も写す。「リスト」シートは changes の製品だけ書く。
+    担当者氏名の列に people に無い文字が入っているときは、別の書き込みとみて残す。
     """
     products, notes = read_book(src)
     known = {p['key'] for p in products}
     gone = [k for k in changes if k not in known]
+    people = set(people) | {c[1] for c in changes.values()}
     wants = collections.defaultdict(lambda: collections.defaultdict(list))
-    wants[DATA][3].append(('A', HEAD, 'B'))
-    count = collections.Counter()
+    wants[DATA][3] += [('A', HEAD, 'B', False), (letter(WHO_DATA), WHO, 'B', False), (letter(SAVED_AT), SAVED, 'B', False)]
+    count, kept, expect = collections.Counter(), [], {}
+
+    def name_cell(sheet, row, i, base, now, new, mark):
+        if now == new:
+            return now
+        if now and now not in people:
+            kept.append(f'{mark}(「{sheet}」{letter(i)}{row}「{now}」)')
+            return now
+        wants[sheet][row].append((letter(i), new, base, False))
+        return new
+
     for p in products:
-        change = changes.get(p['key'])
-        value = p['paint'] if change is None else '' if change == '未' else change
+        value, who, saved = changes.get(p['key'], (p['paint'], None, None))
+        value = '' if value == '未' else value
         if value != p['a']:
-            wants[DATA][p['row']].append(('A', value, 'C'))
+            wants[DATA][p['row']].append(('A', value, 'C', True))
             count['A列'] += 1
-        if change is None:
+        expect[p['key']] = [value, p['who'], p['saved']]
+        if who is None:
             continue
+        who = who if value else ''
+        expect[p['key']][1] = name_cell(DATA, p['row'], WHO_DATA, 'C', p['who'], who, p['mark'])
+        saved = saved if value else ''
+        if p['saved'] and not TIME.fullmatch(p['saved']):
+            kept.append(f'{p["mark"]}({letter(SAVED_AT)}{p["row"]}「{p["saved"]}」)')
+        elif p['saved'] != saved:
+            wants[DATA][p['row']].append((letter(SAVED_AT), saved, 'C', True))
+            expect[p['key']][2] = saved
         for r in p['rows']:
+            col, name = letter(r['col']), r['sheet']
             if r['value'] != value:
-                col = letter(r['col'])
-                wants[r['sheet']][r['row']].append((col, value, col))
+                wants[name][r['row']].append((col, value, col, True))
                 count['リストの行'] += 1
+            name_cell(name, r['row'], WHO_LIST, 'F', r['who'], who, p['mark'])
+            if name in wants and not wants[name][3]:
+                wants[name][3].append((letter(WHO_LIST), WHO, 'T', False))
 
     with zipfile.ZipFile(src) as z:
         rel = dict(re.findall(r'<Relationship Id="([^"]+)"[^>]*?Target="([^"]+)"', z.read('xl/_rels/workbook.xml.rels').decode('utf-8')))
@@ -267,7 +328,10 @@ def write_book(src, dst, changes):
         for name, rows in wants.items():
             here = []
             xml = edit_sheet(z.read(parts[name]).decode('utf-8'), rows, styles, here)
-            new[parts[name]] = widen(xml) if name == DATA else xml
+            if name == DATA:
+                xml = widen(widen(reach(xml, letter(SAVED_AT)), 1, 6.625), SAVED_AT + 1, 13.625)
+            who_at = WHO_DATA if name == DATA else WHO_LIST
+            new[parts[name]] = widen(reach(xml, letter(who_at)), who_at + 1, 16.625)
             formulas += [f'「{name}」{c}' for c in here]
         new['xl/styles.xml'] = styles.result()
         with zipfile.ZipFile(dst, 'w', zipfile.ZIP_DEFLATED) as out:
@@ -275,11 +339,12 @@ def write_book(src, dst, changes):
                 out.writestr(info, new[info.filename].encode('utf-8') if info.filename in new else z.read(info), compress_type=zipfile.ZIP_DEFLATED)
 
     # 書いたものを読み直して、思ったとおりかを確かめる
-    again = {p['key']: p for p in read_book(dst)[0]}
-    wrong = [p['mark'] for p in products
-             if again[p['key']]['a'] != (p['paint'] if changes.get(p['key']) is None else '' if changes[p['key']] == '未' else changes[p['key']])]
-    if len(again) != len(products) or wrong:
+    again = {p['key']: [p['a'], p['who'], p['saved']] for p in read_book(dst)[0]}
+    wrong = [k.replace('|', ' ') for k in expect if again.get(k) != expect[k]]
+    if len(again) != len(expect) or wrong:
         raise RuntimeError(f'書いた結果が合いません: {some(wrong)}')
+    if kept:
+        notes.append(f'担当者氏名・保存日時の列に別の書き込みがあり、残したマス {len(kept)}件: {some(kept)}')
     if formulas:
         notes.append(f'計算式が入っているため書かなかったマス {len(formulas)}件: {some(formulas)}')
     if gone:

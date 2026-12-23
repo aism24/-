@@ -1,0 +1,98 @@
+"""アプリの「Excel保存」を受け取り、塗装日と担当者氏名を入れた出荷リストを保存する。「Excel保存の受付.bat」から動かす。
+
+動かしている間、依頼を見に行く。最新の出荷リストを読み、アプリの記録を全部入れたものを「保存先フォルダ」に同じ名前で書く。
+元の出荷リストは読むだけ。
+  python write.py          閉じるまで受け付ける
+  python write.py --once   今ある依頼だけ処理して終わる
+"""
+import collections
+import datetime as dt
+import os
+import shutil
+import sys
+import tempfile
+import time
+
+from common import gas, newest_list, settings
+from paint_excel import write_book
+
+WAIT = 30          # 依頼を見に行く間隔(秒)
+
+
+def say(text):
+    print(f'{dt.datetime.now():%m/%d %H:%M:%S}　{text}', flush=True)
+
+
+def save(conf, no):
+    state = gas(conf['GASのURL'], {'action': 'state', 'pass': conf['合言葉'], 'koji': no, 'version': ''})
+    changes = {k: tuple(v) for k, v in state['marks'].items()}
+    newest = newest_list(conf['進行中工事フォルダ'], conf['出荷リストの場所'], no)
+    if not newest:
+        raise RuntimeError('出荷リストが見つかりません')
+    path, folder = newest[3], conf['保存先フォルダ']
+    target = os.path.join(folder, os.path.basename(path))
+    if os.path.normcase(os.path.realpath(folder)) == os.path.normcase(os.path.realpath(os.path.dirname(path))):
+        raise RuntimeError('保存先が元の出荷リストと同じフォルダです。設定.json を確かめてください')
+    if not os.path.isdir(folder):
+        raise RuntimeError('保存先フォルダがありません')
+    if os.path.exists(os.path.join(folder, '~$' + os.path.basename(path))):
+        raise RuntimeError('保存先のExcelを誰かが開いています。閉じてから、もう一度「Excel保存」を押してください')
+    with tempfile.TemporaryDirectory() as tmp:
+        src, dst, part = os.path.join(tmp, 'a.xlsx'), os.path.join(tmp, 'b.xlsx'), target + '.保存中'
+        shutil.copyfile(path, src)
+        _, notes = write_book(src, dst, changes, state['people'])
+        try:
+            shutil.copyfile(dst, part)
+            os.replace(part, target)
+        except PermissionError:
+            if os.path.exists(part):
+                os.remove(part)
+            raise RuntimeError('保存先のExcelに書き込めません。誰かが開いていないか確かめてください')
+    warn = [n for n in notes if n.startswith(('計算式', '記録はある', '担当者氏名'))]
+    return '　'.join([f'{os.path.basename(path)}(アプリの記録 {len(changes)}件)'] + warn)
+
+
+def once(conf):
+    jobs = collections.defaultdict(list)
+    for j in gas(conf['GASのURL'], {'action': 'excelJobs', 'pass': conf['合言葉']})['jobs']:
+        jobs[j['koji']].append(j['id'])
+    for no, ids in jobs.items():
+        say(f'[{no}] Excel保存を始めます')
+        try:
+            ok, message = True, save(conf, no)
+        except Exception as e:
+            ok, message = False, str(e)
+        say(f'[{no}] ' + ('保存しました ' if ok else '【失敗】') + message)
+        gas(conf['GASのURL'], {'action': 'excelDone', 'pass': conf['合言葉'], 'ids': ids, 'ok': ok, 'message': message})
+
+
+def main():
+    conf = settings()
+    if not (conf['GASのURL'] and conf['合言葉']):
+        raise RuntimeError('設定.json の「GASのURL」と「合言葉」を入れてください')
+    if '--once' in sys.argv:
+        return once(conf)
+    say('Excel保存の受付を始めました。この画面は閉じないでください')
+    down = False
+    while True:
+        try:
+            once(conf)
+            if down:
+                say('つながりました')
+            down = False
+        except Exception as e:           # 通信が切れても止めず、次の回にやり直す
+            if not down:
+                say(f'つながりません。待っています: {e}')
+            down = True
+        time.sleep(WAIT)
+
+
+if __name__ == '__main__':
+    sys.stdout.reconfigure(errors='replace')
+    try:
+        main()
+    except KeyboardInterrupt:
+        pass
+    except Exception as e:
+        say(f'【失敗】{e}')
+        sys.exit(1)
