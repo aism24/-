@@ -21,7 +21,7 @@
   const ton = (list) => { const t = list.reduce((a, p) => a + (Number(p.weight) || 0), 0); return t.toFixed(t && t < 1 ? 2 : 1) + 't'; };
 
   let pass = store.get('pass', ''), kojis = store.get('kojis', []), koji = store.get('koji', '');
-  let view = store.get('view', 'paint'), mode = 'todo';
+  let view = store.get('view', 'paint'), mode = 'todo', part = null;     // part: null=まだ選んでいない、''=全部
   let info = null, products = [], marks = {};
   let queue = store.get('queue', []);       // まだ送れていない記録。電波が無いときはここに残る
   let sending = false, offline = false, lastSync = '', problem = '';
@@ -120,10 +120,11 @@
 
   // ---- 塗装の記録 ----
   const byDate = (a, b) => (a.date || '9999').localeCompare(b.date || '9999') || a.block.localeCompare(b.block, 'ja');
-  function shown() {
-    const setsu = $('f-setsu').value, part = $('f-part').value, made = $('f-made').checked;
+  // anyPart=true は部位を絞らない(部位ごとの件数用)。文字で探すときも、全部の部位から探す
+  function shown(anyPart) {
+    const setsu = $('f-setsu').value, made = $('f-made').checked;
     const word = $('f-text').value.normalize('NFKC').trim().toUpperCase();
-    return products.filter((p) => group(p) === mode && (!setsu || p.setsu === setsu) && (!part || p.part === part) && (!made || p.made)
+    return products.filter((p) => group(p) === mode && (!setsu || p.setsu === setsu) && (anyPart || word || !part || p.part === part) && (!made || p.made)
       && (!word || (p.mark + ' ' + p.zu).normalize('NFKC').toUpperCase().includes(word)));
   }
   function options(select, values, all) {
@@ -144,7 +145,20 @@
     return b;
   }
 
+  function renderParts() {
+    const counts = new Map(uniq('part').map((v) => [v, 0])), all = shown(true);
+    all.forEach((p) => counts.set(p.part, (counts.get(p.part) || 0) + 1));
+    const names = [...counts.keys()].filter((v) => counts.get(v));
+    if (names.length && (part === null || (part && !counts.has(part)))) part = names[0];
+    if (part && !names.includes(part)) names.push(part);         // 0件になっても、選んでいる部位は残す
+    const box = $('parts'), searching = $('f-text').value.trim() !== ''; box.textContent = '';
+    names.concat('').forEach((v) => {
+      const b = el('button', !searching && v === part ? 'on' : '', `${v || '全部'} ${v ? counts.get(v) || 0 : all.length}`);
+      b.type = 'button'; b.dataset.part = v; box.append(b);
+    });
+  }
   function renderPaint() {
+    renderParts();
     document.querySelectorAll('#mode button').forEach((b) => {
       const n = products.filter((p) => group(p) === b.dataset.mode).length;
       b.textContent = { todo: '未塗装', done: '塗装済', out: '対象外' }[b.dataset.mode] + ` ${n}`;
@@ -245,7 +259,7 @@
     $('login').hidden = true;
     $('paint').hidden = view !== 'paint'; $('office').hidden = view !== 'office';
     document.querySelectorAll('nav button').forEach((b) => b.classList.toggle('on', b.dataset.view === view));
-    options($('f-setsu'), uniq('setsu').sort(), '全部の節'); options($('f-part'), uniq('part'), '全部の部位');
+    options($('f-setsu'), uniq('setsu').sort(), '全部の節');
     if (view === 'paint') renderPaint(); else { renderOffice(); renderBar(); }
     showSync();
   }
@@ -262,7 +276,7 @@
     s.value = koji;
   }
   function openKoji(no) {
-    koji = no; store.set('koji', no); selected.clear(); opened.clear(); lastSync = '';
+    koji = no; store.set('koji', no); selected.clear(); opened.clear(); lastSync = ''; part = null;
     const c = store.get('data:' + no, null);
     info = c ? c.info : null; products = c ? c.products : []; marks = c ? c.marks : {};
     render(); refresh();
@@ -290,7 +304,8 @@
   $('mode').addEventListener('click', (e) => { const m = e.target.dataset.mode; if (m) { mode = m; selected.clear(); renderPaint(); } });
   // 絞り込みを変えたら、見えなくなった製品を選んだままにしない
   const refilter = () => { const keys = new Set(shown().map((p) => p.key)); selected.forEach((k) => { if (!keys.has(k)) selected.delete(k); }); renderPaint(); };
-  ['f-setsu', 'f-part', 'f-made'].forEach((id) => $(id).addEventListener('change', refilter));
+  $('parts').addEventListener('click', (e) => { const v = e.target.dataset.part; if (v !== undefined) { part = v; $('f-text').value = ''; refilter(); } });
+  ['f-setsu', 'f-made'].forEach((id) => $(id).addEventListener('change', refilter));
   $('f-text').addEventListener('input', refilter);
   $('list').addEventListener('click', (e) => {
     const item = e.target.closest('.item'), open = e.target.closest('[data-block]'), all = e.target.closest('[data-all]');
