@@ -19,6 +19,8 @@ EPOCH = dt.datetime(1899, 12, 30)
 DAY = re.compile(r'\d{4}/\d\d/\d\d')
 TIME = re.compile(DAY.pattern + r' \d\d:\d\d:\d\d')
 nfkc = lambda s: unicodedata.normalize('NFKC', '' if s is None else str(s)).strip()
+# 画面の一覧に出す列。「リスト」シートの見出し(NFKC)
+LIST = ['加工先', '図番', '製品名', 'サイズ', '備考1', '備考2', '製品長', 'P', '重量', '塗装', '形状', 'J若番', 'J老番', 'SPLF']
 is_list = lambda name: name.startswith('リスト【') and '原紙' not in name
 
 
@@ -47,6 +49,11 @@ def columns(row, names, where):
     if missing:
         raise RuntimeError(f'{where}に見出しがありません: {"、".join(missing)}')
     return at
+
+
+def show(name, v):
+    v = number(v, {'製品長': 3, '重量': 4}[name]) or text(v) if name in ('製品長', '重量') else text(v)
+    return '' if v.startswith('#') else v          # #N/A などは出さない
 
 
 def some(items, n=10):
@@ -84,7 +91,7 @@ def read_book(path):
             p = dict(row=i, setsu=text(g('節/フロア')), block=block, date=dates.get(block, ''), part=text(g('部位')), plant=text(g('加工先')),
                      zu=zu, mark=mark, size=text(g('サイズ')), len=number(g('長さ'), 3), n=text(g('本数')), weight=number(g('重量'), 4),
                      kind=text(g('塗装')), shape=text(g('形状')), made='', a=text(r[0]) if head else '', who=text(r[WHO_DATA]) if len(r) > WHO_DATA else '',
-                     saved=stamp(r[SAVED_AT]) if len(r) > SAVED_AT else '', rows=[])
+                     saved=stamp(r[SAVED_AT]) if len(r) > SAVED_AT else '', rows=[], cells=None)
             same[(zu, mark)].append(p)
             # 図番も製品マークも同じ製品は、上から順に #2、#3 を付けて別の製品として扱う
             n = len(same[(zu, mark)])
@@ -93,7 +100,7 @@ def read_book(path):
         if not products:
             raise RuntimeError(f'「{DATA}」シートに製品がありません')
 
-        unsure = []
+        unsure, clash = [], {}
         for name in filter(is_list, wb.sheetnames):
             rows = sheet(name)
             if len(rows) < 4:
@@ -125,6 +132,15 @@ def read_book(path):
                             continue
                         p = fit[0]
                     p['rows'].append(dict(sheet=name, row=i, col=paint[1], value=text(r[paint[1]]), who=text(r[WHO_LIST]) if len(r) > WHO_LIST else ''))
+                    # 一覧に出す列。同じ製品が複数のシートにあるときは左のシートを使い、空欄だけほかのシートで補う
+                    now = {n: show(n, r[at[n]]) if n in at else '' for n in LIST}
+                    if p['cells'] is None:
+                        p['cells'] = now
+                    else:
+                        for n, v in now.items():
+                            if v and p['cells'][n] and nfkc(v) != nfkc(p['cells'][n]):
+                                clash.setdefault(p['key'], (p, n, p['cells'][n], v))
+                            p['cells'][n] = p['cells'][n] or v
                     made = text(r[at['加工']])
                     if not p['made'] and re.match(r'\d', made):
                         p['made'] = made
@@ -143,7 +159,8 @@ def read_book(path):
             if len(values) > 1:
                 differ.append(f'{p["mark"]}({"・".join(values)})')
         twice = [f'{k[1]}(図番{k[0]}・{len(v)}件)' for k, v in same.items() if len(v) > 1]
-        for title, items in (('図番も製品マークも同じ製品', twice), ('「リスト」シートに無い製品', [f'{p["mark"]}(図番{p["zu"]})' for p in products if not p['rows']]),
+        clash = [f'{p["mark"]}({n}: {a}・{b})' for p, n, a, b in clash.values() if not p['paint']]
+        for title, items in (('図番も製品マークも同じ製品', twice), ('「リスト」のシートによって内容が違う未塗装の製品(左のシートの値を表示)', clash), ('「リスト」シートに無い製品', [f'{p["mark"]}(図番{p["zu"]})' for p in products if not p['rows']]),
                              ('どの製品の行か決められない行(読み書きしない)', unsure), ('塗装日がシートによって違う製品(先に書いた値を使用)', differ),
                              ('塗装の列が日付・済・×のどれでもない製品(未塗装として扱う)', odd), ('建方日の無いブロック', sorted({p['block'] for p in products if not p['date']}))):
             if items:

@@ -1,5 +1,7 @@
-"""import.py と write.py の両方で使うもの(設定、最新の出荷リストを探す、GASとの通信)"""
+"""import.py と write.py の両方で使うもの(設定、最新の出荷リストを探す、図面のリンク、GASとの通信)"""
+import collections
 import datetime as dt
+import hashlib
 import json
 import os
 import re
@@ -48,6 +50,35 @@ def newest_list(root, places, no):
                         st = e.stat()
                         found.append((m[1], st.st_mtime, st.st_size, e.path))
     return max(found) if found else None
+
+
+_links = {'stamp': None, 'koji': {}}       # 前に読んだ図面のリンク。大きいので、ファイルが変わったときだけ読み直す
+
+
+def drawing_links(path):
+    """「実寸法師を開く」の検索用データから {工事番号: {(図番, 製品名): リンク}}。読めないときは None(リンクだけのために取り込みを止めない)"""
+    if not path:
+        return None
+    try:
+        st = os.stat(path)
+        if _links['stamp'] != (path, st.st_mtime, st.st_size):
+            with open(path, encoding='utf-8-sig') as f:
+                body = f.read()
+            koji = collections.defaultdict(dict)
+            for r in json.loads(body[body.index('{'):body.rindex('}') + 1])['records']:
+                link = r.get('drawingLink') or ''
+                if link.startswith('jissun://'):
+                    here, key = koji[nfkc(r['workNo'])], (nfkc(r['drawingNo']), nfkc(r['mark']))
+                    here[key] = link if here.get(key, link) == link else ''      # 図面が1つに決まらないものは付けない
+            _links.update(stamp=(path, st.st_mtime, st.st_size), koji=dict(koji))
+        return _links['koji']
+    except (OSError, ValueError, KeyError):         # 朝の更新で書いている途中など。次の回に読む
+        return None
+
+
+def links_mark(links):
+    """リンクの中身を表す短い印。変わったら取り込み直す。頭の数字は、取り込む列を変えたときに上げる"""
+    return '2-' + hashlib.md5(repr(sorted(links.items())).encode()).hexdigest()[:12]
 
 
 def gas(url, body):
