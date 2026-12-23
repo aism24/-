@@ -53,6 +53,7 @@
   let me = store.get('me', ''), people = store.get('people', []), offices = store.get('offices', []), excel = null;
   let saving = false, epoch = 0, offline = false, lastSync = '', problem = '';
   const opened = new Set();
+  let pick = null;       // 製品名撮影で絞り込んでいるブロックと建方日 {block, date, keys(撮影した製品), names}
   const isOffice = () => offices.includes(me);        // Excel保存は事務所担当者だけ(GASでも確かめる)
   function setNames(a) { people = a.people; offices = a.offices || []; store.set('people', people); store.set('offices', offices); }
   const mine = () => drafts.filter((d) => d.koji === koji);
@@ -194,18 +195,21 @@
 
   // ---- 塗装の記録 ----
   const byDate = (a, b) => (a.date || '9999').localeCompare(b.date || '9999') || a.block.localeCompare(b.block, 'ja');
-  // 急ぎ: 建方日が明日まで(過ぎたものも)。部位のボタンに関係なく一番上に出し、下の一覧と件数には入れない。
+  // 急ぎ: 今日より先の、未塗装が残っている建方日を3日分(暦の3日ではない)数え、その日以前の全部(今日と過ぎたものも)。部位のボタンに関係なく一番上に出し、下の一覧と件数には入れない。
   // 「10月中旬」のような文字の建方日は、過ぎたかどうかが分からないので急ぎにしない
   const isDay = (s) => /^\d{4}\/\d\d\/\d\d$/.test(s);
-  const tomorrow = () => { const d = new Date(); d.setDate(d.getDate() + 1); return ymd(d); };
-  const soon = (p) => isDay(p.date) && p.date <= tomorrow();
+  let soonEnd = '';
+  const setSoon = () => { soonEnd = [...new Set(products.filter((p) => group(p) === 'todo' && isDay(p.date) && p.date > today()).map((p) => p.date))].sort().slice(0, 3).pop() || today(); };
+  const soon = (p) => isDay(p.date) && p.date <= soonEnd;
   let groups = new Map();         // 画面に出ているまとまり。「全部完了」が使う
   // anyPart=true は部位を絞らない(部位ごとの件数用)。文字で探すときも、全部の部位から探す
   function shown(anyPart) {
     const word = $('f-text').value.normalize('NFKC').trim().toUpperCase();
+    if (pick && !anyPart) return products.filter((p) => listed(p) && inPick(p));
     return products.filter((p) => listed(p) && (word || !soon(p)) && (anyPart || word || !part || p.part === part)
       && (!word || (p.mark + ' ' + p.zu).normalize('NFKC').toUpperCase().includes(word)));
   }
+  const inPick = (p) => p.block === pick.block && p.date === pick.date;
   const uniq = (f) => [...new Set(products.map((p) => p[f]).filter(Boolean))];
 
   // 製品の一覧。1製品=1つの tbody(1行目が製品、塗装済・未保存のときは2行目に内容)。携帯では style.css で段に分ける
@@ -217,7 +221,7 @@
     head.append(tr); t.append(head); ps.forEach((p) => t.append(itemRow(p, button))); box.append(t); return box;
   }
   function itemRow(p, button) {
-    const d = waiting[p.key], painted = state(p), row = el('tbody', 'item' + (d ? ' draft' : painted ? ' done' : '')), tr = el('tr');
+    const d = waiting[p.key], painted = state(p), row = el('tbody', 'item' + (button && pick && pick.keys.has(p.key) ? ' hit' : '') + (d ? ' draft' : painted ? ' done' : '')), tr = el('tr');
     const saved = painted && ['塗装済 ' + (painted === '済' ? '' : dayText(painted)), whoOf(p), savedAt(p) && savedAt(p) + ' 保存'].filter(Boolean).join('　');
     const note = d ? (painted ? '未塗装に戻す(未保存)' : '完了(未保存)') : saved;
     if (button) {
@@ -243,24 +247,25 @@
     const names = [...counts.keys()].filter((v) => all.some((p) => p.part === v));
     if (names.length && (part === null || (part && !counts.has(part)))) part = names[0];
     if (part && !names.includes(part)) names.push(part);         // 0件になっても、選んでいる部位は残す
-    const box = $('parts'), searching = $('f-text').value.trim() !== ''; box.textContent = '';
+    const box = $('parts'), searching = pick || $('f-text').value.trim() !== ''; box.textContent = '';
     names.concat('').forEach((v) => {
       const b = el('button', !searching && v === part ? 'on' : '', `${v || '全部'} ${v ? counts.get(v) || 0 : all.filter((p) => !state(p)).length}`);
       b.type = 'button'; b.dataset.part = v; box.append(b);
     });
   }
   function renderPaint() {
+    setSoon();
     renderParts();
-    const searching = $('f-text').value.trim() !== '', rest = shown(), first = searching ? [] : products.filter((p) => listed(p) && soon(p));
-    groups = new Map();
+    const searching = $('f-text').value.trim() !== '', rest = shown(), first = searching || pick ? [] : products.filter((p) => listed(p) && soon(p));
+    groups = new Map(); showPick();
     // 急ぎは部位ごとに分ける(部位で担当が違うため)
     fill($('soon'), first, (p) => ['急ぎ', p.block, p.part, p.date].join('|'), true);
     if (first.length) {
       const todo = first.filter((p) => !state(p));
-      $('soon').prepend(el('h2', '', `建方日が明日まで・過ぎているもの　未塗装 ${todo.length}件　${ton(todo)}`));
+      $('soon').prepend(el('h2', '', `建方日が${dayText(soonEnd)}まで・過ぎているもの　未塗装 ${todo.length}件　${ton(todo)}`));
     }
     fill($('list'), rest, (p) => p.block, false);
-    if (!rest.length) $('list').append(el('p', '', !products.length ? '読み込み中…' : searching ? '当てはまる製品はありません' : first.length ? 'このほかに未塗装の製品はありません' : '未塗装の製品はありません'));
+    if (!rest.length) $('list').append(el('p', '', !products.length ? '読み込み中…' : pick ? 'このブロックに、未塗装の製品はもうありません' : searching ? '当てはまる製品はありません' : first.length ? 'このほかに未塗装の製品はありません' : '未塗装の製品はありません'));
     fit();
   }
   // 固定する行の位置を、実際の高さから決める。一覧が横に入りきらないときだけ .wide にする
@@ -285,9 +290,9 @@
     list.textContent = '';
     [...mine].sort((a, b) => byDate(a[1][0], b[1][0])).forEach(([key, ps]) => {
       groups.set(key, ps);
-      const open = searching || opened.has(key), chosen = ps.filter((p) => waiting[p.key]).length;
+      const open = searching || pick || opened.has(key), chosen = ps.filter((p) => waiting[p.key]).length;
       const box = el('section', 'block'), head = el('div', 'head'), title = el('button', 'open'); title.type = 'button'; title.dataset.block = key;
-      title.setAttribute('aria-expanded', open);
+      title.setAttribute('aria-expanded', !!open);
       const todo = ps.filter((p) => !state(p)), full = todo.length > 0 && todo.every((p) => waiting[p.key]);
       const late = todo.length && isDay(ps[0].date) && ps[0].date < today();
       title.append(el('span', '', open ? '▼' : '▶'), el('b', '', ps[0].block + (withPart ? '　' + ps[0].part : '')), el('span', late ? 'late' : '', '建方 ' + dayText(ps[0].date) + (late ? ' 過ぎています' : '')),
@@ -302,6 +307,95 @@
       if (open) box.append(goods(ps));
       list.append(box);
     });
+  }
+
+  // ---- 製品名撮影 ----
+  // 写真の文字を読むのはGAS(Gemini)。どの製品かは、ここで今の工事の出荷リストと照合して決める
+  let reading = false;
+  const tidy = (s) => String(s).normalize('NFKC').toUpperCase().replace(/\s/g, '').replace(/[‐-―−ー]/g, '-');
+  // 読み間違えやすい文字(0とOなど)、記号、末尾の「付」「内」「(1)」の違いを無視した形。候補を出すときだけ使い、勝手には決めない
+  const loose = (s) => tidy(s).replace(/\(\d+\)$/, '').replace(/[^A-Z0-9]/g, '').replace(/[OQD]/g, '0').replace(/[IL]/g, '1').replace(/B/g, '8').replace(/S/g, '5').replace(/Z/g, '2').replace(/G/g, '6');
+  function showPick() {
+    const box = $('picked'); box.textContent = ''; box.hidden = !pick; if (!pick) return;
+    const off = el('button', '', '絞り込みを解除'); off.type = 'button'; off.dataset.unpick = '1';
+    box.append(el('span', '', '撮影した製品'), el('b', '', pick.names.join('、')), el('span', '', `ブロック ${pick.block || 'なし'}　建方 ${dayText(pick.date)}`), off);
+  }
+  function shot() {
+    if (reading) return;
+    if (!products.length) return toast('製品を読み込んでいます。少し待ってください');
+    $('shot-file').value = ''; $('shot-file').click();
+  }
+  // 長い辺を2000pxまでに縮めてJPEGにする(写真の向きはブラウザが直す)
+  async function shrink(file) {
+    const url = URL.createObjectURL(file), img = new Image();
+    try {
+      img.src = url; await img.decode();
+      const r = Math.min(1, 2000 / Math.max(img.naturalWidth, img.naturalHeight)), c = el('canvas');
+      c.width = Math.round(img.naturalWidth * r); c.height = Math.round(img.naturalHeight * r);
+      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+      return c.toDataURL('image/jpeg', 0.85).split(',')[1];
+    } catch (e) { throw Object.assign(new Error('この写真は開けませんでした。もう一度撮影してください'), { server: true }); }
+    finally { URL.revokeObjectURL(url); }
+  }
+  async function readShot(file) {
+    const no = koji; reading = true; $('shot').disabled = true; $('shot').textContent = '読み取り中…';
+    try {
+      const a = await call({ action: 'ocr', koji: no, image: await shrink(file) }, 2);
+      if (no !== koji || !$('login').hidden) return;
+      if (pick) { pick = null; render(); }          // 前の製品の絞り込みを残すと、見つからなかったときに見間違える
+      found(a.names, a.others);
+    } catch (e) {
+      if (no === koji && $('login').hidden) ask(!e.server ? '電波がないため、写真を読み取れませんでした。' : /不明なaction/.test(e.message) ? 'GASが古い版です。Code.gs を貼り替えてください' : e.message);
+    } finally { reading = false; $('shot').disabled = false; $('shot').textContent = '製品名撮影'; }
+  }
+  function found(names, others) {
+    const inList = (words) => { const w = new Set(words.map(tidy)); return products.filter((p) => p.mark && w.has(tidy(p.mark))); };
+    // 製品名として読んだ文字を先に探す。無ければ、ほかの文字に製品名が混ざっていないかを見る(ブロックと同じ文字は除く)
+    const blocks = new Set(products.map((p) => tidy(p.block)));
+    let hits = inList(names);
+    if (!hits.length) hits = inList(others.filter((s) => !blocks.has(tidy(s))));
+    if (hits.length) {
+      const live = hits.filter(listed);
+      if (!live.length) {
+        const p = hits[0], s = state(p);
+        return ask(`「${p.mark}」は${s === '×' ? '塗装の対象外' : '塗装済み' + (s === '済' ? '' : `(${dayText(s)})`)}なので、一覧にはありません。`);
+      }
+      let places = spots(live);
+      // 同じ製品名が別のブロックにもあるときは、写真に写っているブロックで決める
+      if (places.length > 1 && new Set(live.map((p) => tidy(p.mark))).size === 1) {
+        const seen = new Set(others.map(tidy)), one = places.filter((x) => seen.has(tidy(x.block)));
+        if (one.length === 1) places = one;
+      }
+      return places.length === 1 ? go(places[0]) : ask('当てはまる製品が複数の場所にあります。どれですか？', places);
+    }
+    if (!names.length) return ask('製品名を読み取れませんでした。\n製品名が大きく写るように、もう一度撮影してください。');
+    const k = kojis.find((x) => x.no === koji), near = new Set(names.map(loose).filter((s) => s.length > 2));
+    ask(`${names.slice(0, 3).map((n) => `「${n}」`).join('')}という製品名は「${k ? k.no + ' ' + k.name : koji}」には存在しません。\nもう一度撮影してください。`,
+      spots(products.filter((p) => listed(p) && near.has(loose(p.mark)))), '似た製品名があります。合っているものがあれば押してください。');
+  }
+  // 製品を、ブロックと建方日ごとにまとめる
+  function spots(ps) {
+    const m = new Map();
+    ps.forEach((p) => { const k = p.block + '|' + p.date; if (!m.has(k)) m.set(k, { block: p.block, date: p.date, list: [] }); m.get(k).list.push(p); });
+    return [...m.values()].sort((a, b) => byDate(a.list[0], b.list[0]));
+  }
+  function ask(text, places = [], hint = '') {
+    $('shot-title').textContent = text; const box = $('shot-list'); box.textContent = '';
+    if (places.length && hint) box.append(el('p', '', hint));
+    places.slice(0, 12).forEach((x) => {
+      const names = [...new Set(x.list.map((p) => p.mark))], b = el('button', '', `${names.slice(0, 3).join('、')}${names.length > 3 ? ` ほか${names.length - 3}件` : ''}　ブロック ${x.block || 'なし'}　建方 ${dayText(x.date)}`);
+      b.type = 'button'; b.addEventListener('click', () => { $('shot-box').close(); go(x); }); box.append(b);
+    });
+    if (places.length > 12) box.append(el('p', '', `ほか${places.length - 12}か所`));
+    if (!$('shot-box').open) $('shot-box').showModal();
+  }
+  // そのブロック・建方日だけの一覧を開き、撮影した製品が見える所まで動かす
+  function go(x) {
+    pick = { block: x.block, date: x.date, keys: new Set(x.list.map((p) => p.key)), names: [...new Set(x.list.map((p) => p.mark))] };
+    $('f-text').value = ''; view = 'paint'; store.set('view', view); render();
+    const row = document.querySelector('#list .hit'); if (!row) return;
+    const top = height(document.querySelector('.tools')) + height(row.closest('.block').querySelector('.head')) + 40;
+    window.scrollTo(0, Math.max(0, window.scrollY + row.querySelector('.mark').getBoundingClientRect().top - top)); follow();
   }
 
   // ---- 進捗確認 ----
@@ -457,7 +551,7 @@
   }
   function openKoji(no, name) {
     koji = no; me = name; store.set('koji', koji); store.set('me', me);
-    opened.clear(); leftOpen.clear(); lastSync = ''; part = null; excel = null; problem = '';
+    opened.clear(); leftOpen.clear(); lastSync = ''; part = null; pick = null; excel = null; problem = '';
     const c = store.get('data:' + no, null);
     const kept = c && c.raw;          // 前の形の控えは使わず、取り直す
     info = kept ? c.info : null; setProducts(kept ? c.raw : []); marks = c ? c.marks : {};
@@ -493,8 +587,13 @@
   $('edit').addEventListener('change', (e) => { const kind = e.target.dataset.add; if (kind && e.target.value) { next[kind].push(e.target.value); showEdit(); } });
   document.querySelector('nav').addEventListener('click', (e) => { const v = e.target.dataset.view; if (v && info) { view = v; store.set('view', v); render(); } });
   const refilter = () => renderPaint();
-  $('parts').addEventListener('click', (e) => { const v = e.target.dataset.part; if (v !== undefined) { part = v; $('f-text').value = ''; refilter(); } });
-  $('f-text').addEventListener('input', refilter);
+  $('parts').addEventListener('click', (e) => { const v = e.target.dataset.part; if (v !== undefined) { part = v; pick = null; $('f-text').value = ''; refilter(); } });
+  $('f-text').addEventListener('input', () => { pick = null; refilter(); });
+  $('shot').addEventListener('click', shot);
+  $('shot-file').addEventListener('change', (e) => { if (e.target.files[0]) readShot(e.target.files[0]); });
+  $('shot-close').addEventListener('click', () => $('shot-box').close());
+  $('shot-again').addEventListener('click', () => { $('shot-box').close(); shot(); });
+  $('picked').addEventListener('click', (e) => { if (e.target.dataset.unpick) { pick = null; refilter(); } });
   $('paint').addEventListener('click', (e) => {
     const done = e.target.closest('.do'), open = e.target.closest('[data-block]'), all = e.target.closest('[data-all]');
     if (done) return press(products.filter((p) => p.key === done.dataset.key), !waiting[done.dataset.key]);
