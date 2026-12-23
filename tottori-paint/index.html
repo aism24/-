@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
 <title>鳥取 塗装管理</title>
-<link rel="stylesheet" href="style.css?v=20261224b">
+<link rel="stylesheet" href="style.css?v=20261224c">
 </head>
 <body>
 <header>
@@ -49,6 +49,7 @@
   <div id="soon"></div>
   <div id="parts" role="group" aria-label="部位"></div>
   <p class="legend"><span><span class="made">製品名</span> 黄色=加工済</span> <span>全=全面塗装</span> <span>天=天端残し</span> <span>※=詳細図参照</span> <span>メ=メッキ製品</span></p>
+  <button type="button" id="reg" hidden>製品名を押しても図面が開かないとき（図面を開く準備）</button>
   <div id="list"></div>
 </main>
 
@@ -58,6 +59,19 @@
   <div id="shot-list"></div>
   <div class="row"><button type="button" id="shot-close">閉じる</button><button type="button" class="main" id="shot-again">もう一度撮影</button></div>
 </dialog>
+<dialog id="reg-box" aria-labelledby="reg-title">
+  <h2 id="reg-title">図面を開く準備（このパソコンで初回だけ）</h2>
+  <p id="reg-msg" role="status"></p>
+  <ol>
+    <li>キーボードの <kbd>Windows</kbd> キーを押しながら <kbd>R</kbd> を押す（左下に小さな画面が出ます）</li>
+    <li>入力欄で <kbd>Ctrl</kbd> キーを押しながら <kbd>V</kbd> を押して貼り付け、<kbd>Enter</kbd> を押す</li>
+    <li>確認が出たら「実行」「はい」「OK」の順に押す</li>
+    <li>この画面を閉じて、青い製品名を押す（「開きますか？」と出たら「開く」）</li>
+  </ol>
+  <label>登録ファイルの場所<input id="reg-path" type="text" readonly></label>
+  <p class="hint">会社のネットワークにつながり、実寸法師が入っているパソコンで使えます。</p>
+  <div class="row"><button type="button" id="reg-copy">もう一度コピー</button><button type="button" class="main" id="reg-close">閉じる</button></div>
+</dialog>
 <div id="toast" role="status"></div>
 
 <script>
@@ -66,6 +80,6 @@ window.PAINT_GAS_URL = 'https://script.google.com/macros/s/AKfycbwHplg4OOAJGgV0R
 // 塗装の一覧に出す列と順番。使える名前は app.js の COLUMNS を参照
 window.PAINT_COLUMNS = ['plant', 'zu', 'mark', 'size', 'note1', 'note2', 'len', 'weight', 'kind', 'shape', 'j1', 'j2', 'splf'];
 </script>
-<script src="app.js?v=20261224b"></script>
+<script src="app.js?v=20261224c"></script>
 </body>
 </html>

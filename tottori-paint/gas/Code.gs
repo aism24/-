@@ -5,6 +5,7 @@
  *   見出し「工事番号」「工事名」「塗装担当者」「事務所担当者」の列を、見出しの名前で探す
  *   「Excel保存」を頼めるのは「事務所担当者」にある名前だけ(2026-12-23 ユーザー指示)
  *   見出し「工場名簿」「事務名簿」は、担当者に足せる人の一覧。塗装担当者は工場名簿、事務所担当者は事務名簿から選ぶ
+ *   「図面リンクの登録ファイル」(値は右隣)は、図面のリンクを使えるようにする登録ファイルの場所。画面の「図面を開く準備」が使う。無ければボタンは出ない
  *   「製品名撮影」が使う「Geminiモデル名」(値は右隣)と、見出し「APIキー」の表(左隣が名前)。キーは画面へ返さない
  * 「記録」シート(ユーザーが作成。アプリの利用記録)
  *   工事を開くたびに1行足す(2行目がいちばん新しい)。見出し「日時」「工場」「工事名」「シート名」の列を、見出しの名前で探す
@@ -23,7 +24,7 @@
  * 最初に1回 setup を実行する。
  * デプロイ: ウェブアプリ ／ 次のユーザーとして実行=自分 ／ アクセスできるユーザー=全員
  */
-const CODE_VERSION = '2026-12-24c';
+const CODE_VERSION = '2026-12-24d';
 const HEAD = {
   '取り込み': ['工事番号', '工事名', '出荷リスト', '取込日時', '版', '出荷リストの更新日時', 'リンクの印'],
   '塗装記録': ['記録日時', '工事番号', 'キー', '値', '担当者', '送信番号', 'Excel保存日時'],
@@ -108,7 +109,15 @@ function info_() {
   const offices = maybe('事務所担当者');
   const koji = [];
   col('工事番号').forEach(function (no, i) { if (no) koji.push({ no: no, name: names[i] }); });
-  return { koji: koji, people: people, offices: offices, roster: { people: maybe('工場名簿') || [], offices: maybe('事務名簿') || [] } };
+  return { regFile: beside_(rows, '図面リンクの登録ファイル').replace(/^"|"$/g, ''), koji: koji, people: people, offices: offices, roster: { people: maybe('工場名簿') || [], offices: maybe('事務名簿') || [] } };
+}
+// 「情報」シートのどこかにある項目名の、右隣の値。無ければ空
+function beside_(rows, name) {
+  for (let r = 0; r < rows.length; r++) {
+    const c = rows[r].findIndex(function (x) { return x.trim() === name; });
+    if (c >= 0) return String(rows[r][c + 1] || '').trim();
+  }
+  return '';
 }
 // 担当者の編集。見出しで探した2列の、2行目から下だけを書き換える(ほかの列には触らない)。
 // base は編集を始めたときの一覧。その後にシートやほかの端末で変わっていたら、上書きせずに断る
@@ -145,7 +154,7 @@ function list_(roster) {
     return { no: no, name: nameOf_(info, no) || done[no].name, ready: true /* 前の版の画面が見る */, file: done[no].file, updated: done[no].updated, links: done[no].links };
   });
   // known は「情報」シートにある工事番号。社内PCが、取り込む工事を決めるのに使う
-  return { roster: roster ? info.roster : undefined, koji: koji, people: info.people, offices: info.offices || [], known: info.koji.map(function (k) { return k.no; }) };
+  return { regFile: info.regFile, roster: roster ? info.roster : undefined, koji: koji, people: info.people, offices: info.offices || [], known: info.koji.map(function (k) { return k.no; }) };
 }
 function nameOf_(info, no) {
   const hit = info.koji.filter(function (k) { return k.no === no; })[0];
@@ -345,14 +354,9 @@ function ocrSettings_() {
   const cache = CacheService.getScriptCache(), hit = cache.get('ocr_settings');
   if (hit) return JSON.parse(hit);
   const v = sheet_('情報').getDataRange().getDisplayValues(), keys = [];
-  const find = function (name) {
-    for (let r = 0; r < v.length; r++) { const c = v[r].findIndex(function (x) { return x.trim() === name; }); if (c >= 0) return [r, c]; }
-    return null;
-  };
-  const right = function (name) { const at = find(name); return at ? String(v[at[0]][at[1] + 1] || '').trim() : ''; };
-  const model = right('Geminiモデル名'), at = find('APIキー');
-  if (at) for (let r = at[0] + 1; r < v.length && v[r][at[1]].trim(); r++) keys.push(v[r][at[1]].trim());
-  if (!keys.length && right('APIKEY')) keys.push(right('APIKEY'));       // 表が無いときは「APIKEY」の1つを使う
+  const model = beside_(v, 'Geminiモデル名'), one = beside_(v, 'APIKEY'), isHead = function (x) { return x.trim() === 'APIキー'; }, at = v.findIndex(function (r) { return r.some(isHead); });
+  if (at >= 0) for (let r = at + 1, c = v[at].findIndex(isHead); r < v.length && v[r][c].trim(); r++) keys.push(v[r][c].trim());
+  if (!keys.length && one) keys.push(one);       // 表が無いときは「APIKEY」の1つを使う
   if (!model) throw new Error('「情報」シートの「Geminiモデル名」が空です');
   if (!keys.length) throw new Error('「情報」シートに「APIキー」がありません');
   const st = { model: model, keys: keys };
