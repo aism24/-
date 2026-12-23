@@ -143,7 +143,7 @@ th:first-child,td:first-child,th.l,td.l{text-align:left}
  #title,#saves{grid-column:1}
 }
 /* 製品名撮影 */
-#shot{font-weight:700;white-space:nowrap;background:#b3e5fc;border-color:#4fb3dc}
+#shot{font-weight:700;white-space:nowrap;background:#f8bbd0;border-color:#e07a9f}
 #picked{flex-basis:100%;display:flex;flex-wrap:wrap;gap:4px 14px;align-items:center;padding:4px 12px;border:2px solid #4fb3dc;border-radius:10px;background:#e6f6fd}
 #picked b{font-size:18px}
 #picked button{margin-left:auto;min-height:36px}
