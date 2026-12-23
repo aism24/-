@@ -24,7 +24,7 @@
  * 最初に1回 setup を実行する。
  * デプロイ: ウェブアプリ ／ 次のユーザーとして実行=自分 ／ アクセスできるユーザー=全員
  */
-const CODE_VERSION = '2026-12-24d';
+const CODE_VERSION = '2026-12-24e';
 const HEAD = {
   '取り込み': ['工事番号', '工事名', '出荷リスト', '取込日時', '版', '出荷リストの更新日時', 'リンクの印'],
   '塗装記録': ['記録日時', '工事番号', 'キー', '値', '担当者', '送信番号', 'Excel保存日時'],
@@ -62,6 +62,7 @@ function doPost(e) {
     if (body.action === 'excelJobs') return { jobs: rows_('Excel保存依頼').filter(function (r) { return r[3] === '依頼中'; }).map(function (r) { return { koji: r[1], id: r[5] }; }) };
     if (body.action === 'ocr') return ocr_(body);          // 中で短いロックを取るので、下のロックの外で動かす
     if (body.action === 'state') return state_(String(body.koji), String(body.version || ''));
+    if (body.action === 'chart') return chart_();
     const lock = LockService.getScriptLock();
     lock.waitLock(30000);
     try {
@@ -172,6 +173,46 @@ function state_(koji, version) {
     result.products = packed_(koji, info.version) || rows_('製品_' + koji);
   }
   return result;
+}
+
+// ===== 塗装工程進捗グラフ・工程表: 全部の工事の塗装した本数を、塗装日・工事・部位ごとに集計する =====
+const CALENDAR_URL = 'https://masamiz-production-management.vercel.app/api/data';       // 会社カレンダーは、生産管理ダッシュボードと同じものを使う
+function chart_() {
+  const now = new Date(), from = Utilities.formatDate(new Date(now.getFullYear() - 1, now.getMonth() - 1, 21), 'Asia/Tokyo', 'yyyy/MM/dd');
+  const done = imported_(), info = info_(), log = rows_('塗装記録'), koji = [], days = [];
+  Object.keys(done).sort().forEach(function (no) {
+    const marks = {};
+    latest_(log, no, function (key, r) { marks[key] = r[3]; });
+    const sum = dayTotals_(packed_(no, done[no].version) || rows_('製品_' + no), marks, from);
+    koji.push({ no: no, name: nameOf_(info, no) || done[no].name, undated: sum.undated });
+    sum.days.forEach(function (d) { days.push([d[0], no, d[1], d[2]]); });
+  });
+  return { koji: koji, days: days, calendar: calendar_() };
+}
+// 1工事分を [塗装日, 部位, 本数] にまとめる。アプリの記録があればそれ、無ければ出荷リストの塗装の列を使う。
+// 部位は 柱・大梁・他(ユーザー指示。小梁なども「他」)。「部品」は数えない(生産管理ダッシュボードと同じ)
+function dayTotals_(products, marks, from) {
+  const map = {}; let undated = 0;
+  products.forEach(function (p) {
+    const s = p[0] in marks ? marks[p[0]] : p[15], part = ['柱', '大梁'].indexOf(p[4]) < 0 ? '他' : p[4];
+    if (p[4] === '部品') return;
+    if (s === '済') undated++;
+    if (!/^\d{4}\/\d\d\/\d\d$/.test(s) || s < from) return;
+    const k = s + '|' + part, m = map[k] = map[k] || [s, part, 0];
+    m[2] += Number(p[10]) || 1;
+  });
+  return { undated: undated, days: Object.keys(map).sort().map(function (k) { return map[k]; }) };
+}
+// 会社カレンダー {日付: true=出勤 / false=休日}。6時間覚えておく。読めないときは空(グラフは出す)
+function calendar_() {
+  const cache = CacheService.getScriptCache(), hit = cache.get('calendar');
+  if (hit) return JSON.parse(hit);
+  try {
+    const src = JSON.parse(UrlFetchApp.fetch(CALENDAR_URL).getContentText()).data.calendar, cal = {};
+    Object.keys(src).forEach(function (d) { cal[d.replace(/-/g, '/')] = src[d]; });
+    cache.put('calendar', JSON.stringify(cal), 21600);
+    return cal;
+  } catch (err) { return {}; }
 }
 
 // 「表示用」に固めてある製品。版が合わないとき(まだ無い・書きかけ)は null
