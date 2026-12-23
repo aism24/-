@@ -63,7 +63,7 @@
 
   function showSync() {
     const box = $('sync'), n = mine().length; box.textContent = '';
-    $('who').textContent = '担当: ' + (me || '未選択');
+    const k = kojis.find((x) => x.no === koji); $('who').textContent = `${k ? k.no + ' ' + k.name : ''}　担当: ${me}`;
     $('save').textContent = saving ? '保存中…' : n ? `データ保存 ${n}件` : 'データ保存'; $('save').classList.toggle('has', n > 0);
     $('save').disabled = saving; $('saves').hidden = !info;
     const busy = excel && excel.state === '依頼中'; $('excel').textContent = busy ? 'Excel保存中…' : 'Excel保存';
@@ -160,7 +160,6 @@
   const group = (p) => { const s = state(p); return !s ? 'todo' : s === '×' ? 'out' : 'done'; };
 
   function press(list, on) {
-    if (!me) return askName();
     const day = $('date').value.replace(/-/g, '/');
     if (on && mode === 'todo') {
       if (!/^\d{4}\/\d\d\/\d\d$/.test(day)) return alert('塗装日を入れてください');
@@ -314,7 +313,7 @@
   // ---- 画面 ----
   function render() {
     waiting = {}; mine().forEach((q) => { waiting[q.key] = q; });
-    if (!$('login').hidden || !$('names').hidden) return showSync();
+    if (!$('login').hidden) return;
     $('paint').hidden = view !== 'paint'; $('office').hidden = view !== 'office';
     document.querySelectorAll('nav button').forEach((b) => b.classList.toggle('on', b.dataset.view === view));
     options($('f-setsu'), uniq('setsu').sort(), '全部の節');
@@ -324,46 +323,58 @@
   let toastTimer;
   function toast(text) { const t = $('toast'); t.textContent = text; t.classList.add('show'); clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('show'), 2500); }
 
-  const cover = () => { $('login').hidden = $('names').hidden = $('paint').hidden = $('office').hidden = true; };
-  function askPass(msg) { cover(); $('login').hidden = false; $('login-msg').textContent = msg || ''; $('pass').focus(); }
-  function askName() {
-    cover(); $('names').hidden = false;
-    const box = $('name-list'); box.textContent = '';
-    people.forEach((n) => { const b = el('button', n === me ? 'on' : '', n); b.type = 'button'; b.dataset.name = n; box.append(b); });
-    $('name-free').hidden = people.length > 0; $('name-text').value = people.length ? '' : me;
+  // 開いたときの画面。合言葉は初めてのときだけ。工事名と担当者は、この端末で前に選んだものを最初から選んでおく
+  function entry(needPass, msg) {
+    $('login').hidden = false; $('paint').hidden = $('office').hidden = $('sync').hidden = $('saves').hidden = $('who').hidden = document.querySelector('nav').hidden = true;
+    $('pass-box').hidden = !needPass; $('pick-box').hidden = needPass; $('enter').textContent = needPass ? '次へ' : '開く';
+    $('login-msg').textContent = msg || '';
+    if (needPass) $('pass').focus(); else fillPick(koji, me);
   }
-  function setName(n) { if (!n) return; me = n; store.set('me', me); $('names').hidden = true; render(); }
-  function fillKojis() {
-    const s = $('koji'); s.textContent = ''; kojis.forEach((k) => s.append(new Option(`${k.no} ${k.name}`, k.no)));
-    if (!kojis.some((k) => k.no === koji)) koji = kojis.length ? kojis[0].no : '';
-    s.value = koji;
+  const askPass = (msg) => { pass = ''; store.del('pass'); entry(true, msg); };
+  function fillPick(no, name) {
+    const k = $('koji'), n = $('name'); k.textContent = n.textContent = '';
+    k.append(new Option('選んでください', '')); n.append(new Option('選んでください', ''));
+    kojis.forEach((x) => { const o = new Option(`${x.no} ${x.name}${x.ready ? '' : '(出荷リスト未取込)'}`, x.no); o.disabled = !x.ready; k.append(o); });
+    people.forEach((x) => n.append(new Option(x, x)));
+    k.value = kojis.some((x) => x.no === no && x.ready) ? no : ''; n.value = people.includes(name) ? name : '';
   }
-  function openKoji(no) {
-    koji = no; store.set('koji', no); opened.clear(); lastSync = ''; part = null; excel = null;
+  async function loadList() {
+    const a = await call({ action: 'list' });
+    kojis = a.koji; people = a.people; store.set('kojis', kojis); store.set('people', people); store.set('pass', pass);
+  }
+  function openKoji(no, name) {
+    koji = no; me = name; store.set('koji', koji); store.set('me', me);
+    opened.clear(); lastSync = ''; part = null; excel = null; problem = '';
     const c = store.get('data:' + no, null);
     info = c ? c.info : null; products = c ? c.products : []; marks = c ? c.marks : {};
-    $('login').hidden = true; if (!me) askName();
+    $('login').hidden = true; $('sync').hidden = $('who').hidden = document.querySelector('nav').hidden = false;
     render(); refresh();
   }
   async function start() {
-    if (!GAS) return askPass('GASのURLがまだ設定されていません');
-    if (!pass) return askPass();
-    if (kojis.length) { fillKojis(); openKoji(koji); }        // 前回の内容を先に出す
+    if (!GAS) { entry(true, 'GASのURLがまだ設定されていません'); return; }
+    if (!pass) return entry(true);
+    entry(false);                                   // 覚えている一覧で先に出し、裏で最新にする
     try {
-      const had = kojis.length > 0;
-      const a = await call({ action: 'list' }); kojis = a.koji; people = a.people; store.set('people', people); store.set('kojis', kojis); store.set('pass', pass);
-      const before = koji; fillKojis();
-      if (!kojis.length) return askPass('取り込まれた工事がまだありません');
-      if (!had || before !== koji) openKoji(koji);
+      await loadList();
+      if (!$('login').hidden) fillPick($('koji').value || koji, $('name').value || me);
       for (const no of [...want]) await save(no);
     } catch (e) {
-      if (!kojis.length || badPass(e)) { if (badPass(e)) store.del('pass'); return askPass(e.server ? e.message : 'つながりません。電波を確かめてください'); }
-      failed(e);
+      if (badPass(e)) return askPass('合言葉が違います');
+      if (!$('login').hidden && !kojis.length) $('login-msg').textContent = e.server ? e.message : 'つながりません。電波を確かめてください';
     }
   }
 
-  $('login').addEventListener('submit', (e) => { e.preventDefault(); pass = $('pass').value.trim(); $('login-msg').textContent = '確認しています…'; start(); });
-  $('koji').addEventListener('change', (e) => openKoji(e.target.value));
+  $('login').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (!$('pass-box').hidden) {
+      pass = $('pass').value.trim(); if (!pass || !GAS) return;
+      $('login-msg').textContent = '確認しています…';
+      try { await loadList(); entry(false); } catch (err) { if (badPass(err)) askPass('合言葉が違います'); else { pass = ''; $('login-msg').textContent = err.server ? err.message : 'つながりません。電波を確かめてください'; } }
+      return;
+    }
+    if (!$('koji').value || !$('name').value) { $('login-msg').textContent = `${$('koji').value ? '担当者' : '工事名'}を選んでください`; return; }
+    openKoji($('koji').value, $('name').value);
+  });
   document.querySelector('nav').addEventListener('click', (e) => { const v = e.target.dataset.view; if (v && info) { view = v; store.set('view', v); render(); } });
   $('mode').addEventListener('click', (e) => { const m = e.target.dataset.mode; if (m) { mode = m; renderPaint(); } });
   const refilter = () => renderPaint();
@@ -386,9 +397,7 @@
   $('office').addEventListener('click', (e) => { if (e.target.id === 'csv') saveCsv(); });
   $('save').addEventListener('click', () => { if (mine().length) save(); else toast('未保存のものはありません'); });
   $('excel').addEventListener('click', saveExcel);
-  $('who').addEventListener('click', () => { if ($('login').hidden) { if ($('names').hidden) askName(); else if (me) setName(me); } });
-  $('name-list').addEventListener('click', (e) => setName(e.target.dataset.name));
-  $('names').addEventListener('submit', (e) => { e.preventDefault(); setName($('name-text').value.trim().replace(/\s+/g, ' ')); });
+  $('who').addEventListener('click', start);
 
   // 日付は、日が変わったら今日に直す
   let dateDay = '';
