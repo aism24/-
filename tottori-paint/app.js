@@ -3,16 +3,16 @@
   const $ = (id) => document.getElementById(id);
   const GAS = window.PAINT_GAS_URL;
   const FIELDS = ['key', 'setsu', 'block', 'date', 'part', 'plant', 'zu', 'mark', 'size', 'len', 'n', 'weight', 'kind', 'shape', 'made', 'excel'];
-  // 一覧に出せる列: [見出し, 幅, 右寄せ, 出荷リストの「リスト」シートの値が無いときの値]。出す列と順番は index.html の PAINT_COLUMNS。
+  // 一覧に出せる列: [見出し, 出荷リストの「リスト」シートの値が無いときの値, 寄せ(l=左 r=右、無ければ中央)]。出す列と順番は index.html の PAINT_COLUMNS。幅は中身に合わせて決まる。
   // 並び順は import.py の LIST と同じ。値は製品の後ろに付いてくる(p.cells。未塗装の製品だけ)
   const COLUMNS = {
-    plant: ['加工先', '60px', 0, (p) => p.plant], zu: ['図番', '1.4fr', 0, (p) => p.zu], mark: ['製品名', '1.9fr', 0, (p) => p.mark], size: ['ｻｲｽﾞ', '1.8fr', 0, (p) => p.size],
-    note1: ['備考①', '.8fr', 0, () => ''], note2: ['備考②', '1fr', 0, () => ''], len: ['製品長', '60px', 1, (p) => p.len], n: ['P', '26px', 1, (p) => p.n],
-    weight: ['重量', '60px', 1, (p) => p.weight], kind: ['塗装', '50px', 0, (p) => p.kind], shape: ['形状', '50px', 0, (p) => p.shape],
-    j1: ['J若番', '1fr', 0, () => ''], j2: ['J老番', '1fr', 0, () => ''], splf: ['SPLF', '.8fr', 0, () => ''],
+    plant: ['加工先', (p) => p.plant], zu: ['図番', (p) => p.zu], mark: ['製品名', (p) => p.mark, 'l'], size: ['ｻｲｽﾞ', (p) => p.size, 'l'],
+    note1: ['備考①', () => ''], note2: ['備考②', () => ''], len: ['製品長', (p) => p.len, 'r'], n: ['P', (p) => p.n],
+    weight: ['重量', (p) => p.weight, 'r'], kind: ['塗装', (p) => p.kind], shape: ['形状', (p) => p.shape],
+    j1: ['J若番', () => ''], j2: ['J老番', () => ''], splf: ['SPLF', () => ''],
   };
   const LIST = Object.assign(Object.create(null), Object.fromEntries(['plant', 'zu', 'mark', 'size', 'note1', 'note2', 'len', 'n', 'weight', 'kind', 'shape', 'j1', 'j2', 'splf'].map((k, i) => [k, i])));
-  const valueOf = (p, k) => { const v = p.cells ? p.cells[LIST[k]] : COLUMNS[k][3](p); return k === 'weight' && v && !isNaN(v) ? Number(v).toFixed(3) : v || ''; };
+  const valueOf = (p, k) => { const v = p.cells ? p.cells[LIST[k]] : COLUMNS[k][1](p); return k === 'weight' && v && !isNaN(v) ? Number(v).toFixed(3) : v || ''; };
   // 図面を開けるのは、実寸法師の入ったWindowsのパソコンだけ。iPad・携帯では普通の文字にする
   const PC = /Windows NT/.test(navigator.userAgent);
   const SHOW = window.PAINT_COLUMNS.filter((c) => COLUMNS[c]);
@@ -208,33 +208,33 @@
   }
   const uniq = (f) => [...new Set(products.map((p) => p[f]).filter(Boolean))];
 
-  const COLS = SHOW.map((k) => (/fr$/.test(COLUMNS[k][1]) ? `minmax(0,${COLUMNS[k][1]})` : COLUMNS[k][1])).join(' ');
-  function cells(make) {
-    const c = el('div', 'cells'); c.style.setProperty('--cols', COLS);
-    SHOW.forEach((k) => c.append(make(k))); return c;
-  }
+  // 製品の一覧。1製品=1つの tbody(1行目が製品、塗装済・未保存のときは2行目に内容)。携帯では style.css で段に分ける
   // button=false は、進捗確認の製品一覧(見るだけ)
-  function labels(button = true) {
-    const row = el('div', 'labels' + (button ? '' : ' plain'));
-    if (button) row.append(el('span'));
-    row.append(cells((k) => el('span', COLUMNS[k][2] ? 'num' : '', COLUMNS[k][0]))); return row;
+  function goods(ps, button = true) {
+    const box = el('div', 'scroll'), t = el('table', 'goods' + (button ? '' : ' plain')), head = el('thead'), tr = el('tr');
+    if (button) tr.append(el('th'));
+    SHOW.forEach((k) => tr.append(el('th', '', COLUMNS[k][0])));
+    head.append(tr); t.append(head); ps.forEach((p) => t.append(itemRow(p, button))); box.append(t); return box;
   }
-  function itemRow(p, button = true) {
-    const d = waiting[p.key], painted = state(p), row = el('div', 'item' + (button ? '' : ' plain') + (d ? ' draft' : painted ? ' done' : ''));
-    if (button) {
-      const word = painted ? '戻す' : '完了', b = el('button', 'do' + (painted ? ' back' : ''), (d ? '✓ ' : '') + word);
-      b.type = 'button'; b.dataset.key = p.key; b.setAttribute('aria-pressed', !!d); b.setAttribute('aria-label', `${p.mark} ${b.textContent}`); row.append(b);
-    }
-    const c = cells((k) => {
-      const v = valueOf(p, k), s = el('span', (k === 'mark' ? 'mark' : COLUMNS[k][2] ? 'num' : '') + (v ? '' : ' empty')); s.dataset.label = COLUMNS[k][0];
-      let box = s;
-      if (PC && p.link && v && (k === 'mark' || k === 'zu')) { box = el('a'); box.href = p.link; box.title = '実寸法師で開く'; s.append(box); }
-      box.append(k === 'mark' ? el('i', p.made ? 'made' : '', v) : v); return s;
-    });
+  function itemRow(p, button) {
+    const d = waiting[p.key], painted = state(p), row = el('tbody', 'item' + (d ? ' draft' : painted ? ' done' : '')), tr = el('tr');
     const saved = painted && ['塗装済 ' + (painted === '済' ? '' : dayText(painted)), whoOf(p), savedAt(p) && savedAt(p) + ' 保存'].filter(Boolean).join('　');
     const note = d ? (painted ? '未塗装に戻す(未保存)' : '完了(未保存)') : saved;
-    if (note) c.append(el('span', 'state', note));
-    row.append(c); return row;
+    if (button) {
+      const word = painted ? '戻す' : '完了', b = el('button', 'do' + (painted ? ' back' : ''), (d ? '✓ ' : '') + word), td = el('td', 'act');
+      b.type = 'button'; b.dataset.key = p.key; b.setAttribute('aria-pressed', !!d); b.setAttribute('aria-label', `${p.mark} ${b.textContent}`);
+      if (note) td.rowSpan = 2;
+      td.append(b); tr.append(td);
+    }
+    SHOW.forEach((k) => {
+      const v = valueOf(p, k), s = el('td', [COLUMNS[k][2], k === 'mark' && 'mark', !v && 'empty'].filter(Boolean).join(' ')); s.dataset.label = COLUMNS[k][0];
+      let box = s;
+      if (PC && p.link && v && (k === 'mark' || k === 'zu')) { box = el('a'); box.href = p.link; box.title = '実寸法師で開く'; s.append(box); }
+      box.append(k === 'mark' ? el('i', p.made ? 'made' : '', v) : v); tr.append(s);
+    });
+    row.append(tr);
+    if (note) { const x = el('tr'), td = el('td', 'state', note); td.colSpan = SHOW.length; x.append(td); row.append(x); }
+    return row;
   }
 
   function renderParts() {
@@ -282,7 +282,7 @@
         const all = el('button', '', full ? '全部とりけす' : '全部完了'); all.type = 'button'; all.dataset.all = key; head.append(all);
       }
       box.append(head);
-      if (open) { box.append(labels()); ps.forEach((p) => box.append(itemRow(p))); }
+      if (open) box.append(goods(ps));
       list.append(box);
     });
   }
@@ -344,8 +344,7 @@
       x.dataset.left = block; b.type = 'button'; b.setAttribute('aria-expanded', open); first.append(b);
       x.append(first, el('td', '', dayText(ps[0].date)), el('td', '', cell(ps))); t.append(x);
       if (!open) return;
-      const y = el('tr'), td = el('td', 'products'); td.colSpan = 3; td.append(labels(false));
-      ps.forEach((p) => td.append(itemRow(p, false))); y.append(td); t.append(y);
+      const y = el('tr'), td = el('td', 'products'); td.colSpan = 3; td.append(goods(ps, false)); y.append(td); t.append(y);
     });
     root.append(t);
   }
@@ -427,8 +426,7 @@
     if (done) return press(products.filter((p) => p.key === done.dataset.key), !waiting[done.dataset.key]);
     if (all) {
       const ps = groups.get(all.dataset.all).filter((p) => !state(p)), full = ps.every((p) => waiting[p.key]);
-      if (full || confirm(`${all.closest('.head').querySelector('b').textContent} の${ps.length}件を、全部「完了」にします。`)) press(ps, !full);
-      return;
+      return press(ps, !full);         // 確認は出さない(ユーザー指示)。「全部とりけす」で戻せる
     }
     if (!open) return;
     const b = open.dataset.block; if (!opened.delete(b)) opened.add(b);
