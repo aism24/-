@@ -1,4 +1,4 @@
-"""アプリの「Excel保存」を受け取り、塗装日と担当者氏名を入れた出荷リストを保存する。「Excel保存の受付.bat」から動かす。
+"""アプリの「Excel保存」を受け取り、塗装日と担当者氏名を入れた出荷リストを保存する。「Excel保存の受付.bat」から、window.py の画面で動かす。
 動かしている間は、10分ごとに新しい出荷リストと新しい工事を探して取り込む(import.py)。
 
 動かしている間、依頼を見に行く。最新の出荷リストを読み、アプリの記録を全部入れたものを、元と同じフォルダに
@@ -15,6 +15,7 @@ import os
 import shutil
 import sys
 import tempfile
+import threading
 import time
 
 from common import FACTORY, HERE, gas, newest_list, settings
@@ -23,10 +24,16 @@ from paint_excel import write_book
 WAIT = 30          # 依頼を見に行く間隔(秒)
 LOOK = 600         # 新しい出荷リストを探す間隔(秒)
 take = importlib.import_module('import').run
+STOP = threading.Event()        # 画面が閉じられる
+SAVING = threading.Event()      # Excelを書いている間だけ立つ
+
+
+def out(line):
+    print(line, flush=True)
 
 
 def say(text):
-    print(f'{dt.datetime.now():%m/%d %H:%M:%S}　{text}', flush=True)
+    out(f'{dt.datetime.now():%m/%d %H:%M:%S}　{text}')
 
 
 def save(conf, no):
@@ -63,13 +70,19 @@ def once(conf):
     for j in gas(conf['GASのURL'], {'action': 'excelJobs'})['jobs']:
         jobs[j['koji']].append(j['id'])
     for no, ids in jobs.items():
-        say(f'[{no}] Excel保存を始めます')
+        SAVING.set()
         try:
-            ok, (message, records) = True, save(conf, no)
-        except Exception as e:
-            ok, message, records = False, str(e), []
-        say(f'[{no}] ' + ('保存しました ' if ok else '【失敗】') + message)
-        gas(conf['GASのURL'], {'action': 'excelDone', 'ids': ids, 'ok': ok, 'message': message, 'records': records})
+            if STOP.is_set():       # 残りの依頼は、次に受付が開いたときに書く
+                return
+            say(f'[{no}] Excel保存を始めます')
+            try:
+                ok, (message, records) = True, save(conf, no)
+            except Exception as e:
+                ok, message, records = False, str(e), []
+            say(f'[{no}] ' + ('保存しました ' if ok else '【失敗】') + message)
+            gas(conf['GASのURL'], {'action': 'excelDone', 'ids': ids, 'ok': ok, 'message': message, 'records': records})
+        finally:
+            SAVING.clear()
 
 
 def look(conf, told):
@@ -114,7 +127,7 @@ def main():
         return
     say('Excel保存の受付を始めました。出荷リストも10分ごとに確かめます。この画面は閉じないでください')
     down, told, next_look = False, {}, 0
-    while True:
+    while not STOP.is_set():
         try:
             once(conf)
             if down:
@@ -126,7 +139,7 @@ def main():
             down = True
         if time.monotonic() >= next_look:
             told, next_look = look(conf, told), time.monotonic() + LOOK
-        time.sleep(WAIT)
+        STOP.wait(WAIT)
 
 
 if __name__ == '__main__':
