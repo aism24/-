@@ -1,4 +1,5 @@
 """アプリの「Excel保存」を受け取り、塗装日と担当者氏名を入れた出荷リストを保存する。「Excel保存の受付.bat」から動かす。
+動かしている間は、10分ごとに新しい出荷リストと新しい工事を探して取り込む(import.py)。
 
 動かしている間、依頼を見に行く。最新の出荷リストを読み、アプリの記録を全部入れたものを「保存先フォルダ」に同じ名前で書く。
 元の出荷リストは読むだけ。
@@ -7,6 +8,7 @@
 """
 import collections
 import datetime as dt
+import importlib
 import os
 import shutil
 import sys
@@ -17,6 +19,8 @@ from common import gas, newest_list, settings
 from paint_excel import write_book
 
 WAIT = 30          # 依頼を見に行く間隔(秒)
+LOOK = 600         # 新しい出荷リストを探す間隔(秒)
+take = importlib.import_module('import').run
 
 
 def say(text):
@@ -68,14 +72,26 @@ def once(conf):
         gas(conf['GASのURL'], {'action': 'excelDone', 'ids': ids, 'ok': ok, 'message': message, 'records': records})
 
 
+def look(conf, told):
+    """新しい出荷リストを取り込む。うまくいかなくても受付は止めず、次の回にやり直す。同じ知らせは繰り返さない"""
+    try:
+        failed = take(conf, say, quiet=True)
+    except Exception as e:
+        failed = {'取り込み': str(e)}
+    for no, why in failed.items():
+        if told.get(no) != why:
+            say(f'[{no}] 【失敗】{why}')
+    return failed
+
+
 def main():
     conf = settings()
     if not conf['GASのURL']:
         raise RuntimeError('設定.json の「GASのURL」を入れてください')
     if '--once' in sys.argv:
         return once(conf)
-    say('Excel保存の受付を始めました。この画面は閉じないでください')
-    down = False
+    say('Excel保存の受付を始めました。出荷リストも10分ごとに確かめます。この画面は閉じないでください')
+    down, told, next_look = False, {}, 0
     while True:
         try:
             once(conf)
@@ -86,6 +102,8 @@ def main():
             if not down:
                 say(f'つながりません。待っています: {e}')
             down = True
+        if time.monotonic() >= next_look:
+            told, next_look = look(conf, told), time.monotonic() + LOOK
         time.sleep(WAIT)
 
 

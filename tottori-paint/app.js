@@ -28,7 +28,7 @@
   }
   const ton = (list) => { const t = list.reduce((a, p) => a + (Number(p.weight) || 0), 0); return t.toFixed(t && t < 1 ? 2 : 1) + 't'; };
 
-  let kojis = store.get('kojis', []), koji = store.get('koji', '');
+  let kojis = store.get('kojis', []).filter((k) => k.ready), koji = store.get('koji', '');
   let view = store.get('view', 'paint'), part = null;     // part: null=まだ選んでいない、''=全部
   let info = null, products = [], marks = {};
   // 「完了」「戻す」を押して、まだデータ保存していないもの。端末に残るので、閉じても消えない
@@ -337,13 +337,13 @@
   function fillPick(no, name) {
     const k = $('koji'), n = $('name'); k.textContent = n.textContent = '';
     k.append(new Option('選んでください', '')); n.append(new Option('選んでください', ''));
-    kojis.forEach((x) => { const o = new Option(`${x.no} ${x.name}${x.ready ? '' : '(出荷リスト未取込)'}`, x.no); o.disabled = !x.ready; k.append(o); });
+    kojis.forEach((x) => k.append(new Option(`${x.no} ${x.name}`, x.no)));
     people.forEach((x) => n.append(new Option(x, x)));
-    k.value = kojis.some((x) => x.no === no && x.ready) ? no : ''; n.value = people.includes(name) ? name : '';
+    k.value = kojis.some((x) => x.no === no) ? no : ''; n.value = people.includes(name) ? name : '';
   }
   async function loadList() {
     const a = await call({ action: 'list' });
-    kojis = a.koji; people = a.people; store.set('kojis', kojis); store.set('people', people);
+    kojis = a.koji.filter((k) => k.ready); people = a.people; store.set('kojis', kojis); store.set('people', people);
   }
   function openKoji(no, name) {
     koji = no; me = name; store.set('koji', koji); store.set('me', me);
@@ -359,7 +359,7 @@
     entry(kojis.length ? '' : '読み込んでいます…');                                   // 覚えている一覧で先に出し、裏で最新にする
     try {
       await loadList();
-      $('login-msg').textContent = '';
+      $('login-msg').textContent = kojis.length ? '' : '選べる工事がありません。出荷リストを取り込んでください';
       if (!$('login').hidden) fillPick($('koji').value || koji, $('name').value || me);
       for (const no of [...want]) await save(no);
     } catch (e) {
