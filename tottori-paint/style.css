@@ -148,6 +148,57 @@ th:first-child,td:first-child,th.l,td.l{text-align:left}
  .goods .empty{display:none}
  .goods [data-label]::before{content:attr(data-label);display:block;font-size:11px;font-weight:400;color:#4d5b68}
 }
+/* 塗装工程進捗グラフ・工程表。グラフと工程表は1つの表なので、日付の列がそろう */
+.charting #login{display:none}
+#login #chart-open{background:#ffd9b0;border-color:#e39a4a;font-weight:700}
+#chart .back{min-width:120px;margin:0 0 10px;font-weight:700}
+.chart-tools{margin:0 0 10px}
+.chart-tools .on{background:#ffd84d;border-color:#d9ae00;font-weight:700}
+.chart-tools button:disabled{opacity:.45}
+.chart-note{color:#fff;font-weight:700}
+.chart-panel{background:#fff;border-radius:10px;padding:12px}
+.chart-head{display:flex;flex-wrap:wrap;gap:8px 20px;align-items:center;justify-content:space-between}
+.chart-head h2{font-size:18px;margin:0}
+.chart-cards{display:flex;flex-wrap:wrap;gap:8px}
+.chart-card{display:flex;gap:5px;align-items:baseline;padding:4px 12px;border:1px solid #b8c4cf;border-radius:8px;background:#f5f8fa;font-size:13px;white-space:nowrap}
+.chart-card b{font-size:19px}
+.chart-card i{width:13px;height:13px;border-radius:3px;align-self:center}
+.chart-scroll{overflow-x:auto;margin-top:10px}
+.chart-table{width:100%;table-layout:fixed;min-width:1240px;border-collapse:separate;border-spacing:0}
+.chart-table .c-part{width:96px}.chart-table .c-sum{width:58px}
+.chart-table th,.chart-table td{padding:4px 0;font-size:13px;text-align:center;border:0;border-right:1px solid #d5dde4;border-bottom:1px solid #d5dde4;background:#fff}
+.chart-table th{background:#dde6ed;font-weight:700}
+.chart-table .off{background:#f6dfe2}
+.chart-table th.off{background:#efc6cc}
+.chart-table .lead{position:sticky;left:0;z-index:2}
+.chart-table td.lead{font-weight:700}
+.chart-table .lead i{display:inline-block;width:11px;height:11px;border-radius:3px;margin-right:6px}
+.chart-table .sum{font-weight:700;border-right:0}
+.chart-table .total td{font-weight:700}
+.chart-table .total td:not(.off){background:#fff3b8}
+.chart-table .title td{padding:22px 0 6px;border-right:0;text-align:left;font-size:16px;font-weight:700}
+.chart-table .title span{position:sticky;left:4px}
+.chart-table .plot-row td{padding:26px 0 0;border-right:0;border-bottom:0;height:366px}
+.plot{position:relative;display:flex;height:340px}
+.plot .grid{position:absolute;left:0;right:0;border-top:1px solid #e1e6ea}
+.plot .grid:first-child{border-color:#7f8f9d}
+.plot .day{position:relative;flex:1 1 0;min-width:0;display:flex;align-items:flex-end;justify-content:center;gap:2px;padding:0 2px}
+.plot .day.off{background:#f6dfe299}
+.plot .bar{position:relative;flex:1 1 0;max-width:14px;border-radius:3px 3px 0 0}
+.plot .bar b{position:absolute;bottom:100%;left:50%;transform:translateX(-50%);font-size:11px;line-height:1.3;z-index:1;text-shadow:0 0 3px #fff,0 0 3px #fff}
+.plot .bar .long{writing-mode:vertical-rl;line-height:1;padding-bottom:2px}
+.plot .none{position:absolute;inset:40% 0 auto;margin:0;font-size:15px}
+.axis{position:relative;height:340px;font-size:11px;font-weight:400;color:#4d5b68}
+.axis span{position:absolute;right:6px;transform:translateY(50%);line-height:1}
+.axis em+span{transform:none;bottom:2px}
+.axis em{position:absolute;top:-24px;right:6px;font-style:normal;white-space:nowrap}
+.chart-table .at:not(.day){box-shadow:inset 0 0 0 99px rgba(37,125,224,.18)}
+.plot .day.at{background:rgba(37,125,224,.14)}
+.chart-tip{position:absolute;top:8px;z-index:3;padding:8px 12px;border:1px solid #b8c4cf;border-radius:8px;background:#fff;box-shadow:0 3px 10px rgba(0,0,0,.2);font-size:13px;line-height:1.6;text-align:left;white-space:nowrap;pointer-events:none}
+.chart-tip div{display:flex;align-items:center;gap:6px}
+.chart-tip i{width:11px;height:11px;border-radius:3px}
+.chart-panel .hint{margin:8px 0 0;font-size:13px}
+.chart-panel .hint span{display:inline-block}
 @media(max-width:1100px){
  header{grid-template-columns:1fr}
  #title,#saves{grid-column:1}

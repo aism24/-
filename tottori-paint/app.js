@@ -504,6 +504,23 @@
     a.download = `塗装_${koji}_${officeDay.replace(/\//g, '')}.csv`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
   }
 
+  // ---- 塗装工程進捗グラフ・工程表(全部の工事。描くのは chart.js)。最初の画面から開き、「戻る」で最初の画面へ帰る ----
+  let chart = store.get('chart', null), chartNote = '';       // chart: 前回の集計。先に出しておき、裏で新しくする
+  // 開いている間も最初の画面(#login)は残っていて、見た目だけ隠す(style.css の .charting)
+  function showChart(on) { $('chart').hidden = !on; document.body.classList.toggle('charting', on); window.scrollTo(0, 0); }
+  function renderChart() {
+    const root = $('chart'), back = el('button', 'back', '← 戻る'); back.type = 'button'; back.addEventListener('click', () => history.back());
+    if (chart) window.PaintChart.draw(root, chart, renderChart); else root.textContent = '';
+    if (chartNote) root.prepend(el('p', 'chart-note', chartNote));
+    root.prepend(back);
+  }
+  async function loadChart() {
+    chartNote = chart ? '最新の記録を読んでいます…' : '集計しています…'; renderChart();
+    try { const a = await call({ action: 'chart' }); chart = { koji: a.koji, days: a.days, calendar: a.calendar }; store.set('chart', chart); chartNote = ''; }
+    catch (e) { chartNote = !e.server ? '電波がないため、新しい集計を読めませんでした' : /不明なaction/.test(e.message) ? 'GASが古い版です。Code.gs を貼り替えてください' : e.message; }
+    if (!$('chart').hidden) renderChart();
+  }
+
   // ---- 画面 ----
   function render() {
     drawn = today(); waiting = {}; mine().forEach((q) => { waiting[q.key] = q; });
@@ -536,7 +553,7 @@
   }
   // ---- 担当者の編集(「情報」シートの「塗装担当者」「事務所担当者」)。「保存」を押すまでシートは変わらない ----
   let base = null;          // 編集を始めたときの一覧。null=編集していない
-  function editing(b) { base = b; $('edit').hidden = !b; $('pick-box').hidden = $('enter').hidden = !!b; }
+  function editing(b) { base = b; $('edit').hidden = !b; $('pick-box').hidden = $('enter').hidden = $('chart-open').hidden = !!b; }
   // 足せるのは、名簿(塗装=工場名簿、事務所=事務名簿)にあって、まだどちらの担当者にもなっていない人だけ(ユーザー指示)
   let roster = null, next = null;
   const bare = (n) => n.normalize('NFKC').replace(/\s/g, '');          // 空白や半角・全角の違いは同じ名前とみる
@@ -616,6 +633,9 @@
     if (!$('koji').value || !$('name').value) { $('login-msg').textContent = `${$('koji').value ? '担当者' : '工事名'}を選んでください`; return; }
     openKoji($('koji').value, $('name').value);
   });
+  // 端末の「戻る」でも最初の画面へ帰れるように、履歴を1つ足す
+  $('chart-open').addEventListener('click', () => { history.pushState({ chart: true }, ''); showChart(true); loadChart(); });
+  window.addEventListener('popstate', () => showChart(false));
   $('edit-open').addEventListener('click', openEdit);
   $('edit-cancel').addEventListener('click', () => { editing(null); $('login-msg').textContent = ''; });
   $('edit').addEventListener('click', (e) => {
