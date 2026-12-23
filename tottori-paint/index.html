@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>鳥取 塗装管理</title>
+<link rel="stylesheet" href="style.css?v=20261223a">
+</head>
+<body>
+<header>
+  <h1>鳥取 塗装管理</h1>
+  <select id="koji" aria-label="工事"></select>
+  <nav>
+    <button type="button" data-view="paint">塗装の記録</button>
+    <button type="button" data-view="office">事務所</button>
+  </nav>
+  <div id="sync"></div>
+</header>
+
+<form id="login" hidden>
+  <h2>合言葉を入れてください</h2>
+  <input id="pass" type="password" autocomplete="current-password" aria-label="合言葉">
+  <button type="submit" class="main">開く</button>
+  <p id="login-msg"></p>
+</form>
+
+<main id="paint" hidden>
+  <div class="tools">
+    <div class="seg" id="mode">
+      <button type="button" data-mode="todo">未塗装</button>
+      <button type="button" data-mode="done">塗装済</button>
+      <button type="button" data-mode="out">対象外</button>
+    </div>
+    <select id="f-setsu" aria-label="節"></select>
+    <select id="f-part" aria-label="部位"></select>
+    <label><input type="checkbox" id="f-made"> 加工済だけ</label>
+    <input id="f-text" type="search" placeholder="製品マーク・図番で探す" aria-label="製品マーク・図番で探す">
+  </div>
+  <p class="legend"><span><span class="made">部位</span> 黄色=加工済</span> <span>全=全面塗装</span> <span>天=天端残し</span> <span>※=詳細図参照</span> <span>メ=メッキ製品</span></p>
+  <div id="list"></div>
+</main>
+
+<main id="office" hidden></main>
+
+<div id="bar" hidden>
+  <div id="bar-sum"></div>
+  <button type="button" id="bar-clear">選択をやめる</button>
+  <label id="bar-date">塗装日 <input type="date" id="date"></label>
+  <button type="button" id="bar-out">対象外にする</button>
+  <button type="button" id="bar-undo">未塗装に戻す</button>
+  <button type="button" id="bar-ok" class="main"></button>
+</div>
+<div id="toast" role="status"></div>
+
+<script>
+// 管理用スプレッドシートのGAS(ウェブアプリ)のURL
+window.PAINT_GAS_URL = '';
+</script>
+<script src="app.js?v=20261223a"></script>
+<script src="to-launcher.js?v=20261019" data-target="header h1" data-mode="in"></script>
+</body>
+</html>
