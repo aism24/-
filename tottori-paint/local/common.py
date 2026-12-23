@@ -7,6 +7,7 @@ import urllib.request
 
 from paint_excel import nfkc
 
+FACTORY = '（工場記入版）'      # アプリが書いたExcelの名前に付ける。取り込みでは、これが付いたものを読まない
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 
@@ -27,7 +28,7 @@ def folders(root):
 
 def newest_list(root, places, no):
     """名前の先頭6桁の日付がいちばん新しい出荷リスト。保存日時は前後することがあるので、同じ日付のときだけ使う"""
-    found = []
+    found, factory = [], nfkc(FACTORY)
     for koji in os.scandir(root):
         name = nfkc(koji.name)
         if not koji.is_dir() or not re.match(re.escape(no) + r'(?![0-9A-Za-z])', name):
@@ -39,7 +40,7 @@ def newest_list(root, places, no):
                     continue
                 for e in os.scandir(folder):
                     m = re.match(r'(\d{6})(?!\d).*出荷リスト.*出来高更新\.xlsx$', nfkc(e.name))
-                    if m and e.is_file():
+                    if m and factory not in nfkc(e.name) and e.is_file():
                         try:
                             dt.datetime.strptime(m[1], '%y%m%d')
                         except ValueError:
