@@ -7,10 +7,10 @@
  *   見出し「工場名簿」「事務名簿」は、担当者に足せる人の一覧。塗装担当者は工場名簿、事務所担当者は事務名簿から選ぶ
  *   「製品名撮影」が使う「Geminiモデル名」(値は右隣)と、見出し「APIキー」の表(左隣が名前)。キーは画面へ返さない
  * 「記録」シート(ユーザーが作成。アプリの利用記録)
- *   工事を開くたびに1行足す。見出し「日時」「工場」「工事名」「シート名」の列を、見出しの名前で探す
+ *   工事を開くたびに1行足す(2行目がいちばん新しい)。見出し「日時」「工場」「工事名」「シート名」の列を、見出しの名前で探す
  * setup が作るシート(ほかのシートには触らない)
  *   取り込み       取り込んだ工事と、元にした出荷リストの名前・更新日時。アプリで選べるのは、ここにある工事だけ
- *   塗装記録       塗装の記録。足すだけで、書き換えも削除もしない(同じ製品は、いちばん下の行が今の状態)
+ *   塗装記録       塗装の記録。足すだけで、書き換えも削除もしない(2行目がいちばん新しい。同じ製品は、記録日時の新しい行が今の状態)
  *                  値: 2026/12/23=塗装した日 ／ 未=未塗装に戻した
  *                  Excel保存日時: 出荷リストに書けた時刻。入った製品は、アプリの一覧から消える
  *   Excel保存依頼  「Excel保存」の依頼。社内PCが受け取り、出荷リストに書いて結果を返す
@@ -23,7 +23,7 @@
  * 最初に1回 setup を実行する。
  * デプロイ: ウェブアプリ ／ 次のユーザーとして実行=自分 ／ アクセスできるユーザー=全員
  */
-const CODE_VERSION = '2026-12-24b';
+const CODE_VERSION = '2026-12-24c';
 const HEAD = {
   '取り込み': ['工事番号', '工事名', '出荷リスト', '取込日時', '版', '出荷リストの更新日時', 'リンクの印'],
   '塗装記録': ['記録日時', '工事番号', 'キー', '値', '担当者', '送信番号', 'Excel保存日時'],
@@ -156,7 +156,7 @@ function state_(koji, version) {
   const info = imported_()[koji], names = info_();
   if (!info) throw new Error('取り込まれていない工事です: ' + koji);
   const marks = {};
-  rows_('塗装記録').forEach(function (r) { if (r[1] === koji) marks[r[2]] = [r[3], r[4], r[0], r[6] || '', r[5]]; });
+  latest_(rows_('塗装記録'), koji, function (key, r) { marks[key] = [r[3], r[4], r[0], r[6] || '', r[5]]; });
   const jobs = rows_('Excel保存依頼').filter(function (r) { return r[1] === koji; }), job = jobs[jobs.length - 1];
   const result = { koji: info, marks: marks, people: names.people, offices: names.offices || [], excel: job ? { at: job[0], who: job[2], state: job[3], result: job[4] } : null };
   if (version !== info.version) {
@@ -199,7 +199,9 @@ function record_(koji, events) {
   });
   if (!imported_()[koji]) throw new Error('取り込まれていない工事です: ' + koji);
   const seen = {}, now = {}, rows = [], conflicts = [];
-  rows_('塗装記録').forEach(function (r) { seen[r[5]] = true; if (r[1] === koji) now[r[2]] = [r[3], r[4]]; });
+  const log = rows_('塗装記録');
+  log.forEach(function (r) { seen[r[5]] = true; });
+  latest_(log, koji, function (key, r) { now[key] = [r[3], r[4]]; });
   const at = time_();
   events.forEach(function (ev) {
     if (seen[ev.id]) return;
@@ -209,7 +211,7 @@ function record_(koji, events) {
     now[ev.key] = [ev.value, name];
     rows.push([at, koji, String(ev.key), ev.value, name, String(ev.id), '']);
   });
-  append_(sheet_('塗装記録'), rows);
+  addTop_(sheet_('塗装記録'), rows.reverse(), 1, true);
   return { added: rows.length, conflicts: conflicts };
 }
 
@@ -219,7 +221,7 @@ function opened_(koji) {
   if (!k) throw new Error('取り込まれていない工事です: ' + koji);
   const value = { '日時': time_(), '工場': '鳥取', '工事名': k.no + ' ' + k.name, 'シート名': k.file };
   const sh = sheet_('記録'), head = sh.getRange(1, 1, 1, sh.getLastColumn()).getDisplayValues()[0];
-  sh.appendRow(head.map(function (h) { return value[h.trim()] || ''; }));
+  addTop_(sh, [head.map(function (h) { return value[h.trim()] || ''; })], head.map(function (h) { return h.trim(); }).indexOf('日時') + 1);
   return {};
 }
 function time_() { return Utilities.formatDate(new Date(), 'Asia/Tokyo', 'yyyy/MM/dd HH:mm:ss'); }
@@ -271,6 +273,29 @@ function import_(body) {
   return { count: rows.length };
 }
 
+// 製品ごとに、記録日時のいちばん新しい行を渡す。同じ日時なら上の行(2行目がいちばん新しいため)
+function latest_(rows, koji, give) {
+  const at = {};
+  for (let i = rows.length - 1; i >= 0; i--) {
+    const r = rows[i];
+    if (r[1] === koji && !(at[r[2]] > r[0])) { at[r[2]] = r[0]; give(r[2], r); }
+  }
+}
+// 見出しのすぐ下(2行目から)に足す。前の版で下へ足した行が残っていたら、先に新しい順へ並べ直す。col は日時の列
+function addTop_(sh, rows, col, asText) {
+  if (!rows.length) return;
+  const n = sh.getLastRow() - 1, width = rows[0].length;
+  if (n > 1 && col) {
+    const t = sh.getRange(2, col, n, 1).getValues();
+    if (t[0][0] < t[n - 1][0]) sh.getRange(2, 1, n, sh.getLastColumn()).sort({ column: col, ascending: false });
+  }
+  sh.insertRowsAfter(1, rows.length);
+  const to = sh.getRange(2, 1, rows.length, width);
+  // 見出しの書式(太字・色)が付かないように、下の行の書式を写す
+  if (sh.getMaxRows() > rows.length + 1) sh.getRange(rows.length + 2, 1, 1, width).copyTo(to, { formatOnly: true });
+  if (asText) to.setNumberFormat('@');
+  to.setValues(rows);
+}
 function append_(sh, rows) {
   if (!rows.length) return;
   const start = sh.getLastRow() + 1, need = start + rows.length - 1;
