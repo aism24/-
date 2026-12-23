@@ -1,7 +1,7 @@
 """アプリの「Excel保存」を受け取り、塗装日と担当者氏名を入れた出荷リストを保存する。「Excel保存の受付.bat」から動かす。
 動かしている間は、10分ごとに新しい出荷リストと新しい工事を探して取り込む(import.py)。
 
-動かしている間、依頼を見に行く。最新の出荷リストを読み、アプリの記録を全部入れたものを「保存先フォルダ」に
+動かしている間、依頼を見に行く。最新の出荷リストを読み、アプリの記録を全部入れたものを、元と同じフォルダに
 「元の名前（工場記入版）日時.xlsx」で書く。毎回べつのファイルになる。元の出荷リストは読むだけ。
 設定.json の「ファイル名の頭」に文字を入れると、名前の頭に付く(デモのとき)。
   python write.py          閉じるまで受け付ける
@@ -35,25 +35,23 @@ def save(conf, no):
     newest = newest_list(conf['進行中工事フォルダ'], conf['出荷リストの場所'], no)
     if not newest:
         raise RuntimeError('出荷リストが見つかりません')
-    path, folder = newest[3], conf['保存先フォルダ']
+    path = newest[3]
     stem = os.path.splitext(os.path.basename(path))[0]
     name = f"{conf.get('ファイル名の頭', '')}{stem}{FACTORY}{dt.datetime.now():%Y%m%d_%H%M%S}.xlsx"
-    target = os.path.join(folder, name)
-    if os.path.normcase(os.path.realpath(folder)) == os.path.normcase(os.path.realpath(os.path.dirname(path))):
-        raise RuntimeError('保存先が元の出荷リストと同じフォルダです。設定.json を確かめてください')
-    if not os.path.isdir(folder):
-        raise RuntimeError('保存先フォルダがありません')
+    target = os.path.join(os.path.dirname(path), name)
+    if os.path.exists(target):          # 今あるファイルには、何があっても上書きしない
+        raise RuntimeError(f'同じ名前のファイルがもうあります: {name}')
     with tempfile.TemporaryDirectory() as tmp:
         src, dst, part = os.path.join(tmp, 'a.xlsx'), os.path.join(tmp, 'b.xlsx'), target + '.保存中'
         shutil.copyfile(path, src)
         _, notes, gone = write_book(src, dst, changes, state['people'])
         try:
             shutil.copyfile(dst, part)
-            os.replace(part, target)
+            os.rename(part, target)
         except PermissionError:
             if os.path.exists(part):
                 os.remove(part)
-            raise RuntimeError('保存先フォルダに書き込めません')
+            raise RuntimeError('元の出荷リストのフォルダに書き込めません')
     warn = [n for n in notes if n.startswith(('計算式', '記録はある', '担当者氏名'))]
     # 書けなかった製品(出荷リストに無いもの)は、保存済みにしない
     records = [v[4] for k, v in state['marks'].items() if len(v) > 4 and k not in gone]
