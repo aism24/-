@@ -22,6 +22,7 @@ nfkc = lambda s: unicodedata.normalize('NFKC', '' if s is None else str(s)).stri
 # 画面の一覧に出す列。「リスト」シートの見出し(NFKC)
 LIST = ['加工先', '図番', '製品名', 'サイズ', '備考1', '備考2', '製品長', 'P', '重量', '塗装', '形状', 'J若番', 'J老番', 'SPLF']
 is_list = lambda name: name.startswith('リスト【') and '原紙' not in name
+OTHER = re.compile(r'ﾃﾞｰﾀ|建方|鋼材単重|SPL|Sheet\d*|.*原紙.*')       # 仕分けシートではないと分かっているシート
 
 
 def text(v):
@@ -100,6 +101,9 @@ def read_book(path):
         if not products:
             raise RuntimeError(f'「{DATA}」シートに製品がありません')
 
+        skipped = [n for n in wb.sheetnames if not is_list(n) and not OTHER.fullmatch(n)]
+        if skipped:
+            notes.append(f'名前が「リスト【」で始まらないため、読んでいないシート {len(skipped)}件: {some(skipped)}')
         unsure, clash = [], {}
         for name in filter(is_list, wb.sheetnames):
             rows = sheet(name)

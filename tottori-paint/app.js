@@ -20,9 +20,12 @@
     get(k, d) { try { const v = localStorage.getItem('tottori-paint:' + k); return v === null ? d : JSON.parse(v); } catch (e) { return d; } },
     set(k, v) {
       const put = () => localStorage.setItem('tottori-paint:' + k, JSON.stringify(v));
-      try { put(); return true; } catch (e) { if (k.startsWith('data:')) return false; }
-      // いっぱいのときは、取り直せる製品の控えを消して、記録のほうを残す
-      try { Object.keys(localStorage).filter((x) => x.startsWith('tottori-paint:data:')).forEach((x) => localStorage.removeItem(x)); put(); return true; } catch (e) { return false; }
+      try { put(); return true; } catch (e) { /* いっぱい */ }
+      // いっぱいのときは、取り直せる製品の控えを、入るまで1工事ずつ消す。製品の控えを残すときは、自分の前の控えは消さない
+      let old = [];
+      try { old = Object.keys(localStorage).filter((x) => x.startsWith('tottori-paint:data:') && x !== 'tottori-paint:' + k); } catch (e) { return false; }
+      for (const x of old) { localStorage.removeItem(x); try { put(); return true; } catch (e) { /* まだ入らない */ } }
+      return false;
     },
   };
   const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
@@ -37,7 +40,7 @@
   }
   const ton = (list) => { const t = list.reduce((a, p) => a + (Number(p.weight) || 0), 0); return t.toFixed(t && t < 1 ? 2 : 1) + 't'; };
 
-  let kojis = store.get('kojis', []).filter((k) => k.ready), koji = store.get('koji', '');
+  let kojis = store.get('kojis', []), koji = store.get('koji', '');
   let view = store.get('view', 'paint'), part = null;     // part: null=まだ選んでいない、''=全部
   let info = null, raw = [], products = [], marks = {};       // raw: GASから来たままの製品
   function setProducts(rows) {
@@ -102,12 +105,16 @@
   function saveCache(no) { store.set('data:' + no, { info, raw, marks }); }
   const markOf = (key) => (key in marks ? marks[key][0] : '');
 
+  // 画面に出ている中身の印。1分ごとの更新で、変わりがなければ作り直しも端末への保存もしない
+  let drawn = '';
+  const sign = () => JSON.stringify([koji, info, marks, excel, people, offices]);
   async function refresh() {
     const no = koji, started = epoch;
     if (!no) return;
     try {
       const a = await call({ action: 'state', koji: no, version: products.length && info ? info.version : '' });
       if (no !== koji || started !== epoch) return;       // 待つ間に保存や工事の切り替えがあった返事は古いので使わない
+      const before = sign();
       info = a.koji; marks = a.marks; excel = a.excel; setNames(a);
       if (a.products) setProducts(a.products);
       offline = false; problem = '';
@@ -115,6 +122,7 @@
       // ほかの人が先に保存した製品は、自分の未保存から外す
       const lost = mine().filter((q) => markOf(q.key) !== q.base && marks[q.key] && marks[q.key][1] !== q.name);
       if (lost.length) drop(lost, lost.map((q) => ({ key: q.key, value: marks[q.key][0], name: marks[q.key][1] })));
+      if (!a.products && !lost.length && before === sign() && drawn === today()) return showSync();      // 日付が変わると「急ぎ」が変わるので作り直す
       saveCache(no); render();
     } catch (e) { failed(e); }
   }
@@ -469,7 +477,7 @@
 
   // ---- 画面 ----
   function render() {
-    waiting = {}; mine().forEach((q) => { waiting[q.key] = q; });
+    drawn = today(); waiting = {}; mine().forEach((q) => { waiting[q.key] = q; });
     if (!$('login').hidden) return;
     $('paint').hidden = view !== 'paint'; $('office').hidden = view !== 'office';
     document.querySelectorAll('nav button').forEach((b) => b.classList.toggle('on', b.dataset.view === view));
@@ -546,7 +554,7 @@
   }
   async function loadList(withRoster) {
     const a = await call({ action: 'list', roster: withRoster });
-    kojis = a.koji.filter((k) => k.ready); store.set('kojis', kojis); setNames(a);
+    kojis = a.koji; store.set('kojis', kojis); setNames(a);
     return a;
   }
   function openKoji(no, name) {
@@ -588,7 +596,8 @@
   document.querySelector('nav').addEventListener('click', (e) => { const v = e.target.dataset.view; if (v && info) { view = v; store.set('view', v); render(); } });
   const refilter = () => renderPaint();
   $('parts').addEventListener('click', (e) => { const v = e.target.dataset.part; if (v !== undefined) { part = v; pick = null; $('f-text').value = ''; refilter(); } });
-  $('f-text').addEventListener('input', () => { pick = null; refilter(); });
+  let typing;            // 1文字ごとに一覧を作り直すと重いので、入力が0.2秒止まってから
+  $('f-text').addEventListener('input', () => { pick = null; clearTimeout(typing); typing = setTimeout(refilter, 200); });
   $('shot').addEventListener('click', shot);
   $('shot-file').addEventListener('change', (e) => { if (e.target.files[0]) readShot(e.target.files[0]); });
   $('shot-close').addEventListener('click', () => $('shot-box').close());
