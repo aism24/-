@@ -15,14 +15,14 @@ def settings():
         return json.load(f)
 
 
-def sources(conf):
-    """「情報」シートの工事一覧と、鳥取サーバーの進行中工事フォルダ"""
-    if not conf['GASのURL']:
-        raise RuntimeError('設定.json の「GASのURL」を入れてください')
-    root = conf['進行中工事フォルダ']
-    if not os.path.isdir(root):
-        raise RuntimeError(f'鳥取サーバーにつながりません: {root}')
-    return gas(conf['GASのURL'], {'action': 'list'})['koji'], root
+def folders(root):
+    """進行中工事フォルダにある工事 {工事番号: フォルダ名から番号を除いた名前}"""
+    found = {}
+    for e in os.scandir(root):
+        m = re.match(r'\d{2}-\d{2,3}[A-Z]?(?![0-9A-Za-z])', nfkc(e.name))
+        if m and e.is_dir():
+            found.setdefault(m[0], e.name[len(m[0]):].strip())
+    return found
 
 
 def newest_list(root, places, no):

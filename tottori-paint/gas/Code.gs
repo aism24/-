@@ -6,7 +6,7 @@
  * 「記録」シート(ユーザーが作成。アプリの利用記録)
  *   工事を開くたびに1行足す。見出し「日時」「工場」「工事名」「シート名」の列を、見出しの名前で探す
  * setup が作るシート(ほかのシートには触らない)
- *   取り込み       取り込んだ工事と、元にした出荷リストの名前
+ *   取り込み       取り込んだ工事と、元にした出荷リストの名前・更新日時。アプリで選べるのは、ここにある工事だけ
  *   塗装記録       塗装の記録。足すだけで、書き換えも削除もしない(同じ製品は、いちばん下の行が今の状態)
  *                  値: 2026/12/23=塗装した日 ／ 未=未塗装に戻した
  *                  Excel保存日時: 出荷リストに書けた時刻。入った製品は、アプリの一覧から消える
@@ -18,9 +18,9 @@
  * 最初に1回 setup を実行する。
  * デプロイ: ウェブアプリ ／ 次のユーザーとして実行=自分 ／ アクセスできるユーザー=全員
  */
-const CODE_VERSION = '2026-12-23f';
+const CODE_VERSION = '2026-12-23g';
 const HEAD = {
-  '取り込み': ['工事番号', '工事名', '出荷リスト', '取込日時', '版'],
+  '取り込み': ['工事番号', '工事名', '出荷リスト', '取込日時', '版', '出荷リストの更新日時'],
   '塗装記録': ['記録日時', '工事番号', 'キー', '値', '担当者', '送信番号', 'Excel保存日時'],
   'Excel保存依頼': ['依頼日時', '工事番号', '担当者', '状態', '結果', '依頼番号'],
 };
@@ -98,12 +98,25 @@ function info_() {
 }
 function imported_() {
   const map = {};
-  rows_('取り込み').forEach(function (r) { if (r[0]) map[r[0]] = { no: r[0], name: r[1], file: r[2], imported: r[3], version: r[4] }; });
+  rows_('取り込み').forEach(function (r) { if (r[0]) map[r[0]] = { no: r[0], name: r[1], file: r[2], imported: r[3], version: r[4], updated: r[5] || '' }; });
   return map;
 }
 function list_() {
   const info = info_(), done = imported_();
-  return { koji: info.koji.map(function (k) { return { no: k.no, name: k.name, ready: !!done[k.no] }; }), people: info.people };
+  const koji = Object.keys(done).sort().reverse().map(function (no) {
+    return { no: no, name: nameOf_(info, no) || done[no].name, ready: true, file: done[no].file, updated: done[no].updated };
+  });
+  // known は「情報」シートにある工事番号。社内PCが、取り込む工事を決めるのに使う
+  return { koji: koji, people: info.people, known: info.koji.map(function (k) { return k.no; }) };
+}
+function nameOf_(info, no) {
+  const hit = info.koji.filter(function (k) { return k.no === no; })[0];
+  return hit ? hit.name : '';
+}
+// あとから増やした右端の列に、見出しが無ければ入れる
+function lastHead_(name) {
+  const head = HEAD[name], cell = sheet_(name).getRange(1, head.length);
+  if (!cell.getDisplayValues()[0][0]) cell.setValues([[head[head.length - 1]]]).setFontWeight('bold').setBackground('#d9e1f2');
 }
 
 // 製品は、画面が持っている版と違うときだけ返す。記録は、製品ごとに今の状態だけを返す
@@ -174,7 +187,7 @@ function excelDone_(body) {
 // Excelに書いた記録(送信番号)に、Excel保存日時を入れる
 function stampExcel_(ids) {
   const sh = sheet_('塗装記録'), col = HEAD['塗装記録'].length, rows = rows_('塗装記録'), hit = {}, at = time_();
-  if (!sh.getRange(1, col).getDisplayValues()[0][0]) sh.getRange(1, col).setValues([['Excel保存日時']]).setFontWeight('bold').setBackground('#d9e1f2');
+  lastHead_('塗装記録');
   if (!rows.length) return;
   ids.forEach(function (id) { hit[id] = true; });
   sh.getRange(2, col, rows.length, 1).setNumberFormat('@').setValues(rows.map(function (r) { return [r[col - 1] || (hit[r[5]] ? at : '')]; }));
@@ -191,7 +204,8 @@ function import_(body) {
   sh.getRange(2, 1, rows.length, width).setNumberFormat('@').setValues(rows.map(function (p) { return p.map(String); }));
   if (before > rows.length) sh.getRange(rows.length + 2, 1, before - rows.length, width).clearContent();
 
-  const row = [koji, String(body.name || ''), String(body.file || ''), time_(), Utilities.getUuid()];
+  lastHead_('取り込み');
+  const row = [koji, nameOf_(info_(), koji) || String(body.name || ''), String(body.file || ''), time_(), Utilities.getUuid(), String(body.updated || '')];
   const list = sheet_('取り込み'), at = rows_('取り込み').findIndex(function (r) { return r[0] === koji; });
   if (at < 0) append_(list, [row]);
   else list.getRange(at + 2, 1, 1, row.length).setNumberFormat('@').setValues([row]);

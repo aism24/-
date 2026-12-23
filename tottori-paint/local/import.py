@@ -1,59 +1,60 @@
-"""サーバーの最新の出荷リストを、「情報」シートにある工事の分だけ読み、塗装管理アプリへ取り込む。「出荷リスト取り込み.bat」から動かす。
+"""鳥取サーバーの出荷リストを読み、塗装管理アプリへ取り込む。「出荷リスト取り込み.bat」と、write.py(10分ごと)から動かす。
 
+取り込む工事: 「情報」シートにある工事と、サーバーに新しくできた工事(出荷リストの日付が NEW_DAYS 日以内のもの)。
+前に取り込んだ出荷リストの名前と更新日時は「取り込み」シートにあり、どちらも同じなら読まない。
 サーバーの出荷リストは読むだけ(手元に写してから開く。書き込み・削除はしない)。
-  python import.py            前に取り込んだときから変わった工事だけ取り込む
+  python import.py            新しくなった工事だけ取り込む
   python import.py --all      変わっていなくても取り込む
   python import.py 26-16      その工事だけ
   python import.py --check    読み取った件数を出すだけで、取り込まない
 """
 import collections
 import datetime as dt
-import json
 import os
 import shutil
 import sys
 import tempfile
 
-from common import HERE, gas, newest_list, settings, sources
+from common import HERE, folders, gas, newest_list, settings
 from paint_excel import read_book
 
-STATE = os.path.join(HERE, '取り込んだ記録.json')
-LOG = os.path.join(HERE, '結果.txt')
+NOTES = os.path.join(HERE, '取り込み結果')      # 工事ごとに、読み取った件数と気になった点を残す
+NEW_DAYS = 60
 FIELDS = 'key setsu block date part plant zu mark size len n weight kind shape made paint'.split()
-lines = []
 
 
-def say(text=''):
-    print(text, flush=True)
-    lines.append(text)
-
-
-def main():
-    check, everything = '--check' in sys.argv, '--all' in sys.argv
-    say(f'出荷リストの取り込み　{dt.datetime.now():%Y/%m/%d %H:%M}')
-    conf = settings()
-    kojis, root = sources(conf)
-    only = [a for a in sys.argv[1:] if not a.startswith('--')]
-    state = {}
-    if os.path.exists(STATE):
-        with open(STATE, encoding='utf-8') as f:
-            state = json.load(f)
-    failed = False
-    for koji in kojis:
-        no = koji['no']
+def run(conf, say, only=(), everything=False, check=False, quiet=False):
+    """取り込んで、うまくいかなかった工事 {工事番号: 理由} を返す。quiet=True は、変わりのない工事を書き出さない"""
+    if not conf['GASのURL']:
+        raise RuntimeError('設定.json の「GASのURL」を入れてください')
+    root = conf['進行中工事フォルダ']
+    if not os.path.isdir(root):
+        raise RuntimeError(f'鳥取サーバーにつながりません: {root}')
+    answer = gas(conf['GASのURL'], {'action': 'list'})
+    if 'known' not in answer:
+        raise RuntimeError('GASのコードが古いままです。新しい Code.gs を貼り付けて、新バージョンでデプロイしてください')
+    known, have = set(answer['known']), {k['no']: k for k in answer['koji']}
+    since = f'{dt.date.today() - dt.timedelta(NEW_DAYS):%y%m%d}'
+    failed = {}
+    for no, folder in sorted(folders(root).items(), reverse=True):
         if only and no not in only:
             continue
-        say(f"[{no}] {koji['name']}")
+        name = have.get(no, {}).get('name') or folder
         try:
             newest = newest_list(root, conf['出荷リストの場所'], no)
             if not newest:
-                say('    出荷リストなし')
+                if not quiet:
+                    say(f'[{no}] {name}　出荷リストなし')
                 continue
-            day, mtime, size, path = newest
-            name, stamp = os.path.basename(path), [os.path.basename(path), mtime, size]
-            say(f'    {name}　(保存 {dt.datetime.fromtimestamp(mtime):%Y/%m/%d %H:%M})')
-            if state.get(no) == stamp and not everything and not check:
-                say('    変わりなし')
+            day, mtime, _, path = newest
+            file, updated = os.path.basename(path), f'{dt.datetime.fromtimestamp(mtime):%Y/%m/%d %H:%M:%S}'
+            if no not in known and no not in have and day < since and not only:
+                if not quiet:
+                    say(f'[{no}] {name}　「情報」シートに無く、出荷リストも古いので取り込みません({file})')
+                continue
+            if (have.get(no, {}).get('file'), have.get(no, {}).get('updated')) == (file, updated) and not everything and not check:
+                if not quiet:
+                    say(f'[{no}] {name}　変わりなし({file})')
                 continue
             with tempfile.TemporaryDirectory() as tmp:
                 copy = os.path.join(tmp, 'list.xlsx')
@@ -61,20 +62,28 @@ def main():
                 found, notes = read_book(copy)
             products = [[p[f] for f in FIELDS] for p in found]
             painted = collections.Counter('塗装済' if p[15] not in ('', '×') else '対象外' if p[15] else '未塗装' for p in products)
-            say(f"    製品{len(products)}件(塗装済{painted['塗装済']}・対象外{painted['対象外']}・未塗装{painted['未塗装']})")
-            for n in notes:
-                say(f'    ※ {n}')
-            if check:
-                continue
-            gas(conf['GASのURL'], {'action': 'import', 'koji': no, 'name': koji['name'], 'file': name, 'products': products})
-            state[no] = stamp
-            with open(STATE, 'w', encoding='utf-8') as f:
-                json.dump(state, f, ensure_ascii=False, indent=1)
-            say('    取り込みました')
+            text = [f'[{no}] {name}', f'    {file}　(更新 {updated})',
+                    f"    製品{len(products)}件(塗装済{painted['塗装済']}・対象外{painted['対象外']}・未塗装{painted['未塗装']})"]
+            notes = [f'    ※ {n}' for n in notes]
+            if not check:
+                gas(conf['GASのURL'], {'action': 'import', 'koji': no, 'name': name, 'file': file, 'updated': updated, 'products': products})
+                text.append('    取り込みました' + ('' if no in have else '(新しい工事)'))
+                os.makedirs(NOTES, exist_ok=True)
+                with open(os.path.join(NOTES, no + '.txt'), 'w', encoding='utf-8-sig') as f:
+                    f.write('\n'.join([f'{dt.datetime.now():%Y/%m/%d %H:%M}'] + text + notes) + '\n')
+            for t in text + ([] if quiet else notes):
+                say(t)
         except Exception as e:
-            failed = True
-            say(f'    【失敗】{e}')
-    return 1 if failed else 0
+            failed[no] = str(e)
+            if not quiet:
+                say(f'[{no}] {name}　【失敗】{e}')
+    return failed
+
+
+def main():
+    print(f'出荷リストの取り込み　{dt.datetime.now():%Y/%m/%d %H:%M}', flush=True)
+    only = [a for a in sys.argv[1:] if not a.startswith('--')]
+    return 1 if run(settings(), lambda t: print(t, flush=True), only, '--all' in sys.argv, '--check' in sys.argv) else 0
 
 
 if __name__ == '__main__':
@@ -82,11 +91,6 @@ if __name__ == '__main__':
     try:
         code = main()
     except Exception as e:
-        say(f'【失敗】{e}')
+        print(f'【失敗】{e}')
         code = 1
-    try:
-        with open(LOG, 'w', encoding='utf-8-sig') as out:
-            out.write('\n'.join(lines) + '\n')
-    except OSError:
-        pass
     sys.exit(code)
