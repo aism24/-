@@ -82,18 +82,33 @@ th:first-child,td:first-child,th.l,td.l{text-align:left}
 .hint{margin:0 0 6px;font-size:14px;color:#4d5b68}
 .row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:8px}
 .note{background:#fff6d6;border:1px solid #e3c65a;border-radius:8px;padding:8px 12px;margin:8px 0;line-height:1.7}
+/* 製品の一覧は、行と列を罫線で区切る(2026-12-23 ユーザー指示) */
+.item,.labels{--rule:#aab7c3;gap:0;padding:0;align-items:stretch;border-top:1px solid var(--rule)}
+.item .do{align-self:center;margin:6px 8px}
+.cells{gap:0;align-items:stretch}
+.cells>span{display:grid;align-content:center;justify-items:start;padding:5px 6px;border-left:1px solid var(--rule);min-width:0}
+.cells>.num{justify-items:end}
+.cells>.state{border-top:1px solid var(--rule)}
+.plain .cells>span:first-child,.plain .cells>.state{border-left:0}
 /* iPad・携帯: 1製品を何段かに分け、マスごとに見出しを付ける */
 @media(max-width:1279px){
  .labels{display:none}
- .cells{grid-template-columns:repeat(7,minmax(0,1fr));gap:6px 10px;align-items:start;font-size:15px}
+ .cells{grid-template-columns:repeat(7,minmax(0,1fr));font-size:15px}
+ .cells>span{align-content:start;border-bottom:1px solid var(--rule);margin-bottom:-1px}
+ .item{border-top-width:2px;border-top-color:#7f8f9d}
  .cells [data-label]::before{content:attr(data-label);display:block;font-size:11px;font-weight:400;color:#4d5b68}
- .cells .num{text-align:left}
+ .cells>.num{text-align:left;justify-items:start}
 }
 @media(max-width:820px){
  .item{grid-template-columns:84px minmax(0,1fr)}
- .item .do{padding:6px}
+ .item .do{padding:6px 2px;margin:6px 5px;white-space:nowrap}
+ .cells{grid-template-columns:repeat(5,minmax(0,1fr));font-size:14px}
+}
+@media(max-width:700px){
  .cells{grid-template-columns:repeat(3,minmax(0,1fr))}
  .cells .mark{grid-column:1/-1;grid-row:1}
+ .cells [data-label="ｻｲｽﾞ"]{grid-column:span 2}
+ .cells{grid-auto-flow:dense}
  .cells .empty{display:none}
 }
 @media(max-width:1100px){

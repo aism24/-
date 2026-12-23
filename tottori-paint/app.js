@@ -6,9 +6,9 @@
   // 一覧に出せる列: [見出し, 幅, 右寄せ, 出荷リストの「リスト」シートの値が無いときの値]。出す列と順番は index.html の PAINT_COLUMNS。
   // 並び順は import.py の LIST と同じ。値は製品の後ろに付いてくる(p.cells。未塗装の製品だけ)
   const COLUMNS = {
-    plant: ['加工先', '52px', 0, (p) => p.plant], zu: ['図番', '1.4fr', 0, (p) => p.zu], mark: ['製品名', '1.9fr', 0, (p) => p.mark], size: ['ｻｲｽﾞ', '1.8fr', 0, (p) => p.size],
-    note1: ['備考①', '.8fr', 0, () => ''], note2: ['備考②', '1fr', 0, () => ''], len: ['製品長', '54px', 1, (p) => p.len], n: ['P', '22px', 1, (p) => p.n],
-    weight: ['重量', '54px', 1, (p) => p.weight], kind: ['塗装', '50px', 0, (p) => p.kind], shape: ['形状', '50px', 0, (p) => p.shape],
+    plant: ['加工先', '60px', 0, (p) => p.plant], zu: ['図番', '1.4fr', 0, (p) => p.zu], mark: ['製品名', '1.9fr', 0, (p) => p.mark], size: ['ｻｲｽﾞ', '1.8fr', 0, (p) => p.size],
+    note1: ['備考①', '.8fr', 0, () => ''], note2: ['備考②', '1fr', 0, () => ''], len: ['製品長', '60px', 1, (p) => p.len], n: ['P', '26px', 1, (p) => p.n],
+    weight: ['重量', '60px', 1, (p) => p.weight], kind: ['塗装', '50px', 0, (p) => p.kind], shape: ['形状', '50px', 0, (p) => p.shape],
     j1: ['J若番', '1fr', 0, () => ''], j2: ['J老番', '1fr', 0, () => ''], splf: ['SPLF', '.8fr', 0, () => ''],
   };
   const LIST = Object.assign(Object.create(null), Object.fromEntries(['plant', 'zu', 'mark', 'size', 'note1', 'note2', 'len', 'n', 'weight', 'kind', 'shape', 'j1', 'j2', 'splf'].map((k, i) => [k, i])));
