@@ -41,7 +41,7 @@
   const ton = (list) => { const t = list.reduce((a, p) => a + (Number(p.weight) || 0), 0); return t.toFixed(t && t < 1 ? 2 : 1) + 't'; };
 
   let kojis = store.get('kojis', []), koji = store.get('koji', '');
-  let view = store.get('view', 'paint'), part = null;     // part: null=まだ選んでいない、''=全部
+  let view = store.get('view', 'paint'), part = '';     // part: ''=全部(開いたときはいつも全部。ユーザー指示)
   let info = null, raw = [], products = [], marks = {};       // raw: GASから来たままの製品
   function setProducts(rows) {
     raw = rows;
@@ -204,8 +204,8 @@
 
   // ---- 塗装の記録 ----
   const byDate = (a, b) => (a.date || '9999').localeCompare(b.date || '9999') || a.block.localeCompare(b.block, 'ja');
-  // 先に塗るものを3つに分け、部位のボタンに関係なく一番上に出す。下の一覧と件数には入れない(2026-12-24 ユーザー指示)
-  //  late=建方日が今日以前 / near=明日・明後日 / next=その先の、未塗装が残っている建方日を3日分(暦の3日ではない)
+  // 先に塗るものを3つに分け、一番上に出す。下の一覧には入れない(2026-12-24 ユーザー指示)
+  //  late=建方日が今日以前 / near=明日・明後日 / next=その先の、未塗装が残っている建方日。今日から10日以内のものを3日分まで、10日以内に無ければいちばん近い1日分だけ
   // 全部塗り終わって、Excel保存を待つだけのまとまりは、下の一覧に出す
   // 「10月中旬」のような文字の建方日は、過ぎたかどうかが分からないので急ぎにしない
   const isDay = (s) => /^\d{4}\/\d\d\/\d\d$/.test(s);
@@ -214,7 +214,8 @@
   let nextDays = [], zoneKeys = new Set();
   function setZones() {
     const todo = products.filter((p) => group(p) === 'todo' && isDay(p.date)), near = dayAfter(2);
-    nextDays = [...new Set(todo.map((p) => p.date))].filter((d) => d > near).sort().slice(0, 3);
+    const days = [...new Set(todo.map((p) => p.date))].filter((d) => d > near).sort(), end = dayAfter(10), close = days.filter((d) => d <= end);
+    nextDays = close.length ? close.slice(0, 3) : days.slice(0, 1);
     const last = nextDays[nextDays.length - 1] || near;
     zoneKeys = new Set(todo.filter((p) => p.date <= last).map(zoneKey));
   }
@@ -222,14 +223,14 @@
   const ZONES = {
     late: () => ['期限が過ぎているもの', '建方日が今日以前'],
     near: () => ['急ぐもの', `建方日が明日 ${dayText(dayAfter(1))}・明後日 ${dayText(dayAfter(2))}`],
-    next: () => ['優先して塗装するもの', `その先の建方日 ${nextDays.length}日分 ${nextDays.map(dayText).join('・')}`],
+    next: () => ['優先して塗装するもの', `${nextDays.length > 1 ? `その先の建方日 ${nextDays.length}日分` : '次の建方日'} ${nextDays.map(dayText).join('・')}`],
   };
   let groups = new Map();         // 画面に出ているまとまり。「全部完了」が使う
   // anyPart=true は部位を絞らない(部位ごとの件数用)。文字で探すときも、全部の部位から探す
   function shown(anyPart) {
     const word = $('f-text').value.normalize('NFKC').trim().toUpperCase();
     if (pick && !anyPart) return products.filter((p) => listed(p) && inPick(p));
-    return products.filter((p) => listed(p) && (word || !zone(p)) && (anyPart || word || !part || p.part === part)
+    return products.filter((p) => listed(p) && (anyPart || word || !part || p.part === part)
       && (!word || (p.mark + ' ' + p.zu).normalize('NFKC').toUpperCase().includes(word)));
   }
   const inPick = (p) => p.block === pick.block && p.date === pick.date;
@@ -268,10 +269,10 @@
     const counts = new Map(uniq('part').map((v) => [v, 0])), all = shown(true);
     all.forEach((p) => counts.set(p.part, counts.get(p.part) + (state(p) ? 0 : 1)));        // 件数は未塗装だけ
     const names = [...counts.keys()].filter((v) => all.some((p) => p.part === v));
-    if (names.length && (part === null || (part && !counts.has(part)))) part = names[0];
+    if (part && names.length && !counts.has(part)) part = '';
     if (part && !names.includes(part)) names.push(part);         // 0件になっても、選んでいる部位は残す
     const box = $('parts'), searching = pick || $('f-text').value.trim() !== ''; box.textContent = '';
-    names.concat('').forEach((v) => {
+    [''].concat(names).forEach((v) => {
       const b = el('button', !searching && v === part ? 'on' : '', `${v || '全部'} ${v ? counts.get(v) || 0 : all.filter((p) => !state(p)).length}`);
       b.type = 'button'; b.dataset.part = v; box.append(b);
     });
@@ -279,7 +280,7 @@
   function renderPaint() {
     setZones();
     renderParts(); $('reg').hidden = !PC || !regFile;
-    const searching = $('f-text').value.trim() !== '', rest = shown(), first = searching || pick ? [] : products.filter((p) => listed(p) && zone(p));
+    const searching = $('f-text').value.trim() !== '', all = shown(), first = searching || pick ? [] : all.filter(zone), rest = first.length ? all.filter((p) => !zone(p)) : all;
     groups = new Map(); showPick();
     // 部位ごとに分ける(部位で担当が違うため)
     Object.keys(ZONES).forEach((z) => {
@@ -588,7 +589,7 @@
   }
   function openKoji(no, name) {
     koji = no; me = name; store.set('koji', koji); store.set('me', me);
-    opened.clear(); leftOpen.clear(); lastSync = ''; part = null; pick = null; excel = null; problem = '';
+    opened.clear(); leftOpen.clear(); lastSync = ''; part = ''; pick = null; excel = null; problem = '';
     const c = store.get('data:' + no, null);
     const kept = c && c.raw;          // 前の形の控えは使わず、取り直す
     info = kept ? c.info : null; setProducts(kept ? c.raw : []); marks = c ? c.marks : {};
