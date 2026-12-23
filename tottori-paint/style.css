@@ -65,7 +65,7 @@ th:first-child,td:first-child,th.l,td.l{text-align:left}
 .note{background:#fff6d6;border:1px solid #e3c65a;border-radius:8px;padding:8px 12px;margin:8px 0;line-height:1.7}
 /* 製品の一覧: 1製品1行。列の幅は中身に合わせる。製品名とサイズは左、製品長と重量は右、ほかは中央(2026-12-23 ユーザー指示)。行と列は罫線で区切る */
 .goods{--rule:#aab7c3;font-size:14px}
-.goods th,.goods td,#office .goods td{text-align:center;vertical-align:middle;padding:5px 6px;border:1px solid var(--rule);white-space:nowrap}
+.goods th,.goods td,#office .goods td{text-align:center;vertical-align:middle;padding:2px 6px;line-height:1.35;border:1px solid var(--rule);white-space:nowrap}
 .goods td.l,#office .goods td.l{text-align:left}
 .goods td.r,#office .goods td.r{text-align:right}
 .goods th{font-size:12px;font-weight:400;color:#4d5b68;padding-block:3px;background:#f5f8fa}
@@ -76,7 +76,9 @@ th:first-child,td:first-child,th.l,td.l{text-align:left}
 .goods .act{width:1px;position:sticky;left:0;background:inherit}
 .goods .item{background:#fff}
 .goods .item tr{background:inherit}
-.do{min-height:46px;font-weight:700;border:2px solid #0b6b4f;color:#0b6b4f;white-space:nowrap}
+/* ボタンの高さで行が高くならないようにする。押せる範囲(::after)は、見た目より広く行の高さいっぱい(ユーザー指示) */
+.do{position:relative;display:block;margin:auto;min-height:0;height:26px;padding:0 12px;line-height:1;border-radius:6px;font-weight:700;border:2px solid #0b6b4f;color:#0b6b4f;white-space:nowrap}
+.do::after{content:"";position:absolute;inset:-2px}
 .do.back{border-color:#8a5a00;color:#8a5a00}
 .goods .item.done{background:#e3ecf7}
 .goods .item.draft{background:#d9f2e6}
@@ -104,9 +106,9 @@ th:first-child,td:first-child,th.l,td.l{text-align:left}
  .goods .item{display:grid;grid-template-columns:84px repeat(3,minmax(0,1fr));grid-auto-flow:dense;border-top:2px solid #7f8f9d}
  .goods.plain .item{grid-template-columns:repeat(3,minmax(0,1fr))}
  .goods tr{display:contents}
- .goods td,#office .goods td{border-width:0 0 1px 1px;white-space:normal;overflow-wrap:anywhere;font-size:14px}
+ .goods td,#office .goods td{border-width:0 0 1px 1px;white-space:normal;overflow-wrap:anywhere;font-size:14px;padding-block:5px;line-height:normal}
  .goods .act{grid-column:1;grid-row:1/span 9;width:auto;align-self:center;border:0}
- .goods .do{padding-inline:4px}
+ .goods .do{height:46px;padding-inline:4px}
  .goods .mark{grid-column:2/-1;grid-row:1;font-size:16px}
  .goods.plain .mark{grid-column:1/-1}
  .goods [data-label="ｻｲｽﾞ"]{grid-column:span 2}
