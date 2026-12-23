@@ -5,6 +5,7 @@
  *   見出し「工事番号」「工事名」「塗装担当者」「事務所担当者」の列を、見出しの名前で探す
  *   「Excel保存」を頼めるのは「事務所担当者」にある名前だけ(2026-12-23 ユーザー指示)
  *   見出し「工場名簿」「事務名簿」は、担当者に足せる人の一覧。塗装担当者は工場名簿、事務所担当者は事務名簿から選ぶ
+ *   「製品名撮影」が使う「Geminiモデル名」(値は右隣)と、見出し「APIキー」の表(左隣が名前)。キーは画面へ返さない
  * 「記録」シート(ユーザーが作成。アプリの利用記録)
  *   工事を開くたびに1行足す。見出し「日時」「工場」「工事名」「シート名」の列を、見出しの名前で探す
  * setup が作るシート(ほかのシートには触らない)
@@ -22,7 +23,7 @@
  * 最初に1回 setup を実行する。
  * デプロイ: ウェブアプリ ／ 次のユーザーとして実行=自分 ／ アクセスできるユーザー=全員
  */
-const CODE_VERSION = '2026-12-23j';
+const CODE_VERSION = '2026-12-24a';
 const HEAD = {
   '取り込み': ['工事番号', '工事名', '出荷リスト', '取込日時', '版', '出荷リストの更新日時', 'リンクの印'],
   '塗装記録': ['記録日時', '工事番号', 'キー', '値', '担当者', '送信番号', 'Excel保存日時'],
@@ -58,6 +59,7 @@ function doPost(e) {
     const body = JSON.parse(e.postData.contents);
     if (body.action === 'list') return list_(body.roster);
     if (body.action === 'excelJobs') return { jobs: rows_('Excel保存依頼').filter(function (r) { return r[3] === '依頼中'; }).map(function (r) { return { koji: r[1], id: r[5] }; }) };
+    if (body.action === 'ocr') return ocr_(body);          // 中で短いロックを取るので、下のロックの外で動かす
     if (body.action === 'state') return state_(String(body.koji), String(body.version || ''));
     const lock = LockService.getScriptLock();
     lock.waitLock(30000);
@@ -282,4 +284,110 @@ function append_(sh, rows) {
   const start = sh.getLastRow() + 1, need = start + rows.length - 1;
   if (sh.getMaxRows() < need) sh.insertRowsAfter(sh.getMaxRows(), need - sh.getMaxRows());
   sh.getRange(start, 1, rows.length, rows[0].length).setNumberFormat('@').setValues(rows);
+}
+
+// ===== 製品名撮影: 写真の文字を Gemini で読む(キーの使い方は shipping-list-link と同じ) =====
+// 1キー1日400回まで。今日の回数がいちばん少ないキーを使い、上限に当たったら次のキーに替える。
+// 回数はスクリプトプロパティに {キーのSHA-256の先頭: 回数} で残す(キーの値は置かない)
+const OCR_LIMIT = 400;
+const OCR_USE = 'ocrkeys_';
+const OCR_SCHEMA = { type: 'OBJECT', properties: { names: { type: 'ARRAY', items: { type: 'STRING' } }, others: { type: 'ARRAY', items: { type: 'STRING' } } }, required: ['names', 'others'] };
+
+// 写真から製品名と、それ以外の文字を分けて返す。どの製品かは画面が出荷リストと照合して決める
+function ocr_(body) {
+  const koji = String(body.koji || '');
+  if (!imported_()[koji]) throw new Error('取り込まれていない工事です: ' + koji);
+  if (!body.image || String(body.image).length > 6000000) throw new Error('写真が無いか、大きすぎます');
+  const ex = ocrExamples_(koji);
+  const prompt = '写真は、鉄骨の製品(柱・梁など)に付いた文字(手書き・印字・ラベル・刻印)です。写っている文字を読み、製品名とそれ以外に分けてください。\n'
+    + '- names: 製品名。この工事の製品名の例: ' + ex.marks.join(' 、 ') + '\n'
+    + '- others: 製品名以外の文字。ブロック(例: ' + ex.blocks.join(' 、 ') + ')、出荷日などの日付、長さ・重量などの数値、サイズ(例 H-400x200)、出荷区分・車両(例 1号車、10t)、図番、工事名、会社名など。\n'
+    + '文字は見えるとおりに返し、例に合わせて書き換えたり、見えない文字を補ったりしない。1つの製品名は分けずに1つの文字列にする。カッコや「付」などの続きの文字も含める。'
+    + '文字が横向きや逆さのときは、正しい向きで読む。読めないときは空の配列にする。';
+  const data = gemini_(ocrSettings_(), [{ text: prompt }, { inline_data: { mime_type: 'image/jpeg', data: String(body.image) } }], OCR_SCHEMA);
+  const list = function (a) { return (Array.isArray(a) ? a : []).map(function (s) { return String(s).trim().slice(0, 100); }).filter(String).slice(0, 50); };
+  return { names: list(data.names), others: list(data.others) };
+}
+// 製品名の書き方は工事で違うので、その工事の製品名とブロックを、全体から等間隔に抜き出して例にする
+function ocrExamples_(koji) {
+  const cache = CacheService.getScriptCache(), name = 'ocr_ex_' + koji, hit = cache.get(name);
+  if (hit) return JSON.parse(hit);
+  const sh = sheet_('製品_' + koji), n = sh.getLastRow() - 1;
+  const pick = function (head, count) {
+    const all = sh.getRange(2, PRODUCT.indexOf(head) + 1, n, 1).getDisplayValues().map(function (r) { return r[0]; }).filter(function (v, i, a) { return v && (!i || a[i - 1] !== v); });
+    const out = [];
+    for (let i = 0; i < count && all.length; i++) { const v = all[Math.floor(i * all.length / count)]; if (out.indexOf(v) < 0) out.push(v); }
+    return out;
+  };
+  const ex = { marks: pick('製品マーク', 24), blocks: pick('ブロック', 6) };
+  cache.put(name, JSON.stringify(ex), 3600);
+  return ex;
+}
+// 「情報」シートのどこにあっても、項目名で探す。キーを変えたら最大60秒で反映される
+function ocrSettings_() {
+  const cache = CacheService.getScriptCache(), hit = cache.get('ocr_settings');
+  if (hit) return JSON.parse(hit);
+  const v = sheet_('情報').getDataRange().getDisplayValues(), keys = [];
+  const find = function (name) {
+    for (let r = 0; r < v.length; r++) { const c = v[r].findIndex(function (x) { return x.trim() === name; }); if (c >= 0) return [r, c]; }
+    return null;
+  };
+  const right = function (name) { const at = find(name); return at ? String(v[at[0]][at[1] + 1] || '').trim() : ''; };
+  const model = right('Geminiモデル名'), at = find('APIキー');
+  if (at) for (let r = at[0] + 1; r < v.length && v[r][at[1]].trim(); r++) keys.push(v[r][at[1]].trim());
+  if (!keys.length && right('APIKEY')) keys.push(right('APIKEY'));       // 表が無いときは「APIKEY」の1つを使う
+  if (!model) throw new Error('「情報」シートの「Geminiモデル名」が空です');
+  if (!keys.length) throw new Error('「情報」シートに「APIキー」がありません');
+  const st = { model: model, keys: keys };
+  cache.put('ocr_settings', JSON.stringify(st), 60);
+  return st;
+}
+function keyId_(key) {
+  return Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, key, Utilities.Charset.UTF_8)
+    .slice(0, 8).map(function (b) { return ('0' + (b & 255).toString(16)).slice(-2); }).join('');
+}
+// 今日の回数の表をロックの中で読み書きする。前の日の表は、その日の最初の1回で消す
+function keyUse_(fn) {
+  const lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try {
+    const props = PropertiesService.getScriptProperties(), name = OCR_USE + time_().slice(0, 10).replace(/[/]/g, ''), old = props.getProperty(name);
+    const use = old ? JSON.parse(old) : {}, result = fn(use);
+    props.setProperty(name, JSON.stringify(use));
+    if (!old) Object.keys(props.getProperties()).forEach(function (p) { if (p.indexOf(OCR_USE) === 0 && p !== name) props.deleteProperty(p); });
+    return result;
+  } finally { lock.releaseLock(); }
+}
+function gemini_(st, parts, schema) {
+  const skip = {}; let busy = false;
+  for (let n = 0; n < st.keys.length * 2; n++) {
+    const cur = keyUse_(function (use) {
+      let best = null;
+      st.keys.forEach(function (k) { const id = keyId_(k), c = use[id] || 0; if (!skip[id] && c < OCR_LIMIT && (!best || c < best.c)) best = { key: k, id: id, c: c }; });
+      if (best) use[best.id] = best.c + 1;
+      return best;
+    });
+    if (!cur) break;
+    const res = UrlFetchApp.fetch('https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(st.model) + ':generateContent', {
+      method: 'post', contentType: 'application/json', headers: { 'x-goog-api-key': cur.key }, muteHttpExceptions: true,
+      payload: JSON.stringify({ contents: [{ parts: parts }], generationConfig: { temperature: 0, responseMimeType: 'application/json', responseSchema: schema } }),
+    });
+    const code = res.getResponseCode(), text = res.getContentText();
+    if (code === 429) {
+      if (/PerDay/i.test(text)) keyUse_(function (use) { use[cur.id] = OCR_LIMIT; });       // 1日の上限: このキーは今日は使わない
+      else { skip[cur.id] = true; busy = true; }                                          // 1分あたりの上限: この回だけ次のキーで
+      continue;
+    }
+    if (code !== 200) throw new Error('写真の読み取りでエラーになりました(' + code + '): ' + text.slice(0, 200).split(cur.key).join('***'));
+    const c = (JSON.parse(text).candidates || [])[0], part = c && c.content && c.content.parts && c.content.parts[0];
+    if (!part || !part.text) throw new Error('写真の読み取り結果が空でした。もう一度撮影してください');
+    return JSON.parse(part.text);
+  }
+  throw new Error(busy ? '読み取りが混み合っています。1分ほど待って、もう一度撮影してください' : '写真の読み取りは、今日の上限に達しました。明日の0時に戻ります');
+}
+// エディタで1回実行すると、外部通信の許可を求められ、キーとモデル名が使えるかを「実行ログ」に出す(キーの値は出さない)
+function checkOcr() {
+  const st = ocrSettings_();
+  const a = gemini_(st, [{ text: 'names に "OK" を1つ、others に空の配列を返してください。' }], OCR_SCHEMA);
+  Logger.log('モデル: ' + st.model + ' ／ キー: ' + st.keys.length + '個 ／ 返事: ' + JSON.stringify(a));
 }

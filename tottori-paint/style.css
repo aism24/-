@@ -142,3 +142,16 @@ th:first-child,td:first-child,th.l,td.l{text-align:left}
  header{grid-template-columns:1fr}
  #title,#saves{grid-column:1}
 }
+/* 製品名撮影 */
+#shot{font-weight:700;white-space:nowrap;background:#b3e5fc;border-color:#4fb3dc}
+#picked{flex-basis:100%;display:flex;flex-wrap:wrap;gap:4px 14px;align-items:center;padding:4px 12px;border:2px solid #4fb3dc;border-radius:10px;background:#e6f6fd}
+#picked b{font-size:18px}
+#picked button{margin-left:auto;min-height:36px}
+.goods .item.hit,.goods .item.hit.draft{background:#a9dff9}
+#shot-box{width:min(560px,calc(100vw - 24px));padding:20px;border:0;border-radius:12px;color:inherit}
+#shot-box::backdrop{background:rgba(20,35,50,.55)}
+#shot-title{margin:0 0 14px;font-size:18px;font-weight:700;line-height:1.6;white-space:pre-line;overflow-wrap:anywhere}
+#shot-list{display:grid;gap:8px;margin-bottom:14px}
+#shot-list p{margin:0}
+#shot-list button{text-align:left;overflow-wrap:anywhere}
+#shot-box .row{justify-content:flex-end;margin:0}

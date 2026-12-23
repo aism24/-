@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
 <title>鳥取 塗装管理</title>
-<link rel="stylesheet" href="style.css?v=20261223x">
+<link rel="stylesheet" href="style.css?v=20261224a">
 </head>
 <body>
 <header>
@@ -41,7 +41,10 @@
 
 <main id="paint" hidden>
   <div class="tools">
+    <button type="button" id="shot">製品名撮影</button>
+    <input id="shot-file" type="file" accept="image/*" capture="environment" hidden>
     <input id="f-text" type="search" placeholder="製品名・図番で探す" aria-label="製品名・図番で探す">
+    <div id="picked" hidden></div>
   </div>
   <div id="soon"></div>
   <div id="parts" role="group" aria-label="部位"></div>
@@ -50,6 +53,11 @@
 </main>
 
 <main id="office" hidden></main>
+<dialog id="shot-box" aria-labelledby="shot-title">
+  <p id="shot-title"></p>
+  <div id="shot-list"></div>
+  <div class="row"><button type="button" id="shot-close">閉じる</button><button type="button" class="main" id="shot-again">もう一度撮影</button></div>
+</dialog>
 <div id="toast" role="status"></div>
 
 <script>
@@ -58,6 +66,6 @@ window.PAINT_GAS_URL = 'https://script.google.com/macros/s/AKfycbwHplg4OOAJGgV0R
 // 塗装の一覧に出す列と順番。使える名前は app.js の COLUMNS を参照
 window.PAINT_COLUMNS = ['plant', 'zu', 'mark', 'size', 'note1', 'note2', 'len', 'weight', 'kind', 'shape', 'j1', 'j2', 'splf'];
 </script>
-<script src="app.js?v=20261223x"></script>
+<script src="app.js?v=20261224a"></script>
 </body>
 </html>
