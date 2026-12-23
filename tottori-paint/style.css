@@ -13,8 +13,11 @@ nav{display:flex;gap:6px}
 .on{background:#ffd84d!important;border-color:#d9ae00!important;font-weight:700}
 #sync .wait{display:inline-block;background:#ffd84d;color:#1c2733;border-radius:6px;padding:1px 8px;font-weight:700}
 main{max-width:1180px;margin:0 auto;padding:12px 14px}
-#login{max-width:360px;margin:60px auto;background:#fff;padding:24px;border-radius:12px;display:grid;gap:12px}
-#login h2{margin:0;font-size:18px}
+#login{max-width:480px;margin:40px auto;background:#fff;padding:24px;border-radius:12px;display:grid;gap:18px}
+#login label{display:grid;gap:6px;font-weight:700}
+#pick-box{display:grid;gap:18px}
+#login select,#login input,#login button{width:100%;min-height:56px;font-size:19px}
+#who{color:#1c2733;font-weight:700;text-align:left}
 #login-msg{margin:0;color:#b3261e}
 .tools{display:flex;flex-wrap:wrap;gap:8px;align-items:center;position:sticky;top:0;background:#eef2f5;padding:8px 0;z-index:2}
 .seg{display:flex}
@@ -52,11 +55,6 @@ main{max-width:1180px;margin:0 auto;padding:12px 14px}
 #saves .main.has{background:#ffd84d;color:#1c2733}
 #sync{padding:5px 16px;background:#dde6ed;font-size:14px;line-height:1.6}
 #sync .bad{color:#b3261e;font-weight:700}
-#names{max-width:520px;margin:40px auto;background:#fff;padding:24px;border-radius:12px}
-#names h2{margin:0 0 12px;font-size:18px}
-#name-list{display:flex;flex-wrap:wrap;gap:10px}
-#name-list button{min-height:54px;font-size:18px}
-#name-free{display:flex;gap:8px}
 #toast{position:fixed;left:50%;bottom:40px;transform:translateX(-50%);background:#1c2733;color:#fff;padding:10px 18px;border-radius:8px;opacity:0;transition:opacity .2s;pointer-events:none;z-index:9}
 #toast.show{opacity:1}
 #office h2{font-size:17px;margin:20px 0 8px}

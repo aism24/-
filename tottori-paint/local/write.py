@@ -13,7 +13,7 @@ import sys
 import tempfile
 import time
 
-from common import gas, newest_list, settings
+from common import gas, newest_list, settings, sources
 from paint_excel import write_book
 
 WAIT = 30          # 依頼を見に行く間隔(秒)
@@ -26,7 +26,7 @@ def say(text):
 def save(conf, no):
     state = gas(conf['GASのURL'], {'action': 'state', 'pass': conf['合言葉'], 'koji': no, 'version': ''})
     changes = {k: tuple(v) for k, v in state['marks'].items()}
-    newest = newest_list(conf['進行中工事フォルダ'], conf['出荷リストの場所'], no)
+    newest = newest_list(sources(conf)[1], conf['出荷リストの場所'], no)
     if not newest:
         raise RuntimeError('出荷リストが見つかりません')
     path, folder = newest[3], conf['保存先フォルダ']

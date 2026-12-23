@@ -15,6 +15,19 @@ def settings():
         return json.load(f)
 
 
+def sources(conf):
+    """「情報」シートの工事一覧と、鳥取サーバーの進行中工事フォルダ"""
+    if not (conf['GASのURL'] and conf['合言葉']):
+        raise RuntimeError('設定.json の「GASのURL」と「合言葉」を入れてください')
+    a = gas(conf['GASのURL'], {'action': 'sources', 'pass': conf['合言葉']})
+    root = a['servers'].get('鳥取')
+    if not root:
+        raise RuntimeError('「情報」シートに、サーバー「鳥取」のファイルパスがありません')
+    if not os.path.isdir(root):
+        raise RuntimeError(f'鳥取サーバーにつながりません: {root}')
+    return a['koji'], root
+
+
 def newest_list(root, places, no):
     """名前の先頭6桁の日付がいちばん新しい出荷リスト。保存日時は前後することがあるので、同じ日付のときだけ使う"""
     found = []

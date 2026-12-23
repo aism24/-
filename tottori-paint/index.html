@@ -5,18 +5,17 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
 <title>鳥取 塗装管理</title>
-<link rel="stylesheet" href="style.css?v=20261223c">
+<link rel="stylesheet" href="style.css?v=20261223d">
 </head>
 <body>
 <header>
   <h1>鳥取 塗装管理</h1>
-  <select id="koji" aria-label="工事"></select>
+  <button type="button" id="who" title="工事名と担当者を選び直す"></button>
   <nav>
     <button type="button" data-view="paint">塗装の記録</button>
     <button type="button" data-view="office">事務所</button>
   </nav>
   <div id="saves">
-    <button type="button" id="who"></button>
     <button type="button" id="save" class="main">データ保存</button>
     <button type="button" id="excel">Excel保存</button>
   </div>
@@ -24,19 +23,13 @@
 <div id="sync" role="status"></div>
 
 <form id="login" hidden>
-  <h2>合言葉を入れてください</h2>
-  <input id="pass" type="password" autocomplete="current-password" aria-label="合言葉">
-  <button type="submit" class="main">開く</button>
-  <p id="login-msg"></p>
-</form>
-
-<form id="names" hidden>
-  <h2>担当者を選んでください</h2>
-  <div id="name-list"></div>
-  <div id="name-free">
-    <input id="name-text" type="text" autocomplete="name" placeholder="氏名" aria-label="氏名">
-    <button type="submit" class="main">決定</button>
+  <label id="pass-box">合言葉<input id="pass" type="password" autocomplete="current-password"></label>
+  <div id="pick-box">
+    <label>工事名<select id="koji"></select></label>
+    <label>担当者<select id="name"></select></label>
   </div>
+  <button type="submit" class="main" id="enter">開く</button>
+  <p id="login-msg" role="status"></p>
 </form>
 
 <main id="paint" hidden>
@@ -65,6 +58,6 @@ window.PAINT_GAS_URL = '';
 // 塗装の一覧に出す列と順番。使える名前は app.js の COLUMNS を参照
 window.PAINT_COLUMNS = ['mark', 'zu', 'size', 'weight', 'kind'];
 </script>
-<script src="app.js?v=20261223c"></script>
+<script src="app.js?v=20261223d"></script>
 </body>
 </html>

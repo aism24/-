@@ -1,8 +1,9 @@
-"""サーバーの最新の出荷リストを読み、塗装管理アプリへ取り込む。「出荷リスト取り込み.bat」から動かす。
+"""サーバーの最新の出荷リストを、「情報」シートにある工事の分だけ読み、塗装管理アプリへ取り込む。「出荷リスト取り込み.bat」から動かす。
 
 サーバーの出荷リストは読むだけ(手元に写してから開く。書き込み・削除はしない)。
   python import.py            前に取り込んだときから変わった工事だけ取り込む
   python import.py --all      変わっていなくても取り込む
+  python import.py 26-16      その工事だけ
   python import.py --check    読み取った件数を出すだけで、取り込まない
 """
 import collections
@@ -13,7 +14,7 @@ import shutil
 import sys
 import tempfile
 
-from common import HERE, gas, newest_list, settings
+from common import HERE, gas, newest_list, settings, sources
 from paint_excel import read_book
 
 STATE = os.path.join(HERE, '取り込んだ記録.json')
@@ -31,20 +32,23 @@ def main():
     check, everything = '--check' in sys.argv, '--all' in sys.argv
     say(f'出荷リストの取り込み　{dt.datetime.now():%Y/%m/%d %H:%M}')
     conf = settings()
-    if not check and not (conf['GASのURL'] and conf['合言葉']):
-        raise RuntimeError('設定.json の「GASのURL」と「合言葉」を入れてください')
+    kojis, root = sources(conf)
+    only = [a for a in sys.argv[1:] if not a.startswith('--')]
     state = {}
     if os.path.exists(STATE):
         with open(STATE, encoding='utf-8') as f:
             state = json.load(f)
     failed = False
-    for koji in conf['工事']:
-        no = koji['番号']
-        say(f"[{no}] {koji['名前']}")
+    for koji in kojis:
+        no = koji['no']
+        if only and no not in only:
+            continue
+        say(f"[{no}] {koji['name']}")
         try:
-            newest = newest_list(conf['進行中工事フォルダ'], conf['出荷リストの場所'], no)
+            newest = newest_list(root, conf['出荷リストの場所'], no)
             if not newest:
-                raise RuntimeError('出荷リストが見つかりません')
+                say('    出荷リストなし')
+                continue
             day, mtime, size, path = newest
             name, stamp = os.path.basename(path), [os.path.basename(path), mtime, size]
             say(f'    {name}　(保存 {dt.datetime.fromtimestamp(mtime):%Y/%m/%d %H:%M})')
@@ -62,7 +66,7 @@ def main():
                 say(f'    ※ {n}')
             if check:
                 continue
-            gas(conf['GASのURL'], {'action': 'import', 'pass': conf['合言葉'], 'koji': no, 'name': koji['名前'], 'file': name, 'products': products})
+            gas(conf['GASのURL'], {'action': 'import', 'pass': conf['合言葉'], 'koji': no, 'name': koji['name'], 'file': name, 'products': products})
             state[no] = stamp
             with open(STATE, 'w', encoding='utf-8') as f:
                 json.dump(state, f, ensure_ascii=False, indent=1)
