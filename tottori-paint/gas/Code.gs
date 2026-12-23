@@ -9,6 +9,7 @@
  *   取り込み       取り込んだ工事と、元にした出荷リストの名前
  *   塗装記録       塗装の記録。足すだけで、書き換えも削除もしない(同じ製品は、いちばん下の行が今の状態)
  *                  値: 2026/12/23=塗装した日 ／ 未=未塗装に戻した
+ *                  Excel保存日時: 出荷リストに書けた時刻。入った製品は、アプリの一覧から消える
  *   Excel保存依頼  「Excel保存」の依頼。社内PCが受け取り、出荷リストに書いて結果を返す
  *   製品_工事番号  出荷リストの製品。取り込みのたびに作り、中身を入れ替える
  *
@@ -17,10 +18,10 @@
  * 最初に1回 setup を実行する。
  * デプロイ: ウェブアプリ ／ 次のユーザーとして実行=自分 ／ アクセスできるユーザー=全員
  */
-const CODE_VERSION = '2026-12-23e';
+const CODE_VERSION = '2026-12-23f';
 const HEAD = {
   '取り込み': ['工事番号', '工事名', '出荷リスト', '取込日時', '版'],
-  '塗装記録': ['記録日時', '工事番号', 'キー', '値', '担当者', '送信番号'],
+  '塗装記録': ['記録日時', '工事番号', 'キー', '値', '担当者', '送信番号', 'Excel保存日時'],
   'Excel保存依頼': ['依頼日時', '工事番号', '担当者', '状態', '結果', '依頼番号'],
 };
 const PRODUCT = ['キー', '節', 'ブロック', '建方日', '部位', '加工先', '図番', '製品マーク', 'サイズ', '長さ', '本数', '重量', '塗装', '形状', '加工日', '出荷リストの塗装'];
@@ -110,7 +111,7 @@ function state_(koji, version) {
   const info = imported_()[koji];
   if (!info) throw new Error('取り込まれていない工事です: ' + koji);
   const marks = {};
-  rows_('塗装記録').forEach(function (r) { if (r[1] === koji) marks[r[2]] = [r[3], r[4], r[0]]; });
+  rows_('塗装記録').forEach(function (r) { if (r[1] === koji) marks[r[2]] = [r[3], r[4], r[0], r[6] || '', r[5]]; });
   const jobs = rows_('Excel保存依頼').filter(function (r) { return r[1] === koji; }), job = jobs[jobs.length - 1];
   const result = { koji: info, marks: marks, people: info_().people, excel: job ? { at: job[0], who: job[2], state: job[3], result: job[4] } : null };
   if (version !== info.version) {
@@ -137,7 +138,7 @@ function record_(koji, events) {
     if (last && last[0] !== String(ev.base || '') && last[1] !== name) { conflicts.push({ key: ev.key, value: last[0], name: last[1] }); return; }
     seen[ev.id] = true;
     now[ev.key] = [ev.value, name];
-    rows.push([at, koji, String(ev.key), ev.value, name, String(ev.id)]);
+    rows.push([at, koji, String(ev.key), ev.value, name, String(ev.id), '']);
   });
   append_(sheet_('塗装記録'), rows);
   return { added: rows.length, conflicts: conflicts };
@@ -167,7 +168,16 @@ function excelDone_(body) {
   rows_('Excel保存依頼').forEach(function (r, i) {
     if (body.ids.indexOf(r[5]) >= 0) sh.getRange(i + 2, 4, 1, 2).setValues([[body.ok ? '保存済' : '失敗', String(body.message || '').slice(0, 1000)]]);
   });
+  if (body.ok && Array.isArray(body.records)) stampExcel_(body.records);
   return {};
+}
+// Excelに書いた記録(送信番号)に、Excel保存日時を入れる
+function stampExcel_(ids) {
+  const sh = sheet_('塗装記録'), col = HEAD['塗装記録'].length, rows = rows_('塗装記録'), hit = {}, at = time_();
+  if (!sh.getRange(1, col).getDisplayValues()[0][0]) sh.getRange(1, col).setValues([['Excel保存日時']]).setFontWeight('bold').setBackground('#d9e1f2');
+  if (!rows.length) return;
+  ids.forEach(function (id) { hit[id] = true; });
+  sh.getRange(2, col, rows.length, 1).setNumberFormat('@').setValues(rows.map(function (r) { return [r[col - 1] || (hit[r[5]] ? at : '')]; }));
 }
 
 // 出荷リストの取り込み。その工事の製品シートだけを入れ替え、塗装記録には触らない

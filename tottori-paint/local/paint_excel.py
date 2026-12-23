@@ -349,4 +349,4 @@ def write_book(src, dst, changes, people=()):
         notes.append(f'計算式が入っているため書かなかったマス {len(formulas)}件: {some(formulas)}')
     if gone:
         notes.append(f'記録はあるが、出荷リストに無い製品 {len(gone)}件: {some([k.replace("|", " ") for k in gone])}')
-    return count, notes
+    return count, notes, gone
