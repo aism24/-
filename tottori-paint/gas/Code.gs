@@ -2,7 +2,8 @@
  * 鳥取塗装管理のGAS。管理用スプレッドシートの Apps Script に貼り付けて使う。
  *
  * 「情報」シート(ユーザーが管理。ここからは読むだけ)
- *   見出し「工事番号」「工事名」「塗装担当者」の列を、見出しの名前で探す
+ *   見出し「工事番号」「工事名」「塗装担当者」「事務所担当者」の列を、見出しの名前で探す
+ *   「Excel保存」を頼めるのは「事務所担当者」にある名前だけ(2026-12-23 ユーザー指示)
  * 「記録」シート(ユーザーが作成。アプリの利用記録)
  *   工事を開くたびに1行足す。見出し「日時」「工場」「工事名」「シート名」の列を、見出しの名前で探す
  * setup が作るシート(ほかのシートには触らない)
@@ -12,19 +13,24 @@
  *                  Excel保存日時: 出荷リストに書けた時刻。入った製品は、アプリの一覧から消える
  *   Excel保存依頼  「Excel保存」の依頼。社内PCが受け取り、出荷リストに書いて結果を返す
  *   製品_工事番号  出荷リストの製品。取り込みのたびに作り、中身を入れ替える
+ *   表示用         アプリへ返す製品のデータ。1行=1工事で、長い文字に固めてある(「製品_工事番号」を1マスずつ読むと遅いため)
  *
- * 合言葉は使わない(2026-12-23 ユーザー指示)。URLを知っていれば読み書きできるので、サーバーの場所などは返さない。
+ * 合言葉は使わない(2026-12-23 ユーザー指示)。URLを知っていれば読み書きできる。
+ * 図面のリンクには社内サーバーのフォルダ名が入る(ユーザーに伝えて了承済み。社内ネットワークの外からは開けない)
  *
  * 最初に1回 setup を実行する。
  * デプロイ: ウェブアプリ ／ 次のユーザーとして実行=自分 ／ アクセスできるユーザー=全員
  */
-const CODE_VERSION = '2026-12-23g';
+const CODE_VERSION = '2026-12-23h';
 const HEAD = {
-  '取り込み': ['工事番号', '工事名', '出荷リスト', '取込日時', '版', '出荷リストの更新日時'],
+  '取り込み': ['工事番号', '工事名', '出荷リスト', '取込日時', '版', '出荷リストの更新日時', 'リンクの印'],
   '塗装記録': ['記録日時', '工事番号', 'キー', '値', '担当者', '送信番号', 'Excel保存日時'],
   'Excel保存依頼': ['依頼日時', '工事番号', '担当者', '状態', '結果', '依頼番号'],
+  '表示用': ['工事番号', '版', 'データ'],
 };
 const PRODUCT = ['キー', '節', 'ブロック', '建方日', '部位', '加工先', '図番', '製品マーク', 'サイズ', '長さ', '本数', '重量', '塗装', '形状', '加工日', '出荷リストの塗装'];
+const DETAIL = 15;        // 製品ごとに後ろへ付く、一覧の14列と図面のリンク。未塗装の製品だけに付く
+const CHUNK = 45000;      // 1マスに入る文字は50,000まで
 const VALUE = /^(\d{4}\/\d{2}\/\d{2}|×|未)$/;
 
 function setup() {
@@ -91,23 +97,26 @@ function info_() {
     return rows.slice(1).map(function (r) { return r[i].trim(); });
   };
   const names = col('工事名');
-  const people = col('塗装担当者').filter(function (n, i, all) { return n && all.indexOf(n) === i; });
+  const only = function (list) { return list.filter(function (n, i, all) { return n && all.indexOf(n) === i; }); };
+  const people = only(col('塗装担当者'));
+  // 列がまだ無いときは誰も頼めない(null)。アプリは動かし、頼んだときに理由を返す
+  const offices = rows[0].some(function (h) { return h.trim() === '事務所担当者'; }) ? only(col('事務所担当者')) : null;
   const koji = [];
   col('工事番号').forEach(function (no, i) { if (no) koji.push({ no: no, name: names[i] }); });
-  return { koji: koji, people: people };
+  return { koji: koji, people: people, offices: offices };
 }
 function imported_() {
   const map = {};
-  rows_('取り込み').forEach(function (r) { if (r[0]) map[r[0]] = { no: r[0], name: r[1], file: r[2], imported: r[3], version: r[4], updated: r[5] || '' }; });
+  rows_('取り込み').forEach(function (r) { if (r[0]) map[r[0]] = { no: r[0], name: r[1], file: r[2], imported: r[3], version: r[4], updated: r[5] || '', links: r[6] || '' }; });
   return map;
 }
 function list_() {
   const info = info_(), done = imported_();
   const koji = Object.keys(done).sort().reverse().map(function (no) {
-    return { no: no, name: nameOf_(info, no) || done[no].name, ready: true, file: done[no].file, updated: done[no].updated };
+    return { no: no, name: nameOf_(info, no) || done[no].name, ready: true, file: done[no].file, updated: done[no].updated, links: done[no].links };
   });
   // known は「情報」シートにある工事番号。社内PCが、取り込む工事を決めるのに使う
-  return { koji: koji, people: info.people, known: info.koji.map(function (k) { return k.no; }) };
+  return { koji: koji, people: info.people, offices: info.offices || [], known: info.koji.map(function (k) { return k.no; }) };
 }
 function nameOf_(info, no) {
   const hit = info.koji.filter(function (k) { return k.no === no; })[0];
@@ -121,16 +130,40 @@ function lastHead_(name) {
 
 // 製品は、画面が持っている版と違うときだけ返す。記録は、製品ごとに今の状態だけを返す
 function state_(koji, version) {
-  const info = imported_()[koji];
+  const info = imported_()[koji], names = info_();
   if (!info) throw new Error('取り込まれていない工事です: ' + koji);
   const marks = {};
   rows_('塗装記録').forEach(function (r) { if (r[1] === koji) marks[r[2]] = [r[3], r[4], r[0], r[6] || '', r[5]]; });
   const jobs = rows_('Excel保存依頼').filter(function (r) { return r[1] === koji; }), job = jobs[jobs.length - 1];
-  const result = { koji: info, marks: marks, people: info_().people, excel: job ? { at: job[0], who: job[2], state: job[3], result: job[4] } : null };
+  const result = { koji: info, marks: marks, people: names.people, offices: names.offices || [], excel: job ? { at: job[0], who: job[2], state: job[3], result: job[4] } : null };
   if (version !== info.version) {
-    result.products = rows_('製品_' + koji);
+    result.products = packed_(koji, info.version) || rows_('製品_' + koji);
   }
   return result;
+}
+
+// 「表示用」に固めてある製品。版が合わないとき(まだ無い・書きかけ)は null
+function packed_(koji, version) {
+  const sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('表示用');
+  if (!sh || sh.getLastRow() < 2) return null;
+  const keys = sh.getRange(2, 1, sh.getLastRow() - 1, 2).getDisplayValues();
+  const at = keys.findIndex(function (r) { return r[0] === koji && r[1] === version; });
+  if (at < 0) return null;
+  try { return JSON.parse(sh.getRange(at + 2, 3, 1, sh.getLastColumn() - 2).getValues()[0].map(function (s) { return String(s).slice(1); }).join('')); }
+  catch (err) { return null; }
+}
+// 頭に「_」を付けて、数字や式に読み替えられないようにする
+function pack_(koji, version, products) {
+  const sh = make_('表示用', HEAD['表示用']), text = JSON.stringify(products), row = [koji, version];
+  for (let i = 0; i < text.length; i += CHUNK) row.push('_' + text.slice(i, i + CHUNK));
+  const at = rows1_(sh).indexOf(koji), line = at < 0 ? sh.getLastRow() + 1 : at + 2;
+  if (sh.getMaxRows() < line) sh.insertRowsAfter(sh.getMaxRows(), 10);
+  if (sh.getMaxColumns() < row.length) sh.insertColumnsAfter(sh.getMaxColumns(), row.length - sh.getMaxColumns());
+  while (row.length < sh.getMaxColumns()) row.push('');
+  sh.getRange(line, 1, 1, row.length).setNumberFormat('@').setWrapStrategy(SpreadsheetApp.WrapStrategy.CLIP).setValues([row]);
+}
+function rows1_(sh) {
+  return sh.getLastRow() < 2 ? [] : sh.getRange(2, 1, sh.getLastRow() - 1, 1).getDisplayValues().map(function (r) { return r[0]; });
 }
 
 // events=[{id, key, value, name, base}]。base は、その人の画面に出ていた記録(無ければ空)。
@@ -171,6 +204,9 @@ function time_() { return Utilities.formatDate(new Date(), 'Asia/Tokyo', 'yyyy/M
 // Excel保存の依頼を残す。社内PCの write.py が excelJobs で受け取り、終わったら excelDone で結果を返す
 function excel_(body) {
   if (!body.id) throw new Error('依頼番号がありません');
+  const offices = info_().offices;
+  if (!offices) throw new Error('「情報」シートに見出し「事務所担当者」がありません');
+  if (offices.indexOf(String(body.name || '')) < 0) throw new Error('Excel保存は、事務所の担当者だけができます');
   if (!rows_('Excel保存依頼').some(function (r) { return r[5] === body.id; })) {
     append_(sheet_('Excel保存依頼'), [[time_(), String(body.koji), String(body.name || ''), '依頼中', '', String(body.id)]]);
   }
@@ -198,14 +234,16 @@ function import_(body) {
   const koji = String(body.koji || ''), width = PRODUCT.length, rows = body.products;
   if (!/^\d{2}-\d{2,3}[A-Z]?$/.test(koji)) throw new Error('工事番号が正しくありません: ' + koji);
   if (!Array.isArray(rows) || !rows.length) throw new Error('製品がありません');
-  if (rows.some(function (p) { return !Array.isArray(p) || p.length !== width; })) throw new Error('製品の列の数が合いません');
+  if (rows.some(function (p) { return !Array.isArray(p) || (p.length !== width && p.length !== width + DETAIL); })) throw new Error('製品の列の数が合いません');
   const sh = make_('製品_' + koji, PRODUCT), before = sh.getLastRow() - 1;
   if (sh.getMaxRows() < rows.length + 1) sh.insertRowsAfter(sh.getMaxRows(), rows.length + 1 - sh.getMaxRows());
-  sh.getRange(2, 1, rows.length, width).setNumberFormat('@').setValues(rows.map(function (p) { return p.map(String); }));
+  sh.getRange(2, 1, rows.length, width).setNumberFormat('@').setValues(rows.map(function (p) { return p.slice(0, width).map(String); }));
   if (before > rows.length) sh.getRange(rows.length + 2, 1, before - rows.length, width).clearContent();
 
+  const version = Utilities.getUuid();
+  pack_(koji, version, rows);
   lastHead_('取り込み');
-  const row = [koji, nameOf_(info_(), koji) || String(body.name || ''), String(body.file || ''), time_(), Utilities.getUuid(), String(body.updated || '')];
+  const row = [koji, nameOf_(info_(), koji) || String(body.name || ''), String(body.file || ''), time_(), version, String(body.updated || ''), String(body.links || '')];
   const list = sheet_('取り込み'), at = rows_('取り込み').findIndex(function (r) { return r[0] === koji; });
   if (at < 0) append_(list, [row]);
   else list.getRange(at + 2, 1, 1, row.length).setNumberFormat('@').setValues([row]);

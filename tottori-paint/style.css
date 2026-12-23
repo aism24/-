@@ -18,7 +18,7 @@ nav [data-view=office]{background:#c8e6c9;border-color:#81b884;--line:#2e7d32}
 nav button.on{font-weight:700;box-shadow:inset 0 -5px 0 var(--line)}
 #parts .on{background:#ffd84d!important;border-color:#d9ae00!important;font-weight:700}
 #sync .wait{display:inline-block;background:#ffd84d;color:#1c2733;border-radius:6px;padding:1px 8px;font-weight:700}
-main{max-width:1180px;margin:0 auto;padding:12px 14px}
+main{max-width:1680px;margin:0 auto;padding:12px 14px}
 #login{max-width:480px;margin:40px auto;background:#fff;padding:24px;border-radius:12px;display:grid;gap:18px}
 #login label{display:grid;gap:6px;font-weight:700}
 #pick-box{display:grid;gap:18px}
@@ -42,17 +42,20 @@ main{max-width:1180px;margin:0 auto;padding:12px 14px}
 .item,.labels{display:grid;grid-template-columns:104px minmax(0,1fr);gap:12px;align-items:center;padding:6px 12px;border-top:1px solid #e6ebef}
 .item{min-height:58px}
 .labels{font-size:12px;color:#4d5b68;padding-block:3px;background:#f5f8fa}
-.cells{display:grid;grid-template-columns:var(--cols);gap:10px;align-items:center}
+.cells{display:grid;grid-template-columns:var(--cols);gap:2px 8px;align-items:center;font-size:14px}
+.item.plain,.labels.plain{grid-template-columns:minmax(0,1fr)}
+.item.plain{min-height:36px}
+.cells a{color:#0b57d0}
+.cells i{color:inherit}
 .cells span{overflow-wrap:anywhere}
-.cells .mark{font-weight:700;font-size:17px}
+.cells .mark{font-weight:700;font-size:16px}
 .cells .mark i{font-style:normal}
 .cells .num{text-align:right}
-.none{font-size:12px;color:#b3261e}
 .item .do{min-height:46px;font-weight:700;border:2px solid #0b6b4f;color:#0b6b4f}
 .item .do.back{border-color:#8a5a00;color:#8a5a00}
 .item.done{background:#e3ecf7}
 .painted{background:#c9dcf3;border-radius:4px;padding:1px 6px}
-.cells .state{font-size:14px}
+.cells .state{grid-column:1/-1}
 .item.draft{background:#d9f2e6}
 .item.draft .do{background:#0b6b4f;color:#fff}
 .item.draft .do.back{background:#8a5a00}
@@ -71,14 +74,27 @@ table{border-collapse:collapse;background:#fff;width:100%}
 th,td{border:1px solid #d5dde4;padding:6px 10px;text-align:right;white-space:nowrap}
 th{background:#dde6ed}
 th:first-child,td:first-child,th.l,td.l{text-align:left}
+#office .left{table-layout:fixed}
+#office .pick{cursor:pointer}
+#office .pick:hover td{background:#f0f6fa}
+#office .pick button{min-height:36px;border:0;background:none;padding:0;font-weight:700;text-align:left;white-space:normal}
+#office .products{padding:0;text-align:left;white-space:normal}
+.hint{margin:0 0 6px;font-size:14px;color:#4d5b68}
 .row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:8px}
 .note{background:#fff6d6;border:1px solid #e3c65a;border-radius:8px;padding:8px 12px;margin:8px 0;line-height:1.7}
-@media(max-width:820px){
+/* iPad・携帯: 1製品を何段かに分け、マスごとに見出しを付ける */
+@media(max-width:1279px){
  .labels{display:none}
+ .cells{grid-template-columns:repeat(7,minmax(0,1fr));gap:6px 10px;align-items:start;font-size:15px}
+ .cells [data-label]::before{content:attr(data-label);display:block;font-size:11px;font-weight:400;color:#4d5b68}
+ .cells .num{text-align:left}
+}
+@media(max-width:820px){
  .item{grid-template-columns:84px minmax(0,1fr)}
  .item .do{padding:6px}
- .cells{display:flex;flex-wrap:wrap;gap:2px 14px}
- .cells .mark{flex-basis:100%}
+ .cells{grid-template-columns:repeat(3,minmax(0,1fr))}
+ .cells .mark{grid-column:1/-1;grid-row:1}
+ .cells .empty{display:none}
 }
 @media(max-width:1100px){
  header{grid-template-columns:1fr}
