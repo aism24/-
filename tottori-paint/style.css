@@ -35,7 +35,7 @@ main{max-width:1680px;margin:0 auto;padding:12px 14px}
 .legend>span{display:inline-block;white-space:nowrap;margin-right:10px}
 .legend{font-size:13px;color:#4d5b68;margin:4px 0 10px}
 .made{background:#ffeb3b;border-radius:4px;padding:1px 6px;color:#1c2733}
-.block{background:#fff;border:1px solid #d5dde4;border-radius:10px;margin-bottom:10px;overflow:hidden}
+.block{background:#fff;border:1px solid #d5dde4;border-radius:10px;margin-bottom:10px;overflow:clip}
 .block>.head{display:flex;flex-wrap:wrap;gap:4px 14px;align-items:center;padding:6px 12px;background:#dde6ed}
 .head b{font-size:18px}
 .head .open{flex:1;display:flex;flex-wrap:wrap;gap:4px 14px;align-items:center;text-align:left;background:none;border:0;padding:6px 0}
@@ -85,6 +85,18 @@ th:first-child,td:first-child,th.l,td.l{text-align:left}
 .item.draft .do{background:#0b6b4f;color:#fff}
 .item.draft .do.back{background:#8a5a00}
 .painted{background:#c9dcf3;border-radius:4px;padding:1px 6px}
+/* ブロックの行と項目名の行は、下へ動かしても上に残す(ユーザー指示)。--top と --head は app.js の fit が入れる。
+   横に入りきらない一覧(.wide)は横に動かせる箱の中なので sticky が効かない。項目名の行を app.js の follow で動かす */
+#paint .head{position:sticky;top:var(--top,60px);z-index:1}
+#paint .scroll:not(.wide){overflow:visible}
+#paint .goods th{position:sticky;top:calc(var(--top,60px) + var(--head,56px) - 1px);z-index:1}
+#paint .wide .goods th{position:relative;top:0;transform:translateY(var(--y,0))}
+/* 罫線をマスごとに持たせる(まとめた罫線は、固定した行に付いてこない) */
+@media(min-width:701px){
+ #paint .goods{border-collapse:separate;border-spacing:0}
+ #paint .goods th,#paint .goods td{border-width:0 0 1px 1px}
+ #paint .goods th:first-child,#paint .goods .act{border-left:0}
+}
 /* iPad: 1行に収まるよう、文字とすき間を詰める */
 @media(max-width:1279px){
  .goods th,.goods td,#office .goods td{padding-inline:4px}
