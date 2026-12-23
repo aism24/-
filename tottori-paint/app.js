@@ -390,6 +390,7 @@
   function entry(msg) {
     $('login').hidden = false; $('paint').hidden = $('office').hidden = $('sync').hidden = $('saves').hidden = $('who').hidden = document.querySelector('nav').hidden = true;
     $('login-msg').textContent = msg || '';
+    editing(null);
     fillPick(koji, me);
   }
   function fillPick(no, name) {
@@ -401,6 +402,43 @@
       const g = document.createElement('optgroup'); g.label = label; names.forEach((x) => g.append(new Option(x, x))); n.append(g);
     });
     k.value = kojis.some((x) => x.no === no) ? no : ''; n.value = people.includes(name) || offices.includes(name) ? name : '';
+  }
+  // ---- 担当者の編集(「情報」シートの「塗装担当者」「事務所担当者」)。「保存」を押すまでシートは変わらない ----
+  let base = null;          // 編集を始めたときの一覧。null=編集していない
+  function editing(b) { base = b; $('edit').hidden = !b; $('pick-box').hidden = $('enter').hidden = !!b; }
+  function nameRow(kind, name) {
+    const row = el('div', 'row'), input = el('input'), del = el('button', '', '削除');
+    input.type = 'text'; input.value = name; input.maxLength = 20; input.setAttribute('aria-label', kind === 'people' ? '塗装担当者' : '事務所担当者');
+    del.type = 'button'; del.dataset.del = ''; del.setAttribute('aria-label', `${name} を削除`);
+    row.append(input, del); $('edit-' + kind).append(row); return input;
+  }
+  const namesIn = (kind) => [...$('edit-' + kind).querySelectorAll('input')].map((x) => x.value.trim()).filter((n, i, all) => n && all.indexOf(n) === i);
+  async function openEdit() {
+    const b = $('edit-open'); b.disabled = true; $('login-msg').textContent = '読み込んでいます…';
+    try {
+      await loadList();
+      if ($('login').hidden) return;          // 待つ間に「開く」を押した
+      fillPick($('koji').value, $('name').value);
+      ['people', 'offices'].forEach((kind) => { $('edit-' + kind).textContent = ''; ({ people, offices })[kind].forEach((n) => nameRow(kind, n)); });
+      editing({ people, offices }); $('login-msg').textContent = '';
+    } catch (e) { $('login-msg').textContent = e.server ? e.message : '電波がないため、担当者を編集できません'; }
+    finally { b.disabled = false; }
+  }
+  async function saveEdit() {
+    const next = { people: namesIn('people'), offices: namesIn('offices') }, empty = !next.people.length ? '塗装担当者' : !next.offices.length ? '事務所担当者' : '';
+    if (empty) { $('login-msg').textContent = `${empty}は1人以上入れてください`; return; }
+    const b = $('edit-save'); if (b.disabled) return;
+    b.disabled = $('edit-cancel').disabled = true; $('login-msg').textContent = '保存しています…';
+    try {
+      // 返事が届かずに送り直すと「先に変えています」になるので、1回だけ送り、届かなければ今の一覧で確かめる
+      const same = (a) => JSON.stringify([a.people, a.offices]) === JSON.stringify([next.people, next.offices]);
+      if (!same(base)) {
+        try { setNames(await call({ action: 'people', ...next, base }, 1)); }
+        catch (e) { if (e.server) throw e; await loadList(); if (!same({ people, offices })) throw e; }
+      }
+      editing(null); fillPick($('koji').value, $('name').value); $('login-msg').textContent = ''; toast('担当者を保存しました');
+    } catch (e) { $('login-msg').textContent = e.server ? e.message : '保存できませんでした。電波を確かめて、もう一度「保存」を押してください'; }
+    finally { b.disabled = $('edit-cancel').disabled = false; }
   }
   async function loadList() {
     const a = await call({ action: 'list' });
@@ -431,8 +469,15 @@
 
   $('login').addEventListener('submit', (e) => {
     e.preventDefault();
+    if (base) return saveEdit();
     if (!$('koji').value || !$('name').value) { $('login-msg').textContent = `${$('koji').value ? '担当者' : '工事名'}を選んでください`; return; }
     openKoji($('koji').value, $('name').value);
+  });
+  $('edit-open').addEventListener('click', openEdit);
+  $('edit-cancel').addEventListener('click', () => { editing(null); $('login-msg').textContent = ''; });
+  $('edit').addEventListener('click', (e) => {
+    if (e.target.dataset.add) nameRow(e.target.dataset.add, '').focus();
+    else if (e.target.dataset.del !== undefined) e.target.closest('.row').remove();
   });
   document.querySelector('nav').addEventListener('click', (e) => { const v = e.target.dataset.view; if (v && info) { view = v; store.set('view', v); render(); } });
   const refilter = () => renderPaint();

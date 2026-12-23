@@ -1,7 +1,7 @@
 /**
  * 鳥取塗装管理のGAS。管理用スプレッドシートの Apps Script に貼り付けて使う。
  *
- * 「情報」シート(ユーザーが管理。ここからは読むだけ)
+ * 「情報」シート(ユーザーが管理。書くのは、アプリの「担当者を編集する」で直した「塗装担当者」「事務所担当者」の列だけ)
  *   見出し「工事番号」「工事名」「塗装担当者」「事務所担当者」の列を、見出しの名前で探す
  *   「Excel保存」を頼めるのは「事務所担当者」にある名前だけ(2026-12-23 ユーザー指示)
  * 「記録」シート(ユーザーが作成。アプリの利用記録)
@@ -21,7 +21,7 @@
  * 最初に1回 setup を実行する。
  * デプロイ: ウェブアプリ ／ 次のユーザーとして実行=自分 ／ アクセスできるユーザー=全員
  */
-const CODE_VERSION = '2026-12-23h';
+const CODE_VERSION = '2026-12-23i';
 const HEAD = {
   '取り込み': ['工事番号', '工事名', '出荷リスト', '取込日時', '版', '出荷リストの更新日時', 'リンクの印'],
   '塗装記録': ['記録日時', '工事番号', 'キー', '値', '担当者', '送信番号', 'Excel保存日時'],
@@ -62,6 +62,7 @@ function doPost(e) {
     lock.waitLock(30000);
     try {
       if (body.action === 'record') return record_(String(body.koji), body.events);
+      if (body.action === 'people') return people_(body);
       if (body.action === 'opened') return opened_(String(body.koji));
       if (body.action === 'import') return import_(body);
       if (body.action === 'excel') return excel_(body);
@@ -104,6 +105,29 @@ function info_() {
   const koji = [];
   col('工事番号').forEach(function (no, i) { if (no) koji.push({ no: no, name: names[i] }); });
   return { koji: koji, people: people, offices: offices };
+}
+// 担当者の編集。見出しで探した2列の、2行目から下だけを書き換える(ほかの列には触らない)。
+// base は編集を始めたときの一覧。その後にシートやほかの端末で変わっていたら、上書きせずに断る
+function people_(body) {
+  const now = info_(), clean = function (list, label) {
+    if (!Array.isArray(list)) throw new Error('担当者の形が正しくありません');
+    const names = list.map(function (n) { return String(n).trim(); }).filter(function (n, i, all) { return n && all.indexOf(n) === i; });
+    if (!names.length) throw new Error(label + 'は1人以上入れてください');
+    if (names.some(function (n) { return n.length > 20 || /^[=+\-@']/.test(n); })) throw new Error('使えない名前があります(20文字まで。記号で始めない)');
+    return names;
+  };
+  if (!now.offices) throw new Error('「情報」シートに見出し「事務所担当者」がありません');
+  const people = clean(body.people, '塗装担当者'), offices = clean(body.offices, '事務所担当者'), base = body.base || {};
+  if (JSON.stringify([base.people, base.offices]) !== JSON.stringify([now.people, now.offices])) throw new Error('ほかの人が先に担当者を変えています。「やめる」を押して、もう一度開いてください');
+  const sh = sheet_('情報'), head = sh.getRange(1, 1, 1, sh.getLastColumn()).getDisplayValues()[0].map(function (h) { return h.trim(); }), before = sh.getLastRow() - 1;
+  [['塗装担当者', people, now.people], ['事務所担当者', offices, now.offices]].forEach(function (x) {
+    if (JSON.stringify(x[1]) === JSON.stringify(x[2])) return;
+    const rows = x[1].map(function (n) { return [n]; });
+    while (rows.length < before) rows.push(['']);
+    if (sh.getMaxRows() < rows.length + 1) sh.insertRowsAfter(sh.getMaxRows(), rows.length + 1 - sh.getMaxRows());
+    sh.getRange(2, head.indexOf(x[0]) + 1, rows.length, 1).setValues(rows);
+  });
+  return { people: people, offices: offices };
 }
 function imported_() {
   const map = {};
