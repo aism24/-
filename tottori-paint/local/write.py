@@ -9,13 +9,14 @@
 import collections
 import datetime as dt
 import importlib
+import msvcrt
 import os
 import shutil
 import sys
 import tempfile
 import time
 
-from common import gas, newest_list, settings
+from common import HERE, gas, newest_list, settings
 from paint_excel import write_book
 
 WAIT = 30          # 依頼を見に行く間隔(秒)
@@ -84,12 +85,34 @@ def look(conf, told):
     return failed
 
 
+def only_one():
+    """受付は、どのPCでも合わせて1つだけ動かす。つかんだファイルを返す(閉じるか、PCが止まると外れる)"""
+    path = os.path.join(HERE, '受付中.txt')
+    f = open(path, 'a+', encoding='utf-8')
+    f.seek(1000000)      # 中身を読むじゃまにならない、ずっと後ろをつかむ
+    try:
+        msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+    except OSError:
+        with open(path, encoding='utf-8') as g:
+            who = g.readline().strip()
+        say(f'受付はもう動いています({who})。この画面は閉じてかまいません')
+        return None
+    f.seek(0)
+    f.truncate()
+    f.write(f'{os.environ.get("COMPUTERNAME", "")} {dt.datetime.now():%m/%d %H:%M} から\n')
+    f.flush()
+    return f
+
+
 def main():
     conf = settings()
     if not conf['GASのURL']:
         raise RuntimeError('設定.json の「GASのURL」を入れてください')
     if '--once' in sys.argv:
         return once(conf)
+    lock = only_one()       # 変数に持っている間だけ効く
+    if not lock:
+        return
     say('Excel保存の受付を始めました。出荷リストも10分ごとに確かめます。この画面は閉じないでください')
     down, told, next_look = False, {}, 0
     while True:

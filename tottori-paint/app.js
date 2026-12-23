@@ -59,21 +59,22 @@
     throw error;
   }
 
+  const isLate = () => Date.now() - new Date(excel.at.replace(/\//g, '-').replace(' ', 'T') + '+09:00') > 180000;
   function showSync() {
     const box = $('sync'), n = mine().length; box.textContent = '';
     const k = kojis.find((x) => x.no === koji); $('who').textContent = `${k ? k.no + ' ' + k.name : ''}　担当: ${me}`;
     $('save').textContent = saving ? '保存中…' : n ? `データ保存 ${n}件` : 'データ保存';
     $('save').disabled = saving; $('saves').hidden = !info;
     const left = products.filter((p) => group(p) === 'done' && listed(p)).length;      // データ保存済みで、Excelにまだ入っていないもの
-    const busy = excel && excel.state === '依頼中'; $('excel').textContent = busy ? 'Excel保存中…' : left ? `Excel保存 ${left}件` : 'Excel保存';
+    // 3分たっても終わらないのは、社内のPCが閉じているとき。依頼は残っていて、PCで受付が開くと自動で保存される
+    const busy = excel && excel.state === '依頼中', late = busy && isLate(); $('excel').textContent = late ? 'Excel保存 受付済' : busy ? 'Excel保存中…' : left ? `Excel保存 ${left}件` : 'Excel保存';
     if (!info) return;
     box.append(el('div', '', `出荷リスト: ${info.file}　${lastSync ? lastSync + ' 更新' : '確認中…'}`));
     if (offline) box.append(el('div', 'bad', '電波がありません。' + (want.includes(koji) ? `未保存の${n}件は、つながると自動で保存します` : '押した内容はこの端末に残ります')));
     else if (problem) box.append(el('div', 'bad', problem));
     if (excel) {
-      const late = busy && Date.now() - new Date(excel.at.replace(/\//g, '-').replace(' ', 'T') + '+09:00') > 180000;
-      box.append(el('div', late || excel.state === '失敗' ? 'bad' : '', `Excel保存: ${excel.state} ${excel.at.slice(5, 16)} ${excel.who}` + (excel.result ? `　${excel.result}` : '')
-        + (late ? '　社内PCの「Excel保存の受付」が動いているか確かめてください' : '')));
+      box.append(el('div', excel.state === '失敗' ? 'bad' : '', `Excel保存: ${late ? '受け付けました' : excel.state} ${excel.at.slice(5, 16)} ${excel.who}` + (excel.result ? `　${excel.result}` : '')
+        + (late ? '　社内のPCが動いたときに自動で保存されます。このまま閉じて大丈夫です' : '')));
     }
   }
 
@@ -403,7 +404,7 @@
   document.addEventListener('visibilitychange', again);
   // ほかの担当者の保存を1分ごとに取り込む。Excel保存を待つ間は10秒ごと
   let tick = 0;
-  setInterval(() => { tick++; if (tick % 6 === 0 || (excel && excel.state === '依頼中')) again(); }, 10000);
+  setInterval(() => { tick++; if (tick % 6 === 0 || (excel && excel.state === '依頼中' && !isLate())) again(); }, 10000);
   // 電波が無くても、開き直せるようにする
   if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => {});
   start();
