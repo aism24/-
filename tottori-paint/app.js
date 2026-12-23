@@ -62,7 +62,7 @@
   function showSync() {
     const box = $('sync'), n = mine().length; box.textContent = '';
     const k = kojis.find((x) => x.no === koji); $('who').textContent = `${k ? k.no + ' ' + k.name : ''}　担当: ${me}`;
-    $('save').textContent = saving ? '保存中…' : n ? `データ保存 ${n}件` : 'データ保存'; $('save').classList.toggle('has', n > 0);
+    $('save').textContent = saving ? '保存中…' : n ? `データ保存 ${n}件` : 'データ保存';
     $('save').disabled = saving; $('saves').hidden = !info;
     const left = products.filter((p) => group(p) === 'done' && listed(p)).length;      // データ保存済みで、Excelにまだ入っていないもの
     const busy = excel && excel.state === '依頼中'; $('excel').textContent = busy ? 'Excel保存中…' : left ? `Excel保存 ${left}件` : 'Excel保存';
@@ -258,7 +258,7 @@
     });
   }
 
-  // ---- 事務所 ----
+  // ---- 進捗確認 ----
   let officeDay = '';
   function table(head, rows, left) {
     const t = el('table'), tr = el('tr'); head.forEach((h, i) => tr.append(el('th', left && left.includes(i) ? 'l' : '', h))); t.append(tr);

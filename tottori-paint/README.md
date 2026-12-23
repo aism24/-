@@ -15,7 +15,7 @@
 
 ## ファイル
 - `index.html` … GASのURLは `PAINT_GAS_URL`、一覧に出す列は `PAINT_COLUMNS`(使える名前は `app.js` の `COLUMNS`)
-- `app.js` `style.css` … 画面(塗装の記録・事務所)。`sw.js` … 電波が無くても開き直せるように画面一式を控える
+- `app.js` `style.css` … 画面(塗装の記録・進捗確認)。`sw.js` … 電波が無くても開き直せるように画面一式を控える
 - `gas/Code.gs` … 最初に `setup` を実行する。合言葉は使わない(2026-12-23 ユーザー指示)
 - `local/` … 社内PCで動かす。`設定.json` は社内だけに置き、ここには入れない
   - `import.py` 取り込み / `write.py` Excel保存の受付 / `paint_excel.py` Excelの読み書き / `common.py` 共通
