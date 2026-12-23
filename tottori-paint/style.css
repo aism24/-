@@ -142,16 +142,25 @@ th:first-child,td:first-child,th.l,td.l{text-align:left}
  header{grid-template-columns:1fr}
  #title,#saves{grid-column:1}
 }
+/* 図面を開く準備 */
+#reg{min-height:0;margin:0 0 10px;padding:2px 0;border:0;background:none;color:#0b57d0;font-size:13px;text-decoration:underline}
+#reg-box h2{margin:0 0 10px;font-size:18px}
+#reg-msg{margin:0 0 10px;padding:6px 10px;border-radius:8px;background:#d9f2e6;font-weight:700}
+#reg-msg.bad{background:#fff6d6}
+#reg-box ol{margin:0 0 14px;padding-left:1.5em;line-height:1.9}
+#reg-box kbd{padding:1px 7px;border:1px solid #b8c4cf;border-radius:5px;background:#eef2f5;font:inherit;font-weight:700}
+#reg-box label{display:grid;gap:4px;font-size:13px}
+#reg-path{width:100%;font-size:13px}
 /* 製品名撮影 */
 #shot{font-weight:700;white-space:nowrap;background:#f8bbd0;border-color:#e07a9f}
 #picked{flex-basis:100%;display:flex;flex-wrap:wrap;gap:4px 14px;align-items:center;padding:4px 12px;border:2px solid #4fb3dc;border-radius:10px;background:#e6f6fd}
 #picked b{font-size:18px}
 #picked button{margin-left:auto;min-height:36px}
 .goods .item.hit,.goods .item.hit.draft{background:#a9dff9}
-#shot-box{width:min(560px,calc(100vw - 24px));padding:20px;border:0;border-radius:12px;color:inherit}
-#shot-box::backdrop{background:rgba(20,35,50,.55)}
+#shot-box,#reg-box{width:min(560px,calc(100vw - 24px));padding:20px;border:0;border-radius:12px;color:inherit}
+#shot-box::backdrop,#reg-box::backdrop{background:rgba(20,35,50,.55)}
 #shot-title{margin:0 0 14px;font-size:18px;font-weight:700;line-height:1.6;white-space:pre-line;overflow-wrap:anywhere}
 #shot-list{display:grid;gap:8px;margin-bottom:14px}
 #shot-list p{margin:0}
 #shot-list button{text-align:left;overflow-wrap:anywhere}
-#shot-box .row{justify-content:flex-end;margin:0}
+#shot-box .row,#reg-box .row{justify-content:flex-end;margin:0}

@@ -58,6 +58,7 @@
   const opened = new Set();
   let pick = null;       // 製品名撮影で絞り込んでいるブロックと建方日 {block, date, keys(撮影した製品), names}
   const isOffice = () => offices.includes(me);        // Excel保存は事務所担当者だけ(GASでも確かめる)
+  let regFile = store.get('regFile', '');        // 図面のリンクを使えるようにする登録ファイルの場所(「情報」シート)
   function setNames(a) { people = a.people; offices = a.offices || []; store.set('people', people); store.set('offices', offices); }
   const mine = () => drafts.filter((d) => d.koji === koji);
 
@@ -263,7 +264,7 @@
   }
   function renderPaint() {
     setSoon();
-    renderParts();
+    renderParts(); $('reg').hidden = !PC || !regFile;
     const searching = $('f-text').value.trim() !== '', rest = shown(), first = searching || pick ? [] : products.filter((p) => listed(p) && soon(p));
     groups = new Map(); showPick();
     // 急ぎは部位ごとに分ける(部位で担当が違うため)
@@ -404,6 +405,18 @@
     const row = document.querySelector('#list .hit'); if (!row) return;
     const top = height(document.querySelector('.tools')) + height(row.closest('.block').querySelector('.head')) + 40;
     window.scrollTo(0, Math.max(0, window.scrollY + row.querySelector('.mark').getBoundingClientRect().top - top)); follow();
+  }
+
+  // ---- 図面を開く準備(Windowsだけ) ----
+  // ブラウザから社内サーバーのファイルは開けないので、登録ファイルの場所をコピーして「ファイル名を指定して実行」に貼ってもらう
+  async function copyReg() {
+    const box = $('reg-path'), msg = $('reg-msg'); box.value = /\s/.test(regFile) ? `"${regFile}"` : regFile;
+    if (!$('reg-box').open) $('reg-box').showModal();
+    let ok = false;
+    try { await navigator.clipboard.writeText(box.value); ok = true; }
+    catch (e) { box.focus(); box.select(); try { ok = document.execCommand('copy'); } catch (x) { /* 下で案内する */ } }
+    msg.className = ok ? '' : 'bad';
+    msg.textContent = ok ? '✓ 登録ファイルの場所をコピーしました。次の順に操作してください' : 'コピーできませんでした。下の「登録ファイルの場所」を選んで Ctrl+C でコピーしてください';
   }
 
   // ---- 進捗確認 ----
@@ -555,6 +568,7 @@
   async function loadList(withRoster) {
     const a = await call({ action: 'list', roster: withRoster });
     kojis = a.koji; store.set('kojis', kojis); setNames(a);
+    regFile = a.regFile || ''; store.set('regFile', regFile);
     return a;
   }
   function openKoji(no, name) {
@@ -598,6 +612,9 @@
   $('parts').addEventListener('click', (e) => { const v = e.target.dataset.part; if (v !== undefined) { part = v; pick = null; $('f-text').value = ''; refilter(); } });
   let typing;            // 1文字ごとに一覧を作り直すと重いので、入力が0.2秒止まってから
   $('f-text').addEventListener('input', () => { pick = null; clearTimeout(typing); typing = setTimeout(refilter, 200); });
+  $('reg').addEventListener('click', copyReg);
+  $('reg-copy').addEventListener('click', copyReg);
+  $('reg-close').addEventListener('click', () => $('reg-box').close());
   $('shot').addEventListener('click', shot);
   $('shot-file').addEventListener('change', (e) => { if (e.target.files[0]) readShot(e.target.files[0]); });
   $('shot-close').addEventListener('click', () => $('shot-box').close());
