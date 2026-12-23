@@ -20,10 +20,6 @@ main{max-width:1180px;margin:0 auto;padding:12px 14px}
 #who{color:#1c2733;font-weight:700;text-align:left}
 #login-msg{margin:0;color:#b3261e}
 .tools{display:flex;flex-wrap:wrap;gap:8px;align-items:center;position:sticky;top:0;background:#eef2f5;padding:8px 0;z-index:2}
-.seg{display:flex}
-.seg button{border-radius:0;margin-left:-1px}
-.seg button:first-child{border-radius:8px 0 0 8px}
-.seg button:last-child{border-radius:0 8px 8px 0}
 #f-text{flex:1;min-width:200px}
 #parts{display:flex;flex-wrap:wrap;gap:6px;margin:4px 0 8px}
 #parts button{font-size:17px}
@@ -46,6 +42,9 @@ main{max-width:1180px;margin:0 auto;padding:12px 14px}
 .none{font-size:12px;color:#b3261e}
 .item .do{min-height:46px;font-weight:700;border:2px solid #0b6b4f;color:#0b6b4f}
 .item .do.back{border-color:#8a5a00;color:#8a5a00}
+.item.done{background:#e3ecf7}
+.painted{background:#c9dcf3;border-radius:4px;padding:1px 6px}
+.cells .state{font-size:14px}
 .item.draft{background:#d9f2e6}
 .item.draft .do{background:#0b6b4f;color:#fff}
 .item.draft .do.back{background:#8a5a00}

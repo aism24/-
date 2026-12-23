@@ -29,7 +29,7 @@
   const ton = (list) => { const t = list.reduce((a, p) => a + (Number(p.weight) || 0), 0); return t.toFixed(t && t < 1 ? 2 : 1) + 't'; };
 
   let kojis = store.get('kojis', []), koji = store.get('koji', '');
-  let view = store.get('view', 'paint'), mode = 'todo', part = null;     // part: null=まだ選んでいない、''=全部
+  let view = store.get('view', 'paint'), part = null;     // part: null=まだ選んでいない、''=全部
   let info = null, products = [], marks = {};
   // 「完了」「戻す」を押して、まだデータ保存していないもの。端末に残るので、閉じても消えない
   let drafts = store.get('drafts', []), want = store.get('want', []);     // want: 電波が無くて保存できなかった工事。つながると送る
@@ -64,7 +64,8 @@
     const k = kojis.find((x) => x.no === koji); $('who').textContent = `${k ? k.no + ' ' + k.name : ''}　担当: ${me}`;
     $('save').textContent = saving ? '保存中…' : n ? `データ保存 ${n}件` : 'データ保存'; $('save').classList.toggle('has', n > 0);
     $('save').disabled = saving; $('saves').hidden = !info;
-    const busy = excel && excel.state === '依頼中'; $('excel').textContent = busy ? 'Excel保存中…' : 'Excel保存';
+    const left = products.filter((p) => group(p) === 'done' && listed(p)).length;      // データ保存済みで、Excelにまだ入っていないもの
+    const busy = excel && excel.state === '依頼中'; $('excel').textContent = busy ? 'Excel保存中…' : left ? `Excel保存 ${left}件` : 'Excel保存';
     if (!info) return;
     box.append(el('div', '', `出荷リスト: ${info.file}　${lastSync ? lastSync + ' 更新' : '確認中…'}`));
     if (offline) box.append(el('div', 'bad', '電波がありません。' + (want.includes(koji) ? `未保存の${n}件は、つながると自動で保存します` : '押した内容はこの端末に残ります')));
@@ -119,7 +120,7 @@
         const part = list.slice(0, 300);
         const a = await call({ action: 'record', koji: no, events: part.map(({ id, key, value, name, base }) => ({ id, key, value, name, base })) });
         const bad = new Map(a.conflicts.map((c) => [c.key, c]));
-        if (no === koji) part.forEach((q) => { const c = bad.get(q.key); marks[q.key] = c ? [c.value, c.name] : [q.value, q.name]; });
+        if (no === koji) part.forEach((q) => { const c = bad.get(q.key); marks[q.key] = c ? [c.value, c.name, '', ''] : [q.value, q.name, '', '']; });
         count += part.length - bad.size;
         drop(part, a.conflicts);
         list = drafts.filter((d) => d.koji === no && list.some((q) => q.id === d.id));
@@ -156,15 +157,14 @@
   const savedAt = (p) => (p.key in marks && state(p) ? (marks[p.key][2] || '').slice(5, 16) : '');
   const group = (p) => { const s = state(p); return !s ? 'todo' : s === '×' ? 'out' : 'done'; };
 
+  // 一覧に出すもの: 未塗装と、塗装済でもExcel保存がまだのもの。Excel保存が済んだら出さない
+  const listed = (p) => (p.key in marks ? marks[p.key][0] === '未' || !marks[p.key][3] : !p.excel);
+
+  // 未塗装なら「完了」(塗装日は今日)、塗装済なら「戻す」を、未保存として端末に置く。on=false は取り消し
   function press(list, on) {
-    const day = $('date').value.replace(/-/g, '/');
-    if (on && mode === 'todo') {
-      if (!/^\d{4}\/\d\d\/\d\d$/.test(day)) return alert('塗装日を入れてください');
-      if (day > today()) return alert('塗装日が今日より先の日付です');
-    }
     const keys = new Set(list.map((p) => p.key));
     drafts = drafts.filter((d) => d.koji !== koji || !keys.has(d.key));
-    if (on) list.forEach((p) => drafts.push({ id: newId(), koji, key: p.key, value: mode === 'todo' ? day : '未', name: me, base: markOf(p.key) }));
+    if (on) list.forEach((p) => drafts.push({ id: newId(), koji, key: p.key, value: state(p) ? '未' : today(), name: me, base: markOf(p.key) }));
     if (!store.set('drafts', drafts)) alert('この端末に残せませんでした。\n画面を閉じる前に「データ保存」を押してください。');
     const y = window.scrollY; render(); window.scrollTo(0, y);
   }
@@ -173,84 +173,71 @@
   const byDate = (a, b) => (a.date || '9999').localeCompare(b.date || '9999') || a.block.localeCompare(b.block, 'ja');
   // anyPart=true は部位を絞らない(部位ごとの件数用)。文字で探すときも、全部の部位から探す
   function shown(anyPart) {
-    const setsu = $('f-setsu').value, made = $('f-made').checked;
     const word = $('f-text').value.normalize('NFKC').trim().toUpperCase();
-    return products.filter((p) => group(p) === mode && (!setsu || p.setsu === setsu) && (anyPart || word || !part || p.part === part) && (!made || p.made)
+    return products.filter((p) => listed(p) && (anyPart || word || !part || p.part === part)
       && (!word || (p.mark + ' ' + p.zu).normalize('NFKC').toUpperCase().includes(word)));
-  }
-  function options(select, values, all) {
-    const now = select.value; select.textContent = '';
-    select.append(new Option(all, ''));
-    values.forEach((v) => select.append(new Option(v, v)));
-    if (values.includes(now)) select.value = now;
   }
   const uniq = (f) => [...new Set(products.map((p) => p[f]).filter(Boolean))];
 
   function cells(make) {
-    const c = el('div', 'cells'); c.style.setProperty('--cols', SHOW.map((k) => COLUMNS[k][1]).join(' ') + (mode === 'done' ? ' 1.6fr' : ''));
+    const c = el('div', 'cells'); c.style.setProperty('--cols', SHOW.map((k) => COLUMNS[k][1]).join(' ') + ' 1.6fr');
     SHOW.forEach((k) => c.append(make(k))); return c;
   }
   function labels() {
     const row = el('div', 'labels'), c = cells((k) => el('span', k === 'weight' || k === 'len' ? 'num' : '', COLUMNS[k][0]));
-    if (mode === 'done') c.append(el('span', '', '塗装日・担当者・保存'));
+    c.append(el('span', '', '状態'));
     row.append(el('span'), c); return row;
   }
   function itemRow(p) {
-    const d = waiting[p.key], row = el('div', 'item' + (d ? ' draft' : ''));
-    if (mode === 'out') row.append(el('span', 'none', '対象外'));
-    else {
-      const b = el('button', 'do' + (mode === 'done' ? ' back' : ''), mode === 'done' ? (d ? '✓ 戻す' : '戻す') : d ? '✓ 完了' : '完了');
-      b.type = 'button'; b.dataset.key = p.key; b.setAttribute('aria-pressed', !!d); b.setAttribute('aria-label', `${p.mark} ${b.textContent}`); row.append(b);
-    }
+    const d = waiting[p.key], painted = state(p), row = el('div', 'item' + (d ? ' draft' : painted ? ' done' : ''));
+    const word = painted ? '戻す' : '完了', b = el('button', 'do' + (painted ? ' back' : ''), (d ? '✓ ' : '') + word);
+    b.type = 'button'; b.dataset.key = p.key; b.setAttribute('aria-pressed', !!d); b.setAttribute('aria-label', `${p.mark} ${b.textContent}`); row.append(b);
     const c = cells((k) => {
       const v = COLUMNS[k][2](p);
       if (k === 'mark') { const s = el('span', 'mark'); s.append(el('i', p.made ? 'made' : '', v)); return s; }
       return k === 'kind' && !v ? el('span', 'none', '区分未入力') : el('span', k === 'weight' || k === 'len' ? 'num' : '', v);
     });
-    if (mode === 'done') c.append(el('span', '', [state(p) === '済' ? '済(日付なし)' : dayText(state(p)), whoOf(p), savedAt(p) && savedAt(p) + ' 保存'].filter(Boolean).join('　')));
+    const saved = painted && ['塗装済 ' + (painted === '済' ? '' : dayText(painted)), whoOf(p), savedAt(p) && savedAt(p) + ' 保存'].filter(Boolean).join('　');
+    c.append(el('span', 'state', d ? (painted ? '未塗装に戻す(未保存)' : '完了(未保存)') : saved || ''));
     row.append(c); return row;
   }
 
   function renderParts() {
     const counts = new Map(uniq('part').map((v) => [v, 0])), all = shown(true);
-    all.forEach((p) => counts.set(p.part, (counts.get(p.part) || 0) + 1));
-    const names = [...counts.keys()].filter((v) => counts.get(v));
+    all.forEach((p) => counts.set(p.part, counts.get(p.part) + (state(p) ? 0 : 1)));        // 件数は未塗装だけ
+    const names = [...counts.keys()].filter((v) => all.some((p) => p.part === v));
     if (names.length && (part === null || (part && !counts.has(part)))) part = names[0];
     if (part && !names.includes(part)) names.push(part);         // 0件になっても、選んでいる部位は残す
     const box = $('parts'), searching = $('f-text').value.trim() !== ''; box.textContent = '';
     names.concat('').forEach((v) => {
-      const b = el('button', !searching && v === part ? 'on' : '', `${v || '全部'} ${v ? counts.get(v) || 0 : all.length}`);
+      const b = el('button', !searching && v === part ? 'on' : '', `${v || '全部'} ${v ? counts.get(v) || 0 : all.filter((p) => !state(p)).length}`);
       b.type = 'button'; b.dataset.part = v; box.append(b);
     });
   }
   function renderPaint() {
     renderParts();
-    document.querySelectorAll('#mode button').forEach((b) => {
-      const n = products.filter((p) => group(p) === b.dataset.mode).length;
-      b.textContent = { todo: '未塗装', done: '塗装済', out: '対象外' }[b.dataset.mode] + ` ${n}`;
-      b.classList.toggle('on', b.dataset.mode === mode);
-    });
     const list = $('list'), items = shown(), blocks = new Map(), searching = $('f-text').value.trim() !== '';
     items.forEach((p) => { if (!blocks.has(p.block)) blocks.set(p.block, []); blocks.get(p.block).push(p); });
     list.textContent = '';
-    if (!items.length) list.append(el('p', '', products.length ? '当てはまる製品はありません' : '読み込み中…'));
+    if (!items.length) list.append(el('p', '', !products.length ? '読み込み中…' : searching ? '当てはまる製品はありません' : '未塗装の製品はありません'));
     [...blocks.values()].sort((a, b) => byDate(a[0], b[0])).forEach((ps) => {
       const block = ps[0].block, open = searching || opened.has(block), chosen = ps.filter((p) => waiting[p.key]).length;
       const box = el('section', 'block'), head = el('div', 'head'), title = el('button', 'open'); title.type = 'button'; title.dataset.block = block;
       title.setAttribute('aria-expanded', open);
-      const late = mode === 'todo' && ps[0].date && ps[0].date < today();
+      const todo = ps.filter((p) => !state(p)), full = todo.length > 0 && todo.every((p) => waiting[p.key]);
+      const late = todo.length && ps[0].date && ps[0].date < today();
       title.append(el('span', '', open ? '▼' : '▶'), el('b', '', block), el('span', late ? 'late' : '', '建方 ' + dayText(ps[0].date) + (late ? ' 過ぎています' : '')),
-        el('span', '', `${ps.length}件　${ton(ps)}`));
+        el('span', '', `未塗装 ${todo.length}件　${ton(todo)}`));
+      if (ps.length > todo.length) title.append(el('span', 'painted', `塗装済 ${ps.length - todo.length}`));
       if (chosen) title.append(el('span', 'made', `未保存 ${chosen}`));
       head.append(title);
-      if (open && mode === 'todo') {
-        const all = el('button', '', chosen === ps.length ? '全部とりけす' : '全部完了'); all.type = 'button'; all.dataset.all = block; head.append(all);
+      if (open && todo.length) {
+        const all = el('button', '', full ? '全部とりけす' : '全部完了'); all.type = 'button'; all.dataset.all = block; head.append(all);
       }
       box.append(head);
       if (open) { box.append(labels()); ps.forEach((p) => box.append(itemRow(p))); }
       list.append(box);
     });
-    $('day-box').hidden = mode !== 'todo';
   }
 
   // ---- 事務所 ----
@@ -313,7 +300,7 @@
     if (!$('login').hidden) return;
     $('paint').hidden = view !== 'paint'; $('office').hidden = view !== 'office';
     document.querySelectorAll('nav button').forEach((b) => b.classList.toggle('on', b.dataset.view === view));
-    options($('f-setsu'), uniq('setsu').sort(), '全部の節');
+
     if (view === 'paint') renderPaint(); else renderOffice();
     showSync();
   }
@@ -365,16 +352,14 @@
     openKoji($('koji').value, $('name').value);
   });
   document.querySelector('nav').addEventListener('click', (e) => { const v = e.target.dataset.view; if (v && info) { view = v; store.set('view', v); render(); } });
-  $('mode').addEventListener('click', (e) => { const m = e.target.dataset.mode; if (m) { mode = m; renderPaint(); } });
   const refilter = () => renderPaint();
   $('parts').addEventListener('click', (e) => { const v = e.target.dataset.part; if (v !== undefined) { part = v; $('f-text').value = ''; refilter(); } });
-  ['f-setsu', 'f-made'].forEach((id) => $(id).addEventListener('change', refilter));
   $('f-text').addEventListener('input', refilter);
   $('list').addEventListener('click', (e) => {
     const done = e.target.closest('.do'), open = e.target.closest('[data-block]'), all = e.target.closest('[data-all]');
     if (done) return press(products.filter((p) => p.key === done.dataset.key), !waiting[done.dataset.key]);
     if (all) {
-      const ps = shown().filter((p) => p.block === all.dataset.all), full = ps.every((p) => waiting[p.key]);
+      const ps = shown().filter((p) => p.block === all.dataset.all && !state(p)), full = ps.every((p) => waiting[p.key]);
       if (full || confirm(`${all.dataset.all} の${ps.length}件を、全部「完了」にします。`)) press(ps, !full);
       return;
     }
@@ -388,13 +373,9 @@
   $('excel').addEventListener('click', saveExcel);
   $('who').addEventListener('click', start);
 
-  // 日付は、日が変わったら今日に直す
-  let dateDay = '';
-  const setDate = () => { if (dateDay !== today()) { dateDay = today(); $('date').value = dateDay.replace(/\//g, '-'); } };
-  setDate();
   const again = async () => {
     if (document.hidden || !info || !$('login').hidden) return;
-    setDate(); for (const no of [...want]) await save(no);
+    for (const no of [...want]) await save(no);
     refresh();
   };
   window.addEventListener('online', again);

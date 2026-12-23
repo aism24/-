@@ -25,7 +25,7 @@ def say(text):
 
 def save(conf, no):
     state = gas(conf['GASのURL'], {'action': 'state', 'koji': no, 'version': ''})
-    changes = {k: tuple(v) for k, v in state['marks'].items()}
+    changes = {k: tuple(v[:3]) for k, v in state['marks'].items()}
     newest = newest_list(conf['進行中工事フォルダ'], conf['出荷リストの場所'], no)
     if not newest:
         raise RuntimeError('出荷リストが見つかりません')
@@ -40,7 +40,7 @@ def save(conf, no):
     with tempfile.TemporaryDirectory() as tmp:
         src, dst, part = os.path.join(tmp, 'a.xlsx'), os.path.join(tmp, 'b.xlsx'), target + '.保存中'
         shutil.copyfile(path, src)
-        _, notes = write_book(src, dst, changes, state['people'])
+        _, notes, gone = write_book(src, dst, changes, state['people'])
         try:
             shutil.copyfile(dst, part)
             os.replace(part, target)
@@ -49,7 +49,9 @@ def save(conf, no):
                 os.remove(part)
             raise RuntimeError('保存先のExcelに書き込めません。誰かが開いていないか確かめてください')
     warn = [n for n in notes if n.startswith(('計算式', '記録はある', '担当者氏名'))]
-    return '　'.join([f'{os.path.basename(path)}(アプリの記録 {len(changes)}件)'] + warn)
+    # 書けなかった製品(出荷リストに無いもの)は、保存済みにしない
+    records = [v[4] for k, v in state['marks'].items() if len(v) > 4 and k not in gone]
+    return '　'.join([f'{os.path.basename(path)}(アプリの記録 {len(changes)}件)'] + warn), records
 
 
 def once(conf):
@@ -59,11 +61,11 @@ def once(conf):
     for no, ids in jobs.items():
         say(f'[{no}] Excel保存を始めます')
         try:
-            ok, message = True, save(conf, no)
+            ok, (message, records) = True, save(conf, no)
         except Exception as e:
-            ok, message = False, str(e)
+            ok, message, records = False, str(e), []
         say(f'[{no}] ' + ('保存しました ' if ok else '【失敗】') + message)
-        gas(conf['GASのURL'], {'action': 'excelDone', 'ids': ids, 'ok': ok, 'message': message})
+        gas(conf['GASのURL'], {'action': 'excelDone', 'ids': ids, 'ok': ok, 'message': message, 'records': records})
 
 
 def main():
