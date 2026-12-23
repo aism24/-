@@ -12,7 +12,11 @@ header{display:grid;grid-template-columns:1fr auto 1fr;gap:10px 14px;align-items
 header h1{font-size:20px;margin:0}
 header select,header nav button{color:#1c2733}
 nav{display:flex;gap:6px}
-.on{background:#ffd84d!important;border-color:#d9ae00!important;font-weight:700}
+/* 色はユーザー指定。選んでいる画面は太字と下線で示す */
+nav [data-view=paint]{background:#b3e5fc;border-color:#4fb3dc;--line:#0277bd}
+nav [data-view=office]{background:#c8e6c9;border-color:#81b884;--line:#2e7d32}
+nav button.on{font-weight:700;box-shadow:inset 0 -5px 0 var(--line)}
+#parts .on{background:#ffd84d!important;border-color:#d9ae00!important;font-weight:700}
 #sync .wait{display:inline-block;background:#ffd84d;color:#1c2733;border-radius:6px;padding:1px 8px;font-weight:700}
 main{max-width:1180px;margin:0 auto;padding:12px 14px}
 #login{max-width:480px;margin:40px auto;background:#fff;padding:24px;border-radius:12px;display:grid;gap:18px}
@@ -55,8 +59,8 @@ main{max-width:1180px;margin:0 auto;padding:12px 14px}
 #saves{grid-column:3;justify-self:end;display:flex;gap:8px}
 #saves button{white-space:nowrap}
 #saves button{color:#1c2733;font-weight:700}
-#saves .main{color:#fff;border-color:#fff}
-#saves .main.has{background:#ffd84d;color:#1c2733}
+#saves #save{background:#ffd84d;border-color:#d9ae00}
+#saves #excel{background:#217346;border-color:#fff;color:#fff}
 #sync{padding:5px 16px;background:#dde6ed;font-size:14px;line-height:1.6}
 #sync .bad{color:#b3261e;font-weight:700}
 #toast{position:fixed;left:50%;bottom:40px;transform:translateX(-50%);background:#1c2733;color:#fff;padding:10px 18px;border-radius:8px;opacity:0;transition:opacity .2s;pointer-events:none;z-index:9}
