@@ -30,7 +30,8 @@ main{max-width:1680px;margin:0 auto;padding:12px 14px}
 #edit legend{font-weight:700;padding:0 4px}
 #edit .row{flex-wrap:nowrap}
 #edit .row button{flex:1}
-#login #edit fieldset input{min-width:0;min-height:44px;font-size:17px}
+#edit .row span{flex:1;font-size:17px}
+#login #edit fieldset select{min-height:44px;font-size:16px}
 #login #edit fieldset button{width:auto;flex:none;min-height:44px;font-size:15px}
 #who{color:#1c2733;font-weight:700;text-align:left}
 #login-msg{margin:0;color:#b3261e}
