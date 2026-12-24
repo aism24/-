@@ -3087,12 +3087,12 @@
           var twins = same.filter(function (q) { return eq(sp, sig(q)); });
           // 板の間に上の寸法の線(板の真ん中)が重なっている所だけ違うもの(2026-12-23、桜島 4B-22 の x≈584395): その線を除いて比べる
           if (!twins.length) { var noDim = function (a) { return a.filter(function (x) { return !(Math.abs(x[0]) < 1 && x[1] > elev.top + 500); }); }; twins = same.filter(function (q) { return eq(noDim(sp), noDim(sig(q))); }); }
-          // 寸法の線の下の端も違うもの(5B-22 の x≈584487): 寸法の線のほかがデッキ受けの断面(3か所以上)と同じで、塞ぎPL の断面もある図だけ
-          // (3B-09 の 3Sb60N-4 の x≈232480 も同じ形だが、2か所で、ユーザー確認済みの数〈数えない〉のまま)
+          // 寸法の線の下の端も違うもの(5B-22 の x≈584487): 寸法の線のほかがデッキ受けの断面(2か所以上)と同じで、塞ぎPL の断面もある図だけ
+          // (3B-09 の 3Sb60N-4 の x≈232480 も。2026-12-24 ユーザー回答「数えます」OBBY114 4→6・OBRY181 5→7)
           if (!twins.length) {
             var noDim2 = function (a) { return a.filter(function (x) { return !(Math.abs(x[0]) < 1 && x[1] > elev.top + 200); }); };
             var tw2 = same.filter(function (q) { return eq(noDim2(sp), noDim2(sig(q))); }), subT = function (q) { return q.secs.length === 1 && secInfo[q.secs[0]] ? secInfo[q.secs[0]].title.sub || '' : null; };
-            if (tw2.filter(function (q) { return subT(q) === 'デッキ受け'; }).length >= 3 && positions.some(function (q) { return subT(q) === '塞ぎPL'; })) twins = tw2;
+            if (tw2.filter(function (q) { return subT(q) === 'デッキ受け'; }).length >= 2 && positions.some(function (q) { return subT(q) === '塞ぎPL'; })) twins = tw2;
           }
           if (twins.length && twins.every(function (q) { return q.secs.join(',') === twins[0].secs.join(','); })) { p.secs = twins[0].secs.slice(); p.inherited = true; }
           else {
@@ -6651,7 +6651,7 @@
           }
         }
         // (c0) 平面図に斜めに書かれた [150 の寸法(長さ)のそばの同じ向きの書き込みが「外装ALC下地」なら、備考はその通り(5B-07。4B-07 と同じ現場付けデッキ受けのある図だけ。
-        //      3B-31・4B-21・4G-17 は断面図の副題の ALC下地 でユーザー確認済みなので変えない)。
+        //      3B-31・4B-21 の備考は下の gai で直す)。
         //      同じ所の L75 も。スタッドは平面図の同じ向き(寸法に直角)の 110 の線の数(5B-07: 2本)
         if (!site && T.some(function (u) { return u.text === 'デッキ受け(現場付け)' && plan(u); })) T.forEach(function (d) {
           var it = isNum(d) && d.tb && items['[-150x75x6.5x10|' + parseFloat(d.text)]; if (!it || !plan(d) || !it.notes.every(function (n) { return !n || n === 'ALC下地'; })) return;
@@ -6669,6 +6669,12 @@
           var sa = Math.sin(t.tb.rot), ca = Math.cos(t.tb.rot); if (Math.abs(sa) < 0.5 || Math.abs(ca) < 0.05) return;
           var off = function (a, b) { return Math.abs((a.x - b.x) * sa - (a.y - b.y) * ca); };
           var al = T.filter(function (u) { return /ALC下地$/.test(u.text) && u.tb && Math.abs(u.tb.rot - t.tb.rot) < 0.03 && dist(u, t) < 1500; }).sort(function (a, b) { return off(a, t) - off(b, t); })[0]; if (!al) return;
+          // 同じ向きに描かれたスタッド(平面図)が、書き込みで数えた数より多ければその数(4B-21 の 4CSb48M-3: 2本。寸法 272.5 が書き込みの行から 123 離れた 3B-31 の 3CSb582-3 も2本、2026-12-24 ユーザー回答)
+          var stq = items['スタッド 16φ|110'], sl = P.layers.indexOf('スタッド') + 1;
+          if (stq && !site) {
+            var ns = L.filter(function (l) { var d = Math.hypot(l[0] - l[2], l[1] - l[3]), c = { x: (l[0] + l[2]) / 2, y: (l[1] + l[3]) / 2 }; return l[4] === sl && Math.abs(d - 110) < 0.6 && Math.abs((l[2] - l[0]) * ca + (l[3] - l[1]) * sa) < 1 && inView(v, c) && !sectionOf(c, titles); }).length;
+            if (ns > stq.n) stq.n = ns;
+          }
           var ds = T.filter(function (u) { return isNum(u) && u.tb && Math.abs(u.tb.rot - t.tb.rot) < 0.03 && parseFloat(u.text) >= 200 && parseFloat(u.text) < 1000 && plan(u) && dist(u, al) < 1500 && off(u, al) < 60; });
           if (ds.length !== 1) return;
           var len = parseFloat(ds[0].text), sz = '[-150x75x6.5x10';
@@ -6677,12 +6683,6 @@
           if (o.length && !site) return;
           add(sz, len, 1, ex ? '外装ALC下地' : 'ALC下地');
           if (site && items['L-75x75x6|100'] && !items['L-75x75x6|100'].notes.filter(Boolean).length) items['L-75x75x6|100'].notes = ['外装ALC下地'];
-          // 同じ向きに描かれたスタッド(平面図)が、書き込みで数えた数より多ければその数(4B-21 の 4CSb48M-3: 2本)
-          var stq = items['スタッド 16φ|110'], sl = P.layers.indexOf('スタッド') + 1;
-          if (stq && !site) {
-            var ns = L.filter(function (l) { var d = Math.hypot(l[0] - l[2], l[1] - l[3]), c = { x: (l[0] + l[2]) / 2, y: (l[1] + l[3]) / 2 }; return l[4] === sl && Math.abs(d - 110) < 0.6 && Math.abs((l[2] - l[0]) * ca + (l[3] - l[1]) * sa) < 1 && inView(v, c) && !sectionOf(c, titles); }).length;
-            if (ns > stq.n) stq.n = ns;
-          }
         });
         // (d) 平面図の GPL の表記「GPL-9 / 2-M20 (HTB)」: 小梁の取合いの箱(幅200・ボルト側)がウェブの両側に1つずつあれば2枚(4B-21 の OBY335)。
         //     ほかの製品の同じ書き方には赤字の符号があるのに、この図だけ無ければ マーク漏れ(4CSb48M-3)
