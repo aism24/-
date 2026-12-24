@@ -4,6 +4,8 @@
 // 点は図面の座標(mm)で持つので、拡大しても、図枠の位置が変わっても、同じ場所に出る。
 window.PaintZumenTools = (function () {
   const RED = '#d0021b', BLUE = '#0057d9', SIZES = { s: 4, m: 7, l: 12 }, LEAST = 13;      // 文字の高さ(A1の紙の上でのmm)と、画面でこれより小さくしない大きさ(px)
+  const WRAP = 15;                                // 文字は15字で折り返す(長い1行が図面をおおわないように)
+  const FINE = 3;                                 // 吸い付く距離が、紙の上でこれ(mm)より広い間は、点を選ばせない。全体表示のiPadでは17mm(1/30で約50cm)あり、違う点に付くため
   const GRAB = 24, LOUPE = 74, POWER = 3;         // 吸い付く距離・虫めがねの半径(px)と倍率
   // 重ねた指2本は、iPadには1本に見える。触れてすぐは点を選ばず、HOLDだけ止めたら選び始める。離したあともSPLITの間は決めず、近くに指が触れ直したら、広げる途中とみて取り消す
   const HOLD = 250, SPLIT = 220, STILL = 12, CLOSE = 160;      // ミリ秒・ミリ秒・px・px
@@ -66,9 +68,44 @@ window.PaintZumenTools = (function () {
     const side = best(edge); return side ? toDot(raw, segs, side) : { x, y, kind: '', d: 0 };
   }
 
+  // 図面に書いてある寸法 {値, 寸法線の両端}。数字のすぐ下の、向きの同じ線を寸法線とみる
+  // 別の線の数字を拾うことがあるので、描かれた長さと数字の比が SCALES のどれかに合うものだけを使う(rate。1=そのまま、2=2倍に拡大)
+  const known = new WeakMap(), SCALES = [1, 1.5, 2, 2.5, 3, 4, 5, 0.5];
+  function written(raw, mm) {
+    if (known.has(raw)) return known.get(raw);
+    const list = [], lines = raw.lines.filter((l) => l.points.length === 4).map(({ points: p }) => { const long = hyp(p[2] - p[0], p[3] - p[1]); return { p, long, ux: (p[2] - p[0]) / long, uy: (p[3] - p[1]) / long }; }).filter((l) => l.long > mm);
+    raw.texts.forEach((t) => {
+      const m = t.text.replace(/[,\s]/g, ''); if (!/^\d{2,5}(\.\d)?$/.test(m)) return;
+      const c = Math.cos(t.angle), n = Math.sin(t.angle), a = t.dx + t.w / 2, b = t.dy + t.h / 2, x = t.x + a * c - b * n, y = t.y + a * n + b * c, v = Number(m); let best = null;
+      lines.forEach(({ p, long, ux, uy }) => {
+        if (Math.abs(ux * n - uy * c) > 0.02) return;
+        const rx = x - (p[0] + p[2]) / 2, ry = y - (p[1] + p[3]) / 2, off = Math.abs(ry * ux - rx * uy);
+        if (Math.abs(rx * ux + ry * uy) > t.h || off > t.h * 1.6) return;
+        if (!best || off < best.off) best = { v, x, y, p, long, ux, uy, off };
+      });
+      const rate = best && SCALES.find((r) => Math.min(Math.abs(best.long / r - v), Math.abs((best.long + 1.6 * mm) / r - v)) <= 1);
+      if (rate) list.push({ ...best, rate });
+    });
+    known.set(raw, list); return list;
+  }
+  // 測った2点と同じ幅の寸法線があり、書いてある数字が違えば、その数字を返す(拡大して描いた所など)。
+  // 同じ幅の寸法線が無ければ、近くの寸法が 2倍・3倍 などにそろって描かれているかを見る。何も無ければ null
+  function differs(raw, mm, a, b) {
+    const span = hyp(b.x - a.x, b.y - a.y), ux = (b.x - a.x) / span, uy = (b.y - a.y) / span, on = (x, y) => (x - a.x) * ux + (y - a.y) * uy, off = (x, y) => Math.abs((y - a.y) * ux - (x - a.x) * uy);
+    const all = written(raw, mm), same = all.filter((d) => {
+      if (Math.abs(d.ux * uy - d.uy * ux) > 0.02) return false;
+      const p = on(d.p[0], d.p[1]), q = on(d.p[2], d.p[3]);
+      return Math.abs(Math.min(p, q)) < mm && Math.abs(Math.max(p, q) - span) < mm && off(d.x, d.y) < 100 * mm;       // 寸法線は、端の黒丸の手前で切れていることがある
+    }).sort((p, q) => off(p.x, p.y) - off(q.x, q.y));
+    if (same.length) return same.some((d) => Math.abs(d.v - span) <= 1.5) ? null : { value: same[0].v };
+    const near = all.filter((d) => Math.min(hyp(d.x - a.x, d.y - a.y), hyp(d.x - b.x, d.y - b.y)) < 60 * mm); let big = 0, plain = 0;
+    near.forEach((d) => { if (d.rate === 1) plain++; else big++; });
+    return big > 1 && big > plain ? { value: 0 } : null;
+  }
+
   const digits = (v) => { const n = Math.round(v * 10) / 10; return (Math.abs(n - Math.round(n)) < 0.05 ? Math.round(n) : n).toLocaleString('ja-JP'); };
 
-  // view = zumen.js の viewer。over = 図面に重ねるcanvas。on = { change(状態), edit(文字, 新しいか), short(すぐ離した) }
+  // view = zumen.js の viewer。over = 図面に重ねるcanvas。on = { change(状態), edit(文字, 新しいか), short(すぐ離した), far(広げ方が足りない) }
   function tools(view, over, on) {
     const ctx = over.getContext('2d'), glass = document.createElement('canvas');
     let mode = 'move', sizes = [], first = null, aim = null, notes = [], held = null, touched = null, waiting = false, press = null, ending = null;      // press: 触れてから点を選び始めるまで。ending: 離してから点が決まるまで
@@ -89,12 +126,13 @@ window.PaintZumenTools = (function () {
       ctx.strokeStyle = BLUE; ctx.lineWidth = 2.5 * d; ctx.beginPath(); ctx.moveTo(...a); ctx.lineTo(...b); ctx.stroke(); cross(a, BLUE); cross(b, BLUE);
       const side = ny > 0 || (ny === 0 && nx > 0) ? -1 : 1, away = 18 * d, x = (a[0] + b[0]) / 2 + nx * side * away, y = (a[1] + b[1]) / 2 + ny * side * away;
       label(digits(m.span), x, y, 17 * d, BLUE);
+      if (m.wrong) label(m.wrong.value ? `図面の数字は ${digits(m.wrong.value)}` : '拡大した図かも', x, y - 23 * d, 14 * d, RED);
       const w = Math.abs(m.a.x - m.b.x), h = Math.abs(m.a.y - m.b.y);
       if (w > 1 && h > 1) label(`横${digits(w)} 縦${digits(h)}`, x, y + 21 * d, 12 * d, BLUE);
     };
     // 文字の置き場所。点が左下
     const shape = (n) => {
-      const v = view.now(), d = dpr(), size = Math.max(LEAST * d, SIZES[n.size] * v.sheet.width / 841 * v.k), rows = n.text.split('\n');
+      const v = view.now(), d = dpr(), size = Math.max(LEAST * d, SIZES[n.size] * v.sheet.width / 841 * v.k), rows = n.text.split('\n').flatMap((r) => { const c = [...r], out = []; for (let i = 0; i < c.length || !i; i += WRAP) out.push(c.slice(i, i + WRAP).join('')); return out; });
       ctx.font = `700 ${size}px "Hiragino Sans","Yu Gothic UI",sans-serif`;
       const w = Math.max(...rows.map((r) => ctx.measureText(r).width)) + size * 0.6, h = rows.length * size * 1.3 + size * 0.2, [x, y] = toScreen(n);
       return { size, rows, x, y: y - h, w, h };
@@ -134,19 +172,24 @@ window.PaintZumenTools = (function () {
     const settle = () => {
       if (!ending) return; clearTimeout(ending.timer); ending = null;
       const p = aim.point, span = first ? hyp(p.x - first.x, p.y - first.y) : 0; aim = null;
-      if (!first) first = p; else if (span > 0) { sizes.push({ a: first, b: p, span }); first = null; }
+      if (!first) first = p; else if (span > 0) { const s = view.now().sheet; sizes.push({ a: first, b: p, span, wrong: differs(s.raw, s.width / 841, first, p) }); first = null; }
       tell(); draw();
     };
     const drop = () => { if (press) clearTimeout(press.timer); if (ending) clearTimeout(ending.timer); press = ending = aim = null; };
 
     view.use({
-      drawn: paint,
-      down(q) {
+      drawn: paint, busy: () => mode !== 'move',
+      // now=true は、もう指が止まっていると分かっているとき
+      down(q, now) {
         if (mode === 'move') return false;
         if (mode === 'size') {
           if (ending) { if (hyp(q[0] - aim.at[0], q[1] - aim.at[1]) < CLOSE * dpr()) drop(); else settle(); }
           const mine = press = { from: q, last: q, moved: false };
-          mine.timer = setTimeout(() => { if (press !== mine) return; press = null; aimAt(mine.last); draw(); }, HOLD);
+          mine.timer = setTimeout(() => {
+            if (press !== mine) return;
+            const v = view.now(); if (GRAB * dpr() / v.k > FINE * v.sheet.width / 841) { mine.moved = true; on.far(); return; }      // このまま動かせば、図面が動く
+            press = null; aimAt(mine.last); draw();
+          }, now ? 0 : HOLD);
         } else { const n = under(q); held = { from: q, last: q, moved: false, note: n, was: n && { x: n.x, y: n.y } }; touched = n || null; }
         draw(); return true;
       },
@@ -190,5 +233,5 @@ window.PaintZumenTools = (function () {
       notes(list) { notes = list; draw(); },
     };
   }
-  return { tools, snap };
+  return { tools, snap, written, differs };
 })();

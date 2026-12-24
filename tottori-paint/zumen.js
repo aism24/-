@@ -154,31 +154,67 @@ window.PaintZumen = (function () {
     const size = () => {
       const b = canvas.getBoundingClientRect(), w = Math.round(b.width * dpr()), h = Math.round(b.height * dpr());
       if (!w || !h || (w === canvas.width && h === canvas.height)) return;
-      canvas.width = w; canvas.height = h; whole();
+      // iPadの向きを変えても、広げて見ていた所の真ん中と大きさを保つ
+      const kept = s && k > fit * 1.01 && [(canvas.width / 2 - x) / k, (canvas.height / 2 - y) / k];
+      canvas.width = w; canvas.height = h; if (!kept) { whole(); return; }
+      fit = Math.min(w / s.width, h / s.height) * 0.98; k = Math.min(fit * 40, Math.max(fit, k)); x = w / 2 - kept[0] * k; y = h / 2 - kept[1] * k; keep(); draw();
     };
     const at = (e) => { const b = canvas.getBoundingClientRect(); return [(e.clientX - b.left) * dpr(), (e.clientY - b.top) * dpr()]; };
     const middle = () => { const p = [...fingers.values()].slice(0, 2), n = p.length; return { x: p.reduce((a, q) => a + q[0], 0) / n, y: p.reduce((a, q) => a + q[1], 0) / n, gap: n > 1 ? Math.hypot(p[0][0] - p[1][0], p[0][1] - p[1][1]) : 0 }; };
+    // 道具を使う間、2本目の指が触れたら、広げるつもりか、置いた手のひら(離れたことが届かなかった指も)かを見分ける。
+    // どれかの指が動けば拡大。STILLだけ動かなければ、あとから触れた指を道具に渡し、先の指は無いものとする
+    const STILL = 250, SLIP = 12, REST = 400;       // ミリ秒・px・ミリ秒(これより長く置いてある指は、手のひらとみる)
+    let owner = null, pen = null, doubt = null;      // owner: 道具を使っている指。pen: 触れているペン。doubt: 見分けている途中
+    const drop = () => { if (using) { using = false; tool.cancel(); } owner = null; if (doubt) clearTimeout(doubt.timer); doubt = null; };
+    const forget = () => { drop(); fingers.clear(); pen = null; };
+    const give = (id, now) => { owner = id; using = tool.down(fingers.get(id), now); if (!using) owner = null; return using; };
+    const slid = (id, p, far) => { const f = fingers.get(id); return Math.hypot(p[0] - f.from[0], p[1] - f.from[1]) > far * dpr(); };
     canvas.addEventListener('pointerdown', (e) => {
-      const p = at(e); canvas.setPointerCapture(e.pointerId); fingers.set(e.pointerId, p);
-      if (using) { using = false; tool.cancel(); }                 // 2本目の指。道具をやめて、拡大に切り替える
-      else if (tool && s && fingers.size === 1 && tool.down(p)) { using = true; lastTap = null; return; }
+      if (pen !== null && e.pointerType === 'touch') return;             // ペンで押している間の指は、手のひら
+      if (e.isPrimary || e.pointerType === 'pen') forget();              // ほかに触れている指は無い。残っていれば、離れたことが届かなかった指
+      const p = at(e); p.from = p; p.time = e.timeStamp; p.type = e.pointerType; canvas.setPointerCapture(e.pointerId);
+      const before = [...fingers.values()]; fingers.set(e.pointerId, p); if (e.pointerType === 'pen') pen = e.pointerId;
+      if (s && tool && tool.busy()) {
+        lastTap = null;
+        if (!before.length) { give(e.pointerId, false); return; }
+        drop(); fingers.forEach((f) => { f.from = [f[0], f[1]]; });
+        const mine = doubt = { id: e.pointerId, rest: before.every((f) => e.timeStamp - f.time > REST) };
+        mine.timer = setTimeout(() => { if (doubt === mine) { doubt = null; give(mine.id, true); } }, STILL);
+        return;
+      }
       const twice = fingers.size === 1 && lastTap && e.timeStamp - lastTap.time < 320 && Math.hypot(p[0] - lastTap.p[0], p[1] - lastTap.p[1]) < 40 * dpr();
       lastTap = twice || fingers.size > 1 ? null : { time: e.timeStamp, p };
       if (twice && s) { if (k > fit * 1.5) whole(); else zoom(4, ...p); }
     });
     canvas.addEventListener('pointermove', (e) => {
       if (!s || !fingers.has(e.pointerId)) return;
-      if (using) { fingers.set(e.pointerId, at(e)); tool.move(at(e)); return; }
-      const a = middle(); fingers.set(e.pointerId, at(e)); const b = middle();
+      const q = at(e), old = fingers.get(e.pointerId), put = () => fingers.set(e.pointerId, Object.assign(q, { from: old.from, time: old.time, type: old.type }));
+      if (doubt) { if (!slid(e.pointerId, q, SLIP)) return; drop(); }
+      if (using) {
+        if (e.pointerId === owner) { put(); tool.move(q); return; }
+        if (!slid(e.pointerId, q, SLIP * 2)) return;       // 置いた手のひらの、わずかな動き
+        drop();
+      }
+      const a = middle(); put(); const b = middle();
       x += b.x - a.x; y += b.y - a.y;
-      if (lastTap && Math.hypot(at(e)[0] - lastTap.p[0], at(e)[1] - lastTap.p[1]) > 12 * dpr()) lastTap = null;
+      if (lastTap && Math.hypot(q[0] - lastTap.p[0], q[1] - lastTap.p[1]) > 12 * dpr()) lastTap = null;
       if (a.gap > 10 && b.gap > 10) zoom(b.gap / a.gap, b.x, b.y); else { keep(); draw(); }
     });
-    ['pointerup', 'pointercancel'].forEach((n) => canvas.addEventListener(n, (e) => { if (!fingers.delete(e.pointerId) || !using) return; using = false; if (n === 'pointerup') tool.up(); else tool.cancel(); }));
+    ['pointerup', 'pointercancel'].forEach((n) => canvas.addEventListener(n, (e) => {
+      if (!fingers.has(e.pointerId)) return;
+      if (doubt) {            // 手のひらを置いたまま、軽く押した
+        const tap = n === 'pointerup' && doubt.id === e.pointerId && doubt.rest; drop();
+        if (tap) give(e.pointerId, false);
+      }
+      fingers.delete(e.pointerId); if (pen === e.pointerId) pen = null;
+      if (!using || owner !== e.pointerId) return;
+      using = false; owner = null; if (n === 'pointerup') tool.up(); else tool.cancel();
+    }));
+    document.addEventListener('visibilitychange', () => { if (document.hidden) forget(); });        // ほかのアプリへ移ると、離れたことが届かない
     canvas.addEventListener('wheel', (e) => { e.preventDefault(); if (s) zoom(Math.exp(-e.deltaY / 400), ...at(e)); }, { passive: false });
     new ResizeObserver(size).observe(canvas);
     return {
-      show(sheet) { s = sheet; fingers.clear(); lastTap = null; using = false; if (!s) { ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, canvas.width, canvas.height); if (tool) tool.drawn(); return; } size(); whole(); },
+      show(sheet) { forget(); s = sheet; k = fit; lastTap = null; if (!s) { ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, canvas.width, canvas.height); if (tool) tool.drawn(); return; } size(); whole(); },
       zoom: (r) => s && zoom(r, canvas.width / 2, canvas.height / 2), whole,
       use(t) { tool = t; }, dpr, pan(dx, dy) { x += dx; y += dy; keep(); draw(); }, now: () => ({ sheet: s, k, x, y, width: canvas.width, height: canvas.height }),
     };

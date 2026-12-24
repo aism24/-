@@ -431,12 +431,17 @@
   }
 
   // ---- 図面を見る(iPad・携帯) ----
+  // 端末の「戻る」(画面の端から指を滑らせるなど)で、アプリごと閉じずに図面だけを閉じるように、履歴を1つ足す。ふつうに閉じたときは、足した分を戻す
+  let leaving = false;
+  const marked = () => !!(history.state && history.state.zumen);
+  function mark() { if (!leaving && !marked()) history.pushState({ zumen: true }, ''); }
+  function unmark() { if (!leaving && marked()) { leaving = true; history.back(); } }
   let sheet = null, asking = 0;
   async function openZumen(link) {
     const mine = ++asking, msg = $('zumen-msg'); let name = link;
     try { name = decodeURIComponent(link).split('\\').pop(); } catch (e) { /* そのまま出す */ }
     $('zumen-name').textContent = name.replace(/\.tdf$/i, ''); $('zumen-info').textContent = ''; msg.hidden = false; msg.textContent = '図面を読み込んでいます…';
-    if (!$('zumen-box').open) $('zumen-box').showModal();
+    if (!$('zumen-box').open) { $('zumen-box').showModal(); mark(); }
     sheet = sheet || window.PaintZumen.viewer($('zumen')); sheet.show(null);
     if (TRIAL) openTools(false);
     try {
@@ -456,31 +461,37 @@
   let tools = null, notes = [], writing = null;
   const HINT = {
     size: '先に指2本で、測る所を大きく広げてください。測りたい所に指を少し止めると虫めがねが出るので、合わせて離します。すぐ動かすと、図面が動きます。2か所で寸法が出ます。拡大して描かれた所は合わないので、書いてある寸法を見てください',
-    note: '書きたい所を押すと、文字を入れられます。書いた文字は、押すと直せて、押したまま動かせます',
+    note: '書きたい所を押すと、文字を入れられます。書いた文字は、押すと直せて、押したまま動かせます。図面を閉じると消えます',
   };
   function openTools(ready) {
-    if (!tools) tools = window.PaintZumenTools.tools(sheet, $('zumen-over'), { change: showTools, edit: openNote, short: () => notice('点は、指を少し止めて、虫めがねが出てから合わせてください') });
+    if (!tools) tools = window.PaintZumenTools.tools(sheet, $('zumen-over'), { change: showTools, edit: openNote, short: () => notice('点は、指を少し止めて、虫めがねが出てから合わせてください'), far: () => notice('まだ小さいので、点を選べません。指2本か「＋」で、もっと広げてください') });
     clearTimeout(noticing); noticing = 0; closeForms(); $('zumen-tools').hidden = false; $('zumen-tools').inert = !ready;
     notes = []; tools.reset(notes);
   }
   // 図面を開いている間は、いつもの知らせ(toast)が図面の後ろに隠れるので、下の帯に出す
   let toolState = null, noticing;
   function notice(text) { $('zumen-hint').textContent = text; $('zumen-hint').hidden = false; clearTimeout(noticing); noticing = setTimeout(() => { noticing = 0; showTools(toolState); }, 6000); }
-  function closeForms() { $('note-form').hidden = true; writing = null; }
+  // 文字を入れている間は、図面と道具を止める(書きかけが消えないように)。閉じたあとも少しだけ止め、「決定」の2度押しが下の図面に当たらないようにする
+  let freeing;
+  function closeForms() {
+    if (!writing) return;
+    $('note-form').hidden = true; writing = null; $('zumen-tools').inert = false; showTools(toolState);
+    clearTimeout(freeing); freeing = setTimeout(() => $('zumen-box').classList.remove('writing'), 400);
+  }
   function showTools(s) {
     document.querySelectorAll('#zumen-tools [data-mode]').forEach((b) => { b.classList.toggle('on', b.dataset.mode === s.mode); b.setAttribute('aria-pressed', b.dataset.mode === s.mode); });
     $('size-back').disabled = !s.count && !s.half; $('size-clear').disabled = !s.count && !s.half;
     toolState = s; if (noticing) return;
-    $('zumen-hint').textContent = s.mode === 'size' && s.half ? '2か所目に指を少し止めてください。指2本で広げたり、動かしたりしてもかまいません' : HINT[s.mode] || ''; $('zumen-hint').hidden = !$('zumen-hint').textContent;
+    $('zumen-hint').textContent = writing ? '文字を入れて「決定」を押してください。書かないときは「やめる」を押してください' : s.mode === 'size' && s.half ? '2か所目に指を少し止めてください。指2本で広げたり、動かしたりしてもかまいません' : HINT[s.mode] || ''; $('zumen-hint').hidden = !$('zumen-hint').textContent;
   }
   function pickSize(size) { writing.size = size; document.querySelectorAll('#note-form [data-size]').forEach((b) => { b.classList.toggle('on', b.dataset.size === size); b.setAttribute('aria-pressed', b.dataset.size === size); }); }
   function openNote(n, fresh) {
-    closeForms(); writing = { note: n, fresh, size: n.size };
+    writing = { note: n, fresh, size: n.size }; clearTimeout(freeing); $('zumen-box').classList.add('writing'); $('zumen-tools').inert = true; clearTimeout(noticing); noticing = 0; showTools(toolState);
     $('note-text').value = n.text; $('note-del').hidden = fresh;
     pickSize(n.size); $('note-form').hidden = false; $('note-text').focus();
   }
   function saveNote(e) {
-    e.preventDefault(); const text = $('note-text').value.trim(), { note, fresh, size } = writing;
+    e.preventDefault(); if (!writing) return; const text = $('note-text').value.trim(), { note, fresh, size } = writing;
     if (!text) { notice('文字を入れてください'); return; }
     Object.assign(note, { text, size }); if (fresh) notes.push(note);
     closeForms(); tools.notes(notes);
@@ -698,7 +709,10 @@
   });
   // 端末の「戻る」でも最初の画面へ帰れるように、履歴を1つ足す
   $('chart-open').addEventListener('click', () => { history.pushState({ chart: true }, ''); showChart(true); loadChart(); });
-  window.addEventListener('popstate', () => showChart(false));
+  window.addEventListener('popstate', () => {
+    if (leaving) { leaving = false; if ($('zumen-box').open) mark(); return; }        // 戻し終わる前に、次の図面を開いていた
+    if ($('zumen-box').open) $('zumen-box').close(); else if (!$('chart').hidden) showChart(false);
+  });
   $('edit-open').addEventListener('click', openEdit);
   $('edit-cancel').addEventListener('click', () => { editing(null); $('login-msg').textContent = ''; });
   $('edit').addEventListener('click', (e) => {
@@ -721,7 +735,7 @@
   const hold = (e) => { if (e.cancelable && !(e.target.closest && e.target.closest('textarea'))) e.preventDefault(); };
   ['selectstart', 'dragstart', 'contextmenu', 'gesturestart', 'touchmove'].forEach((n) => $('zumen-box').addEventListener(n, hold, { passive: false }));
   $('zumen').addEventListener('touchstart', hold, { passive: false });
-  $('zumen-box').addEventListener('close', () => { if ($('zumen-box').open) return; asking++; if (tools) openTools(false); sheet.show(null); });        // 知らせは遅れて届く。もう開き直していれば何もしない
+  $('zumen-box').addEventListener('close', () => { if ($('zumen-box').open) return; unmark(); asking++; if (tools) openTools(false); sheet.show(null); });        // 知らせは遅れて届く。もう開き直していれば何もしない
   $('zumen-tools').addEventListener('click', (e) => { const m = e.target.dataset.mode; if (m) { closeForms(); tools.mode(m); } });
   $('size-back').addEventListener('click', () => { closeForms(); tools.back(); });
   $('size-clear').addEventListener('click', () => { closeForms(); tools.clear(); });

@@ -250,7 +250,8 @@ html:has(#zumen-box[open]) body{-webkit-user-select:none;user-select:none}
 #zumen-tools{display:flex;flex-wrap:wrap;gap:6px 18px;flex-basis:100%}
 #zumen-tools span{display:flex;flex-wrap:wrap;gap:6px}
 #zumen-tools button{white-space:nowrap}
-#zumen-tools button:disabled{opacity:.45}
+#zumen-tools button:disabled,#zumen-tools[inert]{opacity:.45}
+#zumen-box.writing #zumen{pointer-events:none}
 #zumen-tools .on,#note-form .on{background:#ffd84d;border-color:#d9ae00;font-weight:700}
 #zumen-hint{position:absolute;left:0;right:0;bottom:0;margin:0;padding:8px 12px;background:rgba(28,42,54,.86);color:#fff;font-size:15px;text-align:center;pointer-events:none}
 #note-form{position:absolute;top:8px;left:50%;transform:translateX(-50%);width:min(560px,calc(100% - 16px));display:grid;gap:10px;padding:12px;background:#fff;border:1px solid #8a97a3;border-radius:10px;box-shadow:0 6px 24px rgba(0,0,0,.3)}
