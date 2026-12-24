@@ -717,6 +717,10 @@
   $('shot').addEventListener('click', shot);
   document.addEventListener('click', (e) => { const b = e.target.closest('[data-zumen]'); if (b) openZumen(b.dataset.zumen); });
   $('zumen-close').addEventListener('click', () => $('zumen-box').close());
+  // 図面を開いている間は、長押しでの文字の選択・図面の持ち上げ(ドラッグ)・後ろの画面の動きを止める。文字の入力欄だけは、いつもどおり
+  const hold = (e) => { if (e.cancelable && !(e.target.closest && e.target.closest('textarea'))) e.preventDefault(); };
+  ['selectstart', 'dragstart', 'contextmenu', 'gesturestart', 'touchmove'].forEach((n) => $('zumen-box').addEventListener(n, hold, { passive: false }));
+  $('zumen').addEventListener('touchstart', hold, { passive: false });
   $('zumen-box').addEventListener('close', () => { if ($('zumen-box').open) return; asking++; if (tools) openTools(false); sheet.show(null); });        // 知らせは遅れて届く。もう開き直していれば何もしない
   $('zumen-tools').addEventListener('click', (e) => { const m = e.target.dataset.mode; if (m) { closeForms(); tools.mode(m); } });
   $('size-back').addEventListener('click', () => { closeForms(); tools.back(); });
