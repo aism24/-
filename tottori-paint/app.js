@@ -15,6 +15,7 @@
   const valueOf = (p, k) => { const v = p.cells ? p.cells[LIST[k]] : COLUMNS[k][1](p); return k === 'weight' && v && !isNaN(v) ? Number(v).toFixed(3) : v || ''; };
   // 図面を開けるのは、実寸法師の入ったWindowsのパソコンだけ。iPad・携帯では普通の文字にする
   const PC = /Windows NT/.test(navigator.userAgent);
+  // iPad・携帯では、製品名と図番を押すと、社内PCが送っておいた図面をこの画面の中で見られる(zumen.js)。図面を送っていない工事では普通の文字
   const SHOW = window.PAINT_COLUMNS.filter((c) => COLUMNS[c]);
   const store = {
     get(k, d) { try { const v = localStorage.getItem('tottori-paint:' + k); return v === null ? d : JSON.parse(v); } catch (e) { return d; } },
@@ -260,6 +261,7 @@
       const v = valueOf(p, k), s = el('td', [COLUMNS[k][2], k === 'mark' && 'mark', !v && 'empty'].filter(Boolean).join(' ')); s.dataset.label = COLUMNS[k][0];
       let box = s;
       if (PC && p.link && v && (k === 'mark' || k === 'zu')) { box = el('a'); box.href = p.link; box.title = '実寸法師で開く'; s.append(box); }
+      else if (!PC && info && info.drawings && p.link && v && (k === 'mark' || k === 'zu')) { box = el('button', 'zu'); box.type = 'button'; box.dataset.zumen = p.link; box.title = '図面を見る'; s.append(box); }
       box.append(k === 'mark' ? el('i', p.made ? 'made' : '', v) : v); tr.append(s);
     });
     row.append(tr);
@@ -424,6 +426,25 @@
     const row = document.querySelector('#list .hit'); if (!row) return;
     const top = height(document.querySelector('.tools')) + height(row.closest('.block').querySelector('.head')) + 40;
     window.scrollTo(0, Math.max(0, window.scrollY + row.querySelector('.mark').getBoundingClientRect().top - top)); follow();
+  }
+
+  // ---- 図面を見る(iPad・携帯) ----
+  let sheet = null, asking = 0;
+  async function openZumen(link) {
+    const mine = ++asking, msg = $('zumen-msg'); let name = link;
+    try { name = decodeURIComponent(link).split('\\').pop(); } catch (e) { /* そのまま出す */ }
+    $('zumen-name').textContent = name.replace(/\.tdf$/i, ''); $('zumen-info').textContent = ''; msg.hidden = false; msg.textContent = '図面を読み込んでいます…';
+    if (!$('zumen-box').open) $('zumen-box').showModal();
+    sheet = sheet || window.PaintZumen.viewer($('zumen')); sheet.show(null);
+    try {
+      const a = await call({ action: 'drawing', link }, 2);
+      if (mine !== asking) return;            // 待つ間に閉じたか、別の図面を開いた
+      sheet.show(window.PaintZumen.prepare(window.PaintZumen.read(Uint8Array.from(atob(a.data), (c) => c.charCodeAt(0)))));
+      msg.hidden = true;
+      [`図面の更新 ${a.stamp.slice(0, 16)}`, a.checked && `最新か確かめた時刻 ${a.checked.slice(5, 16)}`].filter(Boolean).forEach((t) => $('zumen-info').append(el('span', '', t)));
+    } catch (e) {
+      if (mine === asking) msg.textContent = e.server ? e.message : e instanceof TypeError || e.name === 'AbortError' || navigator.onLine === false ? '電波がないため、図面を読み込めませんでした' : e.message;
+    }
   }
 
   // ---- 図面を開く準備(Windowsだけ) ----
@@ -655,6 +676,12 @@
   $('reg-copy').addEventListener('click', copyReg);
   $('reg-close').addEventListener('click', () => $('reg-box').close());
   $('shot').addEventListener('click', shot);
+  document.addEventListener('click', (e) => { const b = e.target.closest('[data-zumen]'); if (b) openZumen(b.dataset.zumen); });
+  $('zumen-close').addEventListener('click', () => $('zumen-box').close());
+  $('zumen-box').addEventListener('close', () => { if ($('zumen-box').open) return; asking++; sheet.show(null); });        // 知らせは遅れて届く。もう開き直していれば何もしない
+  $('zumen-in').addEventListener('click', () => sheet.zoom(1.6));
+  $('zumen-out').addEventListener('click', () => sheet.zoom(1 / 1.6));
+  $('zumen-all').addEventListener('click', () => sheet.whole());
   $('shot-file').addEventListener('change', (e) => { if (e.target.files[0]) readShot(e.target.files[0]); });
   $('shot-close').addEventListener('click', () => $('shot-box').close());
   $('shot-again').addEventListener('click', () => { $('shot-box').close(); shot(); });

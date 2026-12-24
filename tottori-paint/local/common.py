@@ -76,9 +76,9 @@ def drawing_links(path):
         return None
 
 
-def links_mark(links):
+def links_mark(links, names):
     """リンクの中身を表す短い印。変わったら取り込み直す。頭の数字は、取り込む列を変えたときに上げる"""
-    return '2-' + hashlib.md5(repr(sorted(links.items())).encode()).hexdigest()[:12]
+    return '3-' + hashlib.md5(repr([sorted(links.items()), sorted(names.items())]).encode()).hexdigest()[:12]
 
 
 def gas(url, body):

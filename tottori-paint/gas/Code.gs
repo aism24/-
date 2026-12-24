@@ -16,20 +16,23 @@
  *                  Excel保存日時: 出荷リストに書けた時刻。入った製品は、アプリの一覧から消える
  *   Excel保存依頼  「Excel保存」の依頼。社内PCが受け取り、出荷リストに書いて結果を返す
  *   製品_工事番号  出荷リストの製品。取り込みのたびに作り、中身を入れ替える
+ *   図面           iPad・携帯で見る図面の一覧。図面そのもの(圧縮した .tdf)は、このスプレッドシートと同じ場所に作るフォルダ「図面（iPad表示用）」に置く。
+ *                  社内PCが送り、塗装が終わってExcel保存も済んだ図面は消す。シートの行を消すと、要るものは社内PCが送り直す
  *   表示用         アプリへ返す製品のデータ。1行=1工事で、長い文字に固めてある(「製品_工事番号」を1マスずつ読むと遅いため)
  *
  * 合言葉は使わない(2026-12-23 ユーザー指示)。URLを知っていれば読み書きできる。
  * 図面のリンクには社内サーバーのフォルダ名が入る(ユーザーに伝えて了承済み。社内ネットワークの外からは開けない)
  *
- * 最初に1回 setup を実行する。
+ * 最初に1回 setup を実行する。2026-12-24f から図面をドライブに置くので、貼り替えた後にもう1回 setup を実行して、ドライブの使用を許可する。
  * デプロイ: ウェブアプリ ／ 次のユーザーとして実行=自分 ／ アクセスできるユーザー=全員
  */
-const CODE_VERSION = '2026-12-24e';
+const CODE_VERSION = '2026-12-24f';
 const HEAD = {
   '取り込み': ['工事番号', '工事名', '出荷リスト', '取込日時', '版', '出荷リストの更新日時', 'リンクの印'],
   '塗装記録': ['記録日時', '工事番号', 'キー', '値', '担当者', '送信番号', 'Excel保存日時'],
   'Excel保存依頼': ['依頼日時', '工事番号', '担当者', '状態', '結果', '依頼番号'],
   '表示用': ['工事番号', '版', 'データ'],
+  '図面': ['リンク', '工事番号', '図面の更新日時', 'ファイルID', '送信日時'],
 };
 const PRODUCT = ['キー', '節', 'ブロック', '建方日', '部位', '加工先', '図番', '製品マーク', 'サイズ', '長さ', '本数', '重量', '塗装', '形状', '加工日', '出荷リストの塗装'];
 const DETAIL = 15;        // 製品ごとに後ろへ付く、一覧の14列と図面のリンク。未塗装の製品だけに付く
@@ -38,6 +41,7 @@ const VALUE = /^(\d{4}\/\d{2}\/\d{2}|×|未)$/;
 
 function setup() {
   Object.keys(HEAD).forEach(function (name) { make_(name, HEAD[name]); });
+  drawingFolder_();
 }
 // 無いシートだけ作る。図番や製品マークが日付や数字に変わらないように、全部の列を文字にしておく
 function make_(name, head) {
@@ -63,6 +67,9 @@ function doPost(e) {
     if (body.action === 'ocr') return ocr_(body);          // 中で短いロックを取るので、下のロックの外で動かす
     if (body.action === 'state') return state_(String(body.koji), String(body.version || ''));
     if (body.action === 'chart') return chart_();
+    if (body.action === 'drawing') return drawing_(String(body.link));
+    if (body.action === 'drawings') return drawings_(body);
+    if (body.action === 'drawingsPut') return drawingsPut_(body);      // ファイルを作る間は時間がかかるので、中で短いロックを取る
     const lock = LockService.getScriptLock();
     lock.waitLock(30000);
     try {
@@ -169,6 +176,7 @@ function state_(koji, version) {
   latest_(rows_('塗装記録'), koji, function (key, r) { marks[key] = [r[3], r[4], r[0], r[6] || '', r[5]]; });
   const jobs = rows_('Excel保存依頼').filter(function (r) { return r[1] === koji; }), job = jobs[jobs.length - 1];
   const result = { koji: info, marks: marks, people: names.people, offices: names.offices || [], excel: job ? { at: job[0], who: job[2], state: job[3], result: job[4] } : null };
+  info.drawings = drawingRows_().some(function (r) { return r[1] === koji; });       // iPadで図面を見られる工事か
   if (version !== info.version) {
     result.products = packed_(koji, info.version) || rows_('製品_' + koji);
   }
@@ -351,6 +359,76 @@ function append_(sh, rows) {
   const start = sh.getLastRow() + 1, need = start + rows.length - 1;
   if (sh.getMaxRows() < need) sh.insertRowsAfter(sh.getMaxRows(), need - sh.getMaxRows());
   sh.getRange(start, 1, rows.length, rows[0].length).setNumberFormat('@').setValues(rows);
+}
+
+// ===== 図面: iPad・携帯で見る図面(.tdf)。社内PCの drawings.py が送る =====
+function drawingRows_() {
+  const sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('図面');
+  return sh ? sh.getDataRange().getDisplayValues().slice(1).filter(function (r) { return r[0]; }) : [];
+}
+function drawingFolder_() {
+  const props = PropertiesService.getScriptProperties(), id = props.getProperty('drawingFolder');
+  if (id) { try { const f = DriveApp.getFolderById(id); if (!f.isTrashed()) return f; } catch (err) { /* 消されていたら作り直す */ } }
+  const parents = DriveApp.getFileById(SpreadsheetApp.getActiveSpreadsheet().getId()).getParents();
+  const folder = (parents.hasNext() ? parents.next() : DriveApp.getRootFolder()).createFolder('図面（iPad表示用）');
+  props.setProperty('drawingFolder', folder.getId());
+  return folder;
+}
+// 要る図面(塗装が残っている製品のもの)と、今ある図面。アプリの一覧(app.js の listed)と同じ決まりで、
+// 未塗装の製品と、塗装済でもExcel保存がまだの製品を「残っている」とみる
+function drawings_(body) {
+  const done = imported_(), log = rows_('塗装記録'), want = {}, skipKoji = body.skipKoji || [], skipPlants = body.skipPlants || [];
+  Object.keys(done).forEach(function (koji) {
+    if (skipKoji.indexOf(koji) >= 0) return;
+    const products = packed_(koji, done[koji].version), marks = {};
+    if (!products) throw new Error('出荷リストを取り込んでいる途中です: ' + koji);       // 要らない図面と見間違えて消さない
+    latest_(log, koji, function (key, r) { marks[key] = r; });
+    products.forEach(function (p) {
+      const link = p.length > PRODUCT.length ? p[p.length - 1] : '', m = marks[p[0]];
+      if (!link || skipPlants.indexOf(p[5]) >= 0) return;
+      if (m ? m[3] === '未' || (m[3] !== '×' && !m[6]) : !p[15]) want[link] = koji;
+    });
+  });
+  return { want: Object.keys(want).map(function (l) { return { link: l, koji: want[l] }; }), have: drawingRows_().map(function (r) { return { link: r[0], stamp: r[2] }; }) };
+}
+// files=[{link, koji, stamp, data(gzipしたものをbase64で)}] を置いて差し替え、drop の図面を消す(ドライブのゴミ箱へ)。done=true は、社内PCが全部を確かめ終わったとき
+function drawingsPut_(body) {
+  const files = body.files || [], gone = {}, old = [], known = imported_();
+  files.forEach(function (f) {
+    if (!/^jissun:\/\/.+\.tdf$/i.test(f.link) || !known[f.koji] || !f.data) throw new Error('図面の形が正しくありません');
+  });
+  const folder = files.length ? drawingFolder_() : null, made = files.map(function (f) {
+    const name = drawingName_(f.link);
+    return [f.link, f.koji, f.stamp, folder.createFile(Utilities.newBlob(Utilities.base64Decode(f.data), 'application/x-gzip', f.koji + '_' + name + '.gz')).getId(), time_()];
+  });
+  files.forEach(function (f) { gone[f.link] = true; });
+  (body.drop || []).forEach(function (l) { gone[l] = true; });
+  const lock = LockService.getScriptLock();
+  try {
+    lock.waitLock(30000);
+    if (Object.keys(gone).length) {
+      const sh = make_('図面', HEAD['図面']), before = drawingRows_();
+      const rows = before.filter(function (r) { if (gone[r[0]]) old.push(r[3]); return !gone[r[0]]; }).concat(made);
+      if (sh.getLastRow() > 1) sh.getRange(2, 1, sh.getLastRow() - 1, HEAD['図面'].length).clearContent();
+      append_(sh, rows);
+    }
+    if (body.done) PropertiesService.getScriptProperties().setProperty('drawingsChecked', time_());
+    SpreadsheetApp.flush();
+  } catch (err) {
+    made.forEach(function (r) { trash_(r[3]); });
+    throw err;
+  } finally { lock.releaseLock(); }
+  old.forEach(trash_);
+  return {};
+}
+function trash_(id) { try { DriveApp.getFileById(id).setTrashed(true); } catch (err) { /* もう無い */ } }
+function drawingName_(link) { return decodeURIComponent(link).split('\\').pop(); }
+// 1枚の図面。圧縮を戻して返す(古いiPadでも開けるように)
+function drawing_(link) {
+  const row = drawingRows_().filter(function (r) { return r[0] === link; })[0];
+  if (!row) throw new Error('この図面は、まだ届いていません。\n社内のパソコンが10分ごとに送っています');
+  const zip = DriveApp.getFileById(row[3]).getBlob().setContentType('application/x-gzip');
+  return { name: drawingName_(link), stamp: row[2], checked: PropertiesService.getScriptProperties().getProperty('drawingsChecked') || '', data: Utilities.base64Encode(Utilities.ungzip(zip).getBytes()) };
 }
 
 // ===== 製品名撮影: 写真の文字を Gemini で読む(キーの使い方は shipping-list-link と同じ) =====
