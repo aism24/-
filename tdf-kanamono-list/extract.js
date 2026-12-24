@@ -3814,7 +3814,9 @@
           }
           if (!pl) return;
           used[m.text] = twin.length ? 0 : 1;
-          add(pl.text, m.text, 1, /デッキ受/.test(P.layers[bx.lay - 1] || '') ? 'デッキ受け' : '');   // デッキ受けのレイヤの箱は備考 デッキ受け(2026-12-18 ユーザー回答)
+          // 同じ符号なのに箱の長さが違えば、どちらかの符号の書き間違いの疑い(2026-12-24 ユーザー回答、5B-19: OBBY187 の箱が 880.5 と 2620)
+          var miss = twin.some(function (u) { return !nearBox(bx, u) && !boxes.some(function (b) { return nearBox(b, u) && b.lay === bx.lay && Math.abs((b.x1 - b.x0) - (bx.x1 - bx.x0)) < 1; }); });
+          add(pl.text, m.text, 1, (/デッキ受/.test(P.layers[bx.lay - 1] || '') ? 'デッキ受け' : '') + (miss ? '・要確認(マーク間違い)' : ''));   // デッキ受けのレイヤの箱は備考 デッキ受け(2026-12-18 ユーザー回答)
         });
       })();
       // 板の表記と組にならない GEN の符号で、引出線の先が断面図の中の板(平行な2本の線)のもの(2026-12-11 ユーザー指摘、桜島 4G-08 の H断面「OGAR111」:
@@ -6761,7 +6763,7 @@
           var m = kinds[ok[0]]; if (m[2] === m[3]) return;
           var it = items[lb.size + '|' + lb.mark]; delete items[lb.size + '|' + lb.mark];
           it.size = 'PL-' + m[2] + '/' + m[3]; items[it.size + '|' + lb.mark] = it; btOpts[lb.mark] = [parseFloat(m[2]), parseFloat(m[3])];
-          it.ngBt = '要確認(図面の表記はBT-' + T.filter(function (u) { return Math.abs(u.x - lb.sx) < 1 && Math.abs(u.y - lb.sy) < 1; })[0].text.slice(3) + ')';
+          it.ngBt = '図面NG(板厚違い)';   // 2026-12-24 ユーザー回答「BT-454x199x9x12 の書き間違い」
         });
       }
       // 平面図の下地の材(2026-12-23 ユーザー確認「表で OK」、桜島 4B-05〜4B-29。4階小梁から平面図の LGS下地 の材も ALC下地 のレイヤに描かれる):
@@ -6830,10 +6832,9 @@
             if (best) put(sh, best.d, best.n * al[sh].nLab, /^ALC下地$/, 'ALC下地');
           });
         }
-        // 外装ALC下地の [150 の「L=2900x2p」(1本を分けて付ける。4B-15): 長さ・本数を書き換える
+        // 外装ALC下地の [150 の「L=2900x2p」(1本を分けて付ける。4B-15・5B-15・3B-13): 長さ・本数を書き換える(2026-12-24 ユーザー回答「2900×2本」)
         T.forEach(function (u) {
           var q = /^L=([0-9.]+)x([0-9]+)p$/.exec(u.text); if (!q || !inView(v, u)) return;
-          if (v.products.some(function (p) { return p.name === '3Sb596-2'; })) return;   // 3B-13 は同じ赤字だが 5800×1 でユーザー確認済み(2026-12-17)。どちらにそろえるか確認中
           var l1 = parseFloat(q[1]), p1 = parseInt(q[2], 10);
           Object.keys(items).some(function (k) {
             var it = items[k]; if (!/^\[-/.test(it.size) || typeof it.name !== 'number' || it.n !== 1 || Math.abs(it.name - l1 * p1) > 2) return false;
@@ -6847,6 +6848,13 @@
           if (ks.some(function (q) { return q !== k && items[q].size === it.size && items[q].notes.indexOf('外装ALC下地') >= 0; }) && ks.some(function (q) { return /^L-75x/.test(items[q].size) && items[q].name === it.name && items[q].n === it.n; })) delete items[k];
         });
         fix4B();
+        // 平面図の寸法に沿って縦に「外装ALC下地 [150」「外装ALC下地 L75」と書かれた図は、[-150・L-75x75x6 の備考も書き込みどおり「外装ALC下地」
+        // (2026-12-24 ユーザー回答、3B-31・4B-21・5B-21)
+        var gai = function (tx) { return T.some(function (u) { return u.text === tx && u.tb && u.tb.rot > 1.3 && inView(v, u) &&
+          T.some(function (w) { return w.text === '外装ALC下地' && w.tb && Math.abs(w.tb.rot - u.tb.rot) < 0.03 && inView(v, w) && dist(u, w) < 800; }); }); };
+        if (gai('[150') && gai('L75')) Object.keys(items).forEach(function (k) {
+          var it = items[k]; if (/^(\[-150x|L-75x75x6$)/.test(it.size) && it.notes.every(function (n) { return !n || n === 'ALC下地'; })) it.notes = ['外装ALC下地'];
+        });
         // 上下に同じ [150 が描かれた ALC下地の断面(5B-30 の E断面)で、平面図の フランジ幅×長さ の箱の数しか数えていなければ、その2倍
         Object.keys(secInfo).forEach(function (L1) {
           var si = secInfo[L1]; if (si.title.sub !== 'ALC下地' || !flagsBySec[L1] || si.shapes.length !== 2 || si.shapes[0] !== si.shapes[1] || !/^\[-/.test(si.shapes[0])) return;
@@ -6919,6 +6927,10 @@
       var byName = {};
       p.items.forEach(function (it) { if (it.name && /^G?PL-/.test(it.size)) (byName[it.name] = byName[it.name] || []).push(it); });
       Object.keys(byName).forEach(function (nm) {
+        // 同じ符号が別の板厚(寸法の無い PL どうし)に同じ枚数ずつ付いていれば、どちらかの符号の書き間違いの疑い(2026-12-24 ユーザー回答、5B-13 の OBBY177: PL-6・PL-9 各1)
+        var two = byName[nm];
+        if (two.length === 2 && two.every(function (it) { return /^PL-[0-9.]+$/.test(it.size); }) && two[0].size !== two[1].size && two[0].n === two[1].n)
+          two.forEach(function (it) { it.note = (it.note ? it.note + '・' : '') + '要確認(マーク間違い)'; });
         var g = byName[nm].filter(function (it) { return /^G/.test(it.size); }), pl = byName[nm].filter(function (it) { return !/^G/.test(it.size); });
         if (!g.length || !pl.length || !g.every(function (a) { return pl.every(function (b) { return a.size.slice(1) === b.size; }); })) return;
         var sum = function (a) { return a.reduce(function (s, it) { return s + it.n; }, 0); };
