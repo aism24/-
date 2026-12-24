@@ -164,16 +164,16 @@ window.PaintZumen = (function () {
     // 道具を使う間、2本目の指が触れたら、広げるつもりか、置いた手のひら(離れたことが届かなかった指も)かを見分ける。
     // どれかの指が動けば拡大。STILLだけ動かなければ、あとから触れた指を道具に渡し、先の指は無いものとする
     const STILL = 250, SLIP = 12, REST = 400;       // ミリ秒・px・ミリ秒(これより長く置いてある指は、手のひらとみる)
-    let owner = null, pen = null, doubt = null;      // owner: 道具を使っている指。pen: 触れているペン。doubt: 見分けている途中
+    let owner = null, pen = null, penTime = 0, doubt = null;      // owner: 道具を使っている指。pen: 触れているペン。doubt: 見分けている途中
     const drop = () => { if (using) { using = false; tool.cancel(); } owner = null; if (doubt) clearTimeout(doubt.timer); doubt = null; };
     const forget = () => { drop(); fingers.clear(); pen = null; };
     const give = (id, now) => { owner = id; using = tool.down(fingers.get(id), now); if (!using) owner = null; return using; };
     const slid = (id, p, far) => { const f = fingers.get(id); return Math.hypot(p[0] - f.from[0], p[1] - f.from[1]) > far * dpr(); };
     canvas.addEventListener('pointerdown', (e) => {
-      if (pen !== null && e.pointerType === 'touch') return;             // ペンで押している間の指は、手のひら
+      if (pen !== null && e.pointerType === 'touch') { if (e.timeStamp - penTime < 1500) return; forget(); }      // ペンで押している間の指は、手のひら。しばらく動きの無いペンは、離れたことが届かなかったとみる
       if (e.isPrimary || e.pointerType === 'pen') forget();              // ほかに触れている指は無い。残っていれば、離れたことが届かなかった指
       const p = at(e); p.from = p; p.time = e.timeStamp; p.type = e.pointerType; canvas.setPointerCapture(e.pointerId);
-      const before = [...fingers.values()]; fingers.set(e.pointerId, p); if (e.pointerType === 'pen') pen = e.pointerId;
+      const before = [...fingers.values()]; fingers.set(e.pointerId, p); if (e.pointerType === 'pen') { pen = e.pointerId; penTime = e.timeStamp; }
       if (s && tool && tool.busy()) {
         lastTap = null;
         if (!before.length) { give(e.pointerId, false); return; }
@@ -188,6 +188,7 @@ window.PaintZumen = (function () {
     });
     canvas.addEventListener('pointermove', (e) => {
       if (!s || !fingers.has(e.pointerId)) return;
+      if (e.pointerId === pen) penTime = e.timeStamp;
       const q = at(e), old = fingers.get(e.pointerId), put = () => fingers.set(e.pointerId, Object.assign(q, { from: old.from, time: old.time, type: old.type }));
       if (doubt) { if (!slid(e.pointerId, q, SLIP)) return; drop(); }
       if (using) {
