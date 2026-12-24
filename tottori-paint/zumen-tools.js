@@ -1,6 +1,6 @@
 'use strict';
 // 図面の画面(zumen.js)の上で、寸法を測り、文字を書く。元の図面には書き込まない。
-// 測った寸法は図面を閉じると消える。文字は呼び出し側(app.js)が図面ごとに保存する。
+// 寸法も文字も、図面を閉じると消える(ユーザー指示)。
 // 点は図面の座標(mm)で持つので、拡大しても、図枠の位置が変わっても、同じ場所に出る。
 window.PaintZumenTools = (function () {
   const RED = '#d0021b', BLUE = '#0057d9', SIZES = { s: 4, m: 7, l: 12 }, LEAST = 13;      // 文字の高さ(A1の紙の上でのmm)と、画面でこれより小さくしない大きさ(px)
@@ -155,7 +155,7 @@ window.PaintZumenTools = (function () {
           tell();
         } else if (held) {
           const h = held; held = null; touched = null;
-          if (h.note) { if (h.moved) on.moved(h.note); else on.edit(h.note, false); }
+          if (h.note) { if (!h.moved) on.edit(h.note, false); }
           else if (!h.moved) on.edit({ ...toSheet(h.from), text: '', size: 'm' }, true);
         }
         draw();

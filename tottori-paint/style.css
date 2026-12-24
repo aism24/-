@@ -253,4 +253,3 @@ html:has(#zumen-box[open]){overflow:hidden}
 #note-form textarea{font:inherit;font-weight:400;width:100%;padding:8px 10px;border:1px solid #b8c4cf;border-radius:8px;resize:vertical}
 #note-form .row,#fit-form .row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:flex-end;margin:0}
 #note-form .sizes{display:flex;gap:6px;margin-right:auto}
-#note-who{font-size:14px}
