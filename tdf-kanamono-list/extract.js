@@ -6593,6 +6593,31 @@
         var delB = function (re, f) { Object.keys(items).forEach(function (k) { if (re.test(items[k].size) && f(items[k])) delete items[k]; }); };
         var isNum = function (t) { return /^[0-9]+(\.[0-9]+)?$/.test(t.text); };
         var plan = function (t) { return inView(v, t) && !sectionOf(t, titles); };
+        // 平面図の「GPL-16 / OBY329」とウェブを挟んで反対側に、同じ幅の✕の箱(裏当ての板)があるのに「PL-16」の表記が図に無いもの
+        // (2026-12-24 ユーザー回答「図面NG。PL-16 が引出線で書かれている 4B が正しい」、桜島 5B-21 の 5CSb48M-1。4B-21 は PL-16 OBRY243): 切板名空欄・1枚・備考「図面NG(表記漏れ)」
+        elevLabels.forEach(function (lb) {
+          var gm = /^GPL-([0-9.]+)$/.exec(lb.size); if (!gm || !lb.mark || !plan({ x: lb.sx, y: lb.sy, text: lb.size })) return;
+          var th = gm[1], rePl = new RegExp('^[0-9]*PL-' + th.replace('.', '\\.') + '(x|$)');
+          if (items['PL-' + th + '|'] || T.some(function (u) { return rePl.test(u.text) && plan(u); })) return;
+          var near4 = function (a, b) { return Math.abs(a - b) < 0.6; };
+          var box = function (l) { return { x0: Math.min(l[0], l[2]), x1: Math.max(l[0], l[2]), y0: Math.min(l[1], l[3]), y1: Math.max(l[1], l[3]) }; };
+          var loc = L.filter(function (l) { return Math.abs(l[0] - lb.sx) < 1500 && Math.abs(l[1] - lb.sy) < 2000 && inView(v, { x: l[0], y: l[1] }); });
+          var hz = function (x0, x1, y) { return loc.some(function (l) { var b = box(l); return near4(b.y0, y) && near4(b.y1, y) && near4(b.x0, x0) && near4(b.x1, x1); }); };
+          var dg = loc.filter(function (l) { return Math.abs(l[0] - l[2]) > 50 && Math.abs(l[1] - l[3]) > 50; }), hit = {};
+          dg.forEach(function (d) {
+            var b = box(d), up = (d[2] - d[0]) * (d[3] - d[1]) > 0; if (!up) return;
+            if (!dg.some(function (e) { var c = box(e); return (e[2] - e[0]) * (e[3] - e[1]) < 0 && near4(c.x0, b.x0) && near4(c.x1, b.x1) && near4(c.y0, b.y0) && near4(c.y1, b.y1); }) || !hz(b.x0, b.x1, b.y0) || !hz(b.x0, b.x1, b.y1)) return;
+            // 反対側の GPL: 箱からウェブの厚さ(5〜30)だけ離れた同じ幅の横線の両端から、箱と逆の向きへ縦線が出る
+            [[b.y1, 1], [b.y0, -1]].forEach(function (q) {
+              if (loc.some(function (l) {
+                var c = box(l), gap = (c.y0 - q[0]) * q[1];
+                if (!near4(c.y0, c.y1) || !near4(c.x0, b.x0) || !near4(c.x1, b.x1) || gap < 5 || gap > 30) return false;
+                return [b.x0, b.x1].every(function (x) { return loc.some(function (w) { var e = box(w), st = q[1] > 0 ? e.y0 : e.y1, len = e.y1 - e.y0; return near4(e.x0, x) && near4(e.x1, x) && near4(st, c.y0) && len > b.y1 - b.y0 + 5; }); });
+              })) hit[Math.round(b.x0) + '_' + Math.round(b.y0)] = 1;
+            });
+          });
+          if (Object.keys(hit).length === 1) add('PL-' + th, '', 1, '図面NG(表記漏れ)');
+        });
         // (a) 継手の名前(HBJ20W など)は切板の符号ではない(4B-21)
         //     その表記のすぐそば(350以内)に、ほかの同じサイズの表記の符号と同じ赤字が書かれていれば、その符号の板(5B-30 の OBY155: 上下の GPL-9 の片方が HBJ20W と組になっていた)
         elevLabels.forEach(function (lb) {
