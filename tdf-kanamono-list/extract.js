@@ -6590,6 +6590,32 @@
       });
       // 桜島 4B-05〜4B-30 の確認表(2026-12-23 ユーザー「とりあえず表で OK」)の、図の形ごとの数え方
       function fix4B() {
+        // デッキ受けのレイヤの「FB-12x100」の引出線(下線の端から何本でも)の先が、✕の箱の中心を指すもの(2026-12-24、桜島 4B-21 の 12/22版 4CSb48M-1:
+        // BT の右端のフランジの下の 50x100 の✕の箱2つ)。箱の一辺 = 表記の幅、もう一辺 = 長さ。箱1つ1枚。ほかの決まりで拾えたサイズは数えない
+        (function () {
+          var cnt = {};
+          T.filter(function (t) { return /^FB-[0-9.]+x[0-9.]+$/.test(t.text) && /デッキ受け/.test(P.layers[t.lay - 1] || '') && inView(v, t) && !sectionOf(t, titles) && !Object.keys(items).some(function (k) { return items[k].size === t.text; }); }).forEach(function (t) {
+            var w = parseFloat(t.text.split('x')[1]);
+            var ul = L.find(function (l) { return l[4] === t.lay && Math.abs(l[1] - l[3]) < 0.5 && Math.abs(l[1] - t.y) < 20 && Math.abs(l[0] - l[2]) > 300 && Math.min(Math.abs(l[0] - t.x), Math.abs(l[2] - t.x)) < 20; });
+            if (!ul) return;
+            [[ul[0], ul[1]], [ul[2], ul[3]]].forEach(function (e) {
+              L.forEach(function (l) {
+                if (l === ul || l[4] !== t.lay || Math.abs(l[1] - l[3]) < 0.5) return;
+                var tip = Math.hypot(l[0] - e[0], l[1] - e[1]) < 1 ? { x: l[2], y: l[3] } : Math.hypot(l[2] - e[0], l[3] - e[1]) < 1 ? { x: l[0], y: l[1] } : null;
+                if (!tip) return;
+                // 先を中心とする、向きが逆で外形が同じ対角線2本
+                var dg = L.filter(function (d) { return d !== l && Math.abs(d[0] - d[2]) > 5 && Math.abs(d[1] - d[3]) > 5 && Math.abs((d[0] + d[2]) / 2 - tip.x) < 2 && Math.abs((d[1] + d[3]) / 2 - tip.y) < 2; });
+                dg.some(function (a) {
+                  var aw = Math.abs(a[0] - a[2]), ah = Math.abs(a[1] - a[3]), sg = (a[2] - a[0]) * (a[3] - a[1]) > 0;
+                  var len = Math.abs(ah - w) < 0.6 ? aw : Math.abs(aw - w) < 0.6 ? ah : 0;
+                  if (!len || !dg.some(function (b) { return ((b[2] - b[0]) * (b[3] - b[1]) > 0) !== sg && Math.abs(Math.abs(b[0] - b[2]) - aw) < 0.6 && Math.abs(Math.abs(b[1] - b[3]) - ah) < 0.6; })) return false;
+                  var k = t.text + '|' + Math.round(len * 10) / 10; (cnt[k] = cnt[k] || {})[Math.round(tip.x) + '_' + Math.round(tip.y)] = 1; return true;
+                });
+              });
+            });
+          });
+          Object.keys(cnt).forEach(function (k) { add(k.split('|')[0], parseFloat(k.split('|')[1]), Object.keys(cnt[k]).length, 'デッキ受け'); });
+        })();
         var delB = function (re, f) { Object.keys(items).forEach(function (k) { if (re.test(items[k].size) && f(items[k])) delete items[k]; }); };
         var isNum = function (t) { return /^[0-9]+(\.[0-9]+)?$/.test(t.text); };
         var plan = function (t) { return inView(v, t) && !sectionOf(t, titles); };
