@@ -14,7 +14,8 @@
   const LIST = Object.assign(Object.create(null), Object.fromEntries(['plant', 'zu', 'mark', 'size', 'note1', 'note2', 'len', 'n', 'weight', 'kind', 'shape', 'j1', 'j2', 'splf'].map((k, i) => [k, i])));
   const valueOf = (p, k) => { const v = p.cells ? p.cells[LIST[k]] : COLUMNS[k][1](p); return k === 'weight' && v && !isNaN(v) ? Number(v).toFixed(3) : v || ''; };
   // 図面を開けるのは、実寸法師の入ったWindowsのパソコンだけ。iPad・携帯では普通の文字にする
-  const PC = /Windows NT/.test(navigator.userAgent);
+  const TRIAL = !!window.PAINT_TRIAL;          // 試作。本物の記録には書き込まない
+  const PC = !TRIAL && /Windows NT/.test(navigator.userAgent);       // 試作は、パソコンでも図面をこの画面で開く
   // iPad・携帯では、製品名と図番を押すと、社内PCが送っておいた図面をこの画面の中で見られる(zumen.js)。図面を送っていない工事では普通の文字
   const SHOW = window.PAINT_COLUMNS.filter((c) => COLUMNS[c]);
   const store = {
@@ -65,6 +66,7 @@
 
   // ---- 通信 ----
   async function call(body, tries = 3) {
+    if (TRIAL && ['record', 'excel', 'people', 'opened'].includes(body.action)) { const e = new Error('試作の画面なので、保存はしません'); e.server = true; throw e; }
     let error;
     for (let i = 0; i < tries; i++) {
       const stop = new AbortController(), timer = setTimeout(() => stop.abort(), 60000);
@@ -89,7 +91,7 @@
     const box = $('sync'), n = mine().length; box.textContent = '';
     const k = kojis.find((x) => x.no === koji); $('who').textContent = `${k ? k.no + ' ' + k.name : ''}　担当: ${me}`;
     $('save').textContent = saving ? '保存中…' : n ? `データ保存 ${n}件` : 'データ保存';
-    $('save').disabled = saving; $('saves').hidden = !info; $('excel').hidden = !isOffice();
+    $('save').disabled = saving; $('saves').hidden = !info || TRIAL; $('excel').hidden = !isOffice();
     const left = notInExcel().length;
     // 3分たっても終わらないのは、社内のPCが閉じているとき。依頼は残っていて、PCで受付が開くと自動で保存される
     const busy = excel && excel.state === '依頼中', late = busy && isLate(); $('excel').textContent = late ? 'Excel保存 受付済' : busy ? 'Excel保存中…' : left ? `Excel保存 ${left}件` : 'Excel保存';
@@ -436,15 +438,66 @@
     $('zumen-name').textContent = name.replace(/\.tdf$/i, ''); $('zumen-info').textContent = ''; msg.hidden = false; msg.textContent = '図面を読み込んでいます…';
     if (!$('zumen-box').open) $('zumen-box').showModal();
     sheet = sheet || window.PaintZumen.viewer($('zumen')); sheet.show(null);
+    if (TRIAL) openTools(link, '');
     try {
       const a = await call({ action: 'drawing', link }, 2);
       if (mine !== asking) return;            // 待つ間に閉じたか、別の図面を開いた
       sheet.show(window.PaintZumen.prepare(window.PaintZumen.read(Uint8Array.from(atob(a.data), (c) => c.charCodeAt(0)))));
       msg.hidden = true;
+      if (TRIAL) openTools(link, a.stamp);
       [`図面の更新 ${a.stamp.slice(0, 16)}`, a.checked && `最新か確かめた時刻 ${a.checked.slice(5, 16)}`].filter(Boolean).forEach((t) => $('zumen-info').append(el('span', '', t)));
     } catch (e) {
       if (mine === asking) msg.textContent = e.server ? e.message : e instanceof TypeError || e.name === 'AbortError' || navigator.onLine === false ? '電波がないため、図面を読み込めませんでした' : e.message;
     }
+  }
+
+  // ---- 図面で寸法を測る・文字を書く(試作。zumen-tools.js) ----
+  // 文字は、今はこの端末だけに残る。本番にするときは、スプレッドシートに保存してほかの端末でも見えるようにする
+  let tools = null, paper = null, writing = null, lastSpan = 0;          // paper: 開いている図面 {link, stamp, notes}
+  const HINT = {
+    size: '先に指2本で、測る所を大きく広げてください。測りたい所を指で押さえ、虫めがねを見ながら合わせて離します。2か所で寸法が出ます',
+    note: '書きたい所を押すと、文字を入れられます。書いた文字は、押すと直せて、押したまま動かせます',
+  };
+  function openTools(link, stamp) {
+    if (!tools) tools = window.PaintZumenTools.tools(sheet, $('zumen-over'), { change: showTools, edit: openNote, moved: keepNotes });
+    clearTimeout(noticing); noticing = 0; closeForms(); $('zumen-tools').hidden = false; $('zumen-tools').inert = !stamp;
+    paper = { link, stamp, notes: stamp ? store.get('notes:' + link, []) : [] };
+    tools.reset(paper.notes);
+    if (paper.notes.some((n) => n.stamp !== stamp)) notice('この図面は、文字を書いたあとに新しくなりました。文字の場所を確かめてください');
+  }
+  // 図面を開いている間は、いつもの知らせ(toast)が図面の後ろに隠れるので、下の帯に出す
+  let toolState = null, noticing;
+  function notice(text) { $('zumen-hint').textContent = text; $('zumen-hint').hidden = false; clearTimeout(noticing); noticing = setTimeout(() => { noticing = 0; showTools(toolState); }, 6000); }
+  function closeForms() { $('note-form').hidden = $('fit-form').hidden = true; writing = null; }
+  function showTools(s) {
+    document.querySelectorAll('#zumen-tools [data-mode]').forEach((b) => { b.classList.toggle('on', b.dataset.mode === s.mode); b.setAttribute('aria-pressed', b.dataset.mode === s.mode); });
+    $('size-back').disabled = !s.count && !s.half; $('size-clear').disabled = !s.count && !s.half; $('size-fit').disabled = !s.count; lastSpan = s.last;
+    toolState = s; if (noticing) return;
+    const scaled = s.rate !== 1 ? `※ 縮尺を合わせて測っています（図面の${Number((1 / s.rate).toFixed(3))}倍で描かれた所）。` : '';
+    $('zumen-hint').textContent = scaled + (s.mode === 'size' && s.half ? '2か所目を押さえてください' : HINT[s.mode] || ''); $('zumen-hint').hidden = !$('zumen-hint').textContent;
+  }
+  function keepNotes() { if (!store.set('notes:' + paper.link, paper.notes)) notice('この端末がいっぱいで、文字を残せませんでした'); tools.notes(paper.notes); }
+  function pickSize(size) { writing.size = size; document.querySelectorAll('#note-form [data-size]').forEach((b) => { b.classList.toggle('on', b.dataset.size === size); b.setAttribute('aria-pressed', b.dataset.size === size); }); }
+  function openNote(n, fresh) {
+    closeForms(); writing = { note: n, fresh, size: n.size };
+    $('note-text').value = n.text; $('note-del').hidden = fresh; $('note-who').textContent = fresh ? '' : `${n.name}　${n.at}`;
+    pickSize(n.size); $('note-form').hidden = false; $('note-text').focus();
+  }
+  function saveNote(e) {
+    e.preventDefault(); const text = $('note-text').value.trim(), { note, fresh, size } = writing;
+    if (!text) { notice('文字を入れてください'); return; }
+    const d = new Date(); Object.assign(note, { text, size, name: me, at: `${ymd(d)} ${pad(d.getHours())}:${pad(d.getMinutes())}`, stamp: paper.stamp });
+    if (fresh) paper.notes.push({ ...note, id: newId() });
+    closeForms(); keepNotes();
+  }
+  function openFit() {
+    closeForms(); $('fit-msg').textContent = `最後に測った所は、図面の上で ${Math.round(lastSpan * 10) / 10} です。そこに書いてある寸法を入れてください`;
+    $('fit-value').value = ''; $('fit-form').hidden = false; $('fit-value').focus();
+  }
+  function saveFit(e) {
+    e.preventDefault(); const v = Number($('fit-value').value.normalize('NFKC').replace(/,/g, ''));
+    if (!(v > 0)) { notice('寸法を数字で入れてください'); return; }
+    closeForms(); tools.fit(v);
   }
 
   // ---- 図面を開く準備(Windowsだけ) ----
@@ -679,6 +732,17 @@
   document.addEventListener('click', (e) => { const b = e.target.closest('[data-zumen]'); if (b) openZumen(b.dataset.zumen); });
   $('zumen-close').addEventListener('click', () => $('zumen-box').close());
   $('zumen-box').addEventListener('close', () => { if ($('zumen-box').open) return; asking++; sheet.show(null); });        // 知らせは遅れて届く。もう開き直していれば何もしない
+  $('zumen-tools').addEventListener('click', (e) => { const m = e.target.dataset.mode; if (m) { closeForms(); tools.mode(m); } });
+  $('size-back').addEventListener('click', () => { closeForms(); tools.back(); });
+  $('size-clear').addEventListener('click', () => { closeForms(); tools.clear(); });
+  $('size-fit').addEventListener('click', openFit);
+  $('fit-form').addEventListener('submit', saveFit);
+  $('fit-cancel').addEventListener('click', closeForms);
+  $('fit-off').addEventListener('click', () => { closeForms(); tools.fit(0); });
+  $('note-form').addEventListener('submit', saveNote);
+  $('note-form').addEventListener('click', (e) => { if (e.target.dataset.size) pickSize(e.target.dataset.size); });
+  $('note-cancel').addEventListener('click', closeForms);
+  $('note-del').addEventListener('click', () => { paper.notes = paper.notes.filter((n) => n !== writing.note); closeForms(); keepNotes(); });
   $('zumen-in').addEventListener('click', () => sheet.zoom(1.6));
   $('zumen-out').addEventListener('click', () => sheet.zoom(1 / 1.6));
   $('zumen-all').addEventListener('click', () => sheet.whole());
@@ -725,5 +789,6 @@
   setInterval(() => { tick++; if (tick % 6 === 0 || (excel && excel.state === '依頼中' && !isLate())) again(); }, 10000);
   // 電波が無くても、開き直せるようにする
   if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => {});
+  if (TRIAL) document.querySelector('header h1').textContent += '（試作）';
   start();
 })();

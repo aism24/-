@@ -115,7 +115,7 @@ window.PaintZumen = (function () {
       while (t <= s) t += 2 * Math.PI;
       p.moveTo(x + c.r * Math.cos(s), y + c.r * Math.sin(s)); p.arc(x, y, c.r, s, t);
     });
-    return { groups: [...groups.values()], texts: d.texts.map((t) => ({ ...t, x: t.x - x0, y: t.y - y0 })), width: d.box[2] - x0, height: d.box[3] - y0 };
+    return { groups: [...groups.values()], texts: d.texts.map((t) => ({ ...t, x: t.x - x0, y: t.y - y0 })), width: d.box[2] - x0, height: d.box[3] - y0, left: x0, bottom: y0, raw: d };
   }
   // k=1単位が何ドットか、x・y=図面の左上が来るドット
   function paint(ctx, s, k, x, y) {
@@ -142,9 +142,9 @@ window.PaintZumen = (function () {
 
   // canvas に図面を出し、1本指で動かし、2本指・ダブルタップ・ホイールで拡大できるようにする
   function viewer(canvas) {
-    let s = null, k = 1, x = 0, y = 0, fit = 1, waiting = false, lastTap = null;
+    let s = null, k = 1, x = 0, y = 0, fit = 1, waiting = false, lastTap = null, tool = null, using = false;      // tool: 指1本の動きを受け取る道具(zumen-tools.js)
     const ctx = canvas.getContext('2d'), fingers = new Map(), dpr = () => Math.min(window.devicePixelRatio || 1, 2);
-    const draw = () => { if (waiting) return; waiting = true; requestAnimationFrame(() => { waiting = false; if (s) paint(ctx, s, k, x, y); }); };
+    const draw = () => { if (waiting) return; waiting = true; requestAnimationFrame(() => { waiting = false; if (s) paint(ctx, s, k, x, y); if (tool) tool.drawn(); }); };
     const keep = () => {           // 図面が画面の外へ行きすぎないようにする
       const hold = (at, len, view) => (len <= view ? (view - len) / 2 : Math.min(view * 0.3, Math.max(view * 0.7 - len, at)));
       x = hold(x, s.width * k, canvas.width); y = hold(y, s.height * k, canvas.height);
@@ -160,23 +160,27 @@ window.PaintZumen = (function () {
     const middle = () => { const p = [...fingers.values()].slice(0, 2), n = p.length; return { x: p.reduce((a, q) => a + q[0], 0) / n, y: p.reduce((a, q) => a + q[1], 0) / n, gap: n > 1 ? Math.hypot(p[0][0] - p[1][0], p[0][1] - p[1][1]) : 0 }; };
     canvas.addEventListener('pointerdown', (e) => {
       const p = at(e); canvas.setPointerCapture(e.pointerId); fingers.set(e.pointerId, p);
+      if (using) { using = false; tool.cancel(); }                 // 2本目の指。道具をやめて、拡大に切り替える
+      else if (tool && s && fingers.size === 1 && tool.down(p)) { using = true; lastTap = null; return; }
       const twice = fingers.size === 1 && lastTap && e.timeStamp - lastTap.time < 320 && Math.hypot(p[0] - lastTap.p[0], p[1] - lastTap.p[1]) < 40 * dpr();
       lastTap = twice || fingers.size > 1 ? null : { time: e.timeStamp, p };
       if (twice && s) { if (k > fit * 1.5) whole(); else zoom(4, ...p); }
     });
     canvas.addEventListener('pointermove', (e) => {
       if (!s || !fingers.has(e.pointerId)) return;
+      if (using) { fingers.set(e.pointerId, at(e)); tool.move(at(e)); return; }
       const a = middle(); fingers.set(e.pointerId, at(e)); const b = middle();
       x += b.x - a.x; y += b.y - a.y;
       if (lastTap && Math.hypot(at(e)[0] - lastTap.p[0], at(e)[1] - lastTap.p[1]) > 12 * dpr()) lastTap = null;
       if (a.gap > 10 && b.gap > 10) zoom(b.gap / a.gap, b.x, b.y); else { keep(); draw(); }
     });
-    ['pointerup', 'pointercancel'].forEach((n) => canvas.addEventListener(n, (e) => fingers.delete(e.pointerId)));
+    ['pointerup', 'pointercancel'].forEach((n) => canvas.addEventListener(n, (e) => { if (!fingers.delete(e.pointerId) || !using) return; using = false; if (n === 'pointerup') tool.up(); else tool.cancel(); }));
     canvas.addEventListener('wheel', (e) => { e.preventDefault(); if (s) zoom(Math.exp(-e.deltaY / 400), ...at(e)); }, { passive: false });
     new ResizeObserver(size).observe(canvas);
     return {
-      show(sheet) { s = sheet; fingers.clear(); lastTap = null; if (!s) { ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, canvas.width, canvas.height); return; } size(); whole(); },
+      show(sheet) { s = sheet; fingers.clear(); lastTap = null; using = false; if (!s) { ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, canvas.width, canvas.height); if (tool) tool.drawn(); return; } size(); whole(); },
       zoom: (r) => s && zoom(r, canvas.width / 2, canvas.height / 2), whole,
+      use(t) { tool = t; }, dpr, pan(dx, dy) { x += dx; y += dy; keep(); draw(); }, now: () => ({ sheet: s, k, x, y, width: canvas.width, height: canvas.height }),
     };
   }
   return { read, prepare, paint, viewer };

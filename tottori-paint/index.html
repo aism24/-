@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
 <title>鳥取 塗装管理</title>
-<link rel="stylesheet" href="style.css?v=20261224p">
+<link rel="stylesheet" href="style.css?v=20261224q1">
 </head>
 <body>
 <header>
@@ -79,12 +79,26 @@
 </dialog>
 <dialog id="zumen-box" aria-labelledby="zumen-name">
   <div class="bar"><b id="zumen-name"></b><span id="zumen-info"></span>
-    <span class="keys"><button type="button" id="zumen-out" aria-label="小さくする">－</button><button type="button" id="zumen-in" aria-label="大きくする">＋</button><button type="button" id="zumen-all">全体</button><button type="button" class="main" id="zumen-close">閉じる</button></span></div>
-  <div class="paper"><canvas id="zumen"></canvas><p id="zumen-msg" role="status"></p></div>
+    <span class="keys"><button type="button" id="zumen-out" aria-label="小さくする">－</button><button type="button" id="zumen-in" aria-label="大きくする">＋</button><button type="button" id="zumen-all">全体</button><button type="button" class="main" id="zumen-close">閉じる</button></span>
+    <div id="zumen-tools" hidden><span role="group" aria-label="指1本の使い方"><button type="button" data-mode="move">動かす</button><button type="button" data-mode="size">寸法を測る</button><button type="button" data-mode="note">文字を書く</button></span>
+      <span><button type="button" id="size-back">1つ戻す</button><button type="button" id="size-clear">寸法を全部消す</button><button type="button" id="size-fit">縮尺を合わせる</button></span></div></div>
+  <div class="paper"><canvas id="zumen"></canvas><canvas id="zumen-over"></canvas><p id="zumen-msg" role="status"></p>
+    <p id="zumen-hint" role="status" hidden></p>
+    <form id="note-form" hidden>
+      <label>図面に書く文字<textarea id="note-text" rows="2" maxlength="200"></textarea></label>
+      <div class="row"><span class="sizes" role="group" aria-label="文字の大きさ"><button type="button" data-size="s">小</button><button type="button" data-size="m">中</button><button type="button" data-size="l">大</button></span><span id="note-who"></span>
+        <button type="button" id="note-del">消す</button><button type="button" id="note-cancel">やめる</button><button type="submit" class="main">決定</button></div>
+    </form>
+    <form id="fit-form" hidden>
+      <label><span id="fit-msg"></span><input id="fit-value" type="text" inputmode="decimal" autocomplete="off"></label>
+      <div class="row"><button type="button" id="fit-off">もとの縮尺に戻す</button><button type="button" id="fit-cancel">やめる</button><button type="submit" class="main">決定</button></div>
+    </form></div>
 </dialog>
 <div id="toast" role="status"></div>
 
 <script>
+// 試作の印。true の間は、図面に「寸法を測る」「文字を書く」が出て、塗装の記録・Excel保存・担当者の変更はスプレッドシートへ送らない
+window.PAINT_TRIAL = true;
 // 管理用スプレッドシートのGAS(ウェブアプリ)のURL
 window.PAINT_GAS_URL = 'https://script.google.com/macros/s/AKfycbwHplg4OOAJGgV0RQrK6L5wF3pJPFsvL8yyj6FBKluOZI4JMrGWJMo58DgRq5daX8mu/exec';
 // 塗装の一覧に出す列と順番。使える名前は app.js の COLUMNS を参照
@@ -93,7 +107,8 @@ window.PAINT_COLUMNS = ['plant', 'zu', 'mark', 'size', 'note1', 'note2', 'len', 
 window.PAINT_HIDE_PLANTS = ['本社', '夢前', '坂元', '三光'];
 </script>
 <script src="chart.js?v=20261224p"></script>
-<script src="zumen.js?v=20261224p"></script>
-<script src="app.js?v=20261224p"></script>
+<script src="zumen.js?v=20261224q1"></script>
+<script src="zumen-tools.js?v=20261224q1"></script>
+<script src="app.js?v=20261224q1"></script>
 </body>
 </html>
