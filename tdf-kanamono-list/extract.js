@@ -6728,6 +6728,12 @@
           // ウェブの線(梁のレイヤの、すぐ近くに並ぶ長い横線2本の真ん中)をはさんで上下対称の、GPL の板の縦の辺(100〜200)が2か所(板の左右の辺)以上
           var web = L.filter(function (l) { return Math.abs(l[1] - l[3]) < 0.5; }).map(function (l) { return { x0: Math.min(l[0], l[2]), x1: Math.max(l[0], l[2]), y: l[1], lay: l[4] }; }).filter(function (h) { return P.layers[h.lay - 1] === 'BEAM_S' && h.x1 - h.x0 > 300 && Math.abs(h.y - g.y) < 2000 && Math.abs(h.x0 - g.x) < 2000; });
           var ed = vlines.filter(function (l) { return l.lay === g.lay && l.y1 - l.y0 > 99.5 && l.y1 - l.y0 < 200 && Math.abs(l.x - g.x) < 1500 && Math.abs(l.y0 - g.y) < 2000; });
+          // ✕の付いた箱(対角線が2本とも同じ端から端まで)の辺は GPL の辺ではない(5B-21 の 12/21版: BT の下に付く FB-12x100 の✕の箱〈50x100〉が上下対称にあり、OBY329 が2枚になった)
+          var crossed = function (e) { return L.some(function (d) {
+            var w = Math.abs(d[0] - d[2]); if (w < 20 || w > 400 || Math.abs(Math.min(d[1], d[3]) - e.y0) > 1 || Math.abs(Math.max(d[1], d[3]) - e.y1) > 1 || Math.min(Math.abs(d[0] - e.x), Math.abs(d[2] - e.x)) > 1) return false;
+            return L.some(function (c) { return Math.abs(Math.min(c[0], c[2]) - Math.min(d[0], d[2])) < 1 && Math.abs(Math.max(c[0], c[2]) - Math.max(d[0], d[2])) < 1 && Math.abs(Math.min(c[1], c[3]) - e.y0) < 1 && Math.abs(Math.max(c[1], c[3]) - e.y1) < 1 && (c[2] - c[0]) * (c[3] - c[1]) * (d[2] - d[0]) * (d[3] - d[1]) < 0; });
+          }); };
+          ed = ed.filter(function (l) { return !crossed(l); });
           var two = web.some(function (a) { return web.some(function (b) {
             if (b.y - a.y < 5 || b.y - a.y > 20 || Math.abs(a.x0 - b.x0) > 1) return false;
             var xs = {}; ed.forEach(function (l) { if (l.y0 > b.y && l.y0 - b.y < 300 && ed.some(function (q) { return Math.abs(q.x - l.x) < 0.6 && Math.abs(q.y0 + l.y1 - a.y - b.y) < 1 && Math.abs(q.y1 + l.y0 - a.y - b.y) < 1; })) xs[Math.round(l.x)] = 1; });
