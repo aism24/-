@@ -33,12 +33,14 @@ for (const m of MODULES) {
 }
 put('tdf-master-web/index.html', html);
 
-// 金物リスト: py/ と、ブラウザに古い py を使わせないための版(PY_VER・app.js?v=)
-for (const m of MODULES) put(`tdf-kanamono-list/py/${m}.py`, src[m]);
-const app = replaceOne(read('tdf-kanamono-list/app.js'), /const PY_VER = '[^']*';/, `const PY_VER = '${ver}';`, 'tdf-kanamono-list/app.js');
-if (put('tdf-kanamono-list/app.js', app)) {
-  const day = new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10).replace(/-/g, '');
-  put('tdf-kanamono-list/index.html', replaceOne(read('tdf-kanamono-list/index.html'), /src="app\.js\?v=[^"]*"/, `src="app.js?v=${day}-${ver}"`, 'tdf-kanamono-list/index.html'));
+// 金物リスト・コラム切開明細: py/ と、ブラウザに古い py を使わせないための版(PY_VER・app.js?v=)
+for (const dir of ['tdf-kanamono-list', 'column-sekkai']) {
+  for (const m of MODULES) put(`${dir}/py/${m}.py`, src[m]);
+  const app = replaceOne(read(`${dir}/app.js`), /const PY_VER = '[^']*';/, `const PY_VER = '${ver}';`, `${dir}/app.js`);
+  if (put(`${dir}/app.js`, app)) {
+    const day = new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10).replace(/-/g, '');
+    put(`${dir}/index.html`, replaceOne(read(`${dir}/index.html`), /src="app\.js\?v=[^"]*"/, `src="app.js?v=${day}-${ver}"`, `${dir}/index.html`));
+  }
 }
 
 if (!changed.length) console.log(`写しは正本と同じです(版 ${ver})`);

@@ -21,7 +21,8 @@ const PART = { 'コア': 'ｺｱ', 'シャフト': 'ｼｬﾌﾄ' };
 const near = (a, b, d = TOUCH) => Math.abs(a - b) <= d;
 const round1 = v => Math.round(v * 10) / 10;
 
-export function extractColumn(buffer, fileName) {
+// core: 共通の抽出(tdf-core の tdf_column)の結果。動かせなかったときは null
+export function extractColumn(buffer, fileName, core = null) {
   const drawing = readTdf(buffer);
   const warnings = [];
   const warn = message => { if (!warnings.includes(message)) warnings.push(message); };
@@ -35,7 +36,8 @@ export function extractColumn(buffer, fileName) {
     result.skipped = 'コラム(□)のサイズ表記が無い図面';
     return result;
   }
-  const { drawingNo, column, columns = [column] } = readTitle(drawing.texts, fileName, warn);
+  if (!core) result.coreFailed = true;               // 画面で1回だけ知らせる
+  const { drawingNo, column, columns } = chooseTitle(core, drawing.texts, fileName, warn);
   result.drawingNo = drawingNo;
   result.column = column;
 
@@ -166,6 +168,37 @@ function learnRoles(drawing) {
 }
 
 // ---- 図番と柱名 ------------------------------------------------------------
+// 共通の抽出(tdf-core)が読んだ図番と製品名を使う。番号の桁だけは、ファイル名の書き方に合わせる(図面 K4B-1C-1、ファイル K4B-1C-01)。
+// readTitle は、共通の抽出に切り替える前(2026-12-24 まで)の読み方。違いを知らせるためと、共通の抽出で読めないときのために残している。
+// 正解Excel全件で違いが無いことを確かめたら、readTitle・readPlanTitle は消す
+function chooseTitle(core, texts, fileName, warn) {
+  const notes = [];
+  const before = readTitle(texts, fileName, m => notes.push(m));
+  before.columns ??= before.column ? [before.column] : [];
+  const rows = (core ?? []).filter(r => /^□/.test(r['サイズ'] ?? ''));     // コラムの製品だけ
+  const coreNo = matchDigits(rows[0]?.['図番'] ?? '', fileName);
+  const coreColumns = [...new Set(rows.map(r => r['製品マーク']).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'ja', { numeric: true }));
+
+  const drawingNo = coreNo || before.drawingNo;
+  const columns = coreColumns.length ? coreColumns : before.columns;
+  if (!coreNo || !coreColumns.length) notes.forEach(m => warn(m));
+  if (core) {
+    const compare = (label, now, old) => {
+      if (!now && old) warn(`${label}を共通の抽出で読めません。以前の読み方の ${old} を使いました`);
+      else if (now && old && now !== old) warn(`${label}が、以前の読み方(${old})と違います。共通の抽出の ${now} を使いました`);
+    };
+    compare('図番', coreNo, before.drawingNo);
+    compare('製品名', coreColumns.join('・'), before.columns.join('・'));
+  }
+  return { drawingNo, column: columns[0] ?? '', columns };
+}
+
+function matchDigits(no, fileName) {
+  const inName = fileName.replace(/^.*[\\/]/, '').normalize('NFKC').match(/^[^(\s]*-\d+[A-Z]?(?=[(\s.]|$)/)?.[0];
+  const short = s => s.replace(/-0*(\d+)([A-Z]?)$/, '-$1$2');
+  return inName && short(no).endsWith(short(inName)) ? short(no).slice(0, -short(inName).length) + inName : no;
+}
+
 // ファイル名「S2C-01(2CS1SA)下.tdf」を手がかりに、図面に書かれた文字の方を使う
 function readTitle(texts, fileName, warn) {
   const stem = fileName.replace(/^.*[\\/]/, '').replace(/\.tdf$/i, '').normalize('NFKC');
