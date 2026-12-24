@@ -12,7 +12,7 @@
      ブラウザ標準のリンク遷移に任せた方が確実に動く。姉妹アプリ
      jissun-master-jidokinyuでの知見と同じ)。 -->
 <meta http-equiv="refresh" content="0; url=jissun://192.168.3.2/share_01/%E2%91%B0%E3%81%9D%E3%81%AE%E4%BB%96/Claude%28sumi%29/%E3%83%9E%E3%82%B9%E3%82%BF%E5%85%A8%E8%87%AA%E5%8B%95/%E8%A3%BD%E5%93%81%E5%90%8D%E3%82%88%E3%82%8A%E5%AE%9F%E5%AF%B8%E3%82%92%E9%96%8B%E3%81%8F/%E3%81%93%E3%81%AE%E3%83%95%E3%82%A1%E3%82%A4%E3%83%AB%E3%82%92%E8%87%AA%E5%88%86%E3%81%AEPC%E3%81%AB%E3%82%B3%E3%83%94%E3%83%9A%E3%81%97%E3%81%A6%E4%BD%BF%E3%81%86.html">
-<link rel="stylesheet" href="style.css?v=20261104a">
+<link rel="stylesheet" href="style.css?v=20261224a">
 </head>
 <body>
   <div class="page">
@@ -44,7 +44,53 @@
       自動で起動しない場合は、上のボタンを押してください。<br>
       社内ネットワークに接続され、jissun:// が実寸法師に関連付けられた端末でのみ起動します。
     </p>
+
+    <!-- 図面を開く準備(Windowsだけに出す。鳥取塗装管理 tottori-paint と同じ手順) -->
+    <div class="reg-area" id="reg" hidden>
+      <p>このパソコンで初めて使うとき・ボタンを押しても<br>開かないときは、先に登録をしてください。</p>
+      <button type="button" class="reg-button" id="reg-open">図面を開く準備（初回だけ）</button>
+    </div>
   </div>
+
+  <dialog id="reg-box" aria-labelledby="reg-title">
+    <h2 id="reg-title">図面を開く準備<br><small>（このパソコンで初回だけ）</small></h2>
+    <p id="reg-msg" role="status"></p>
+    <ol>
+      <li>キーボードの <kbd>Windows</kbd> キーを押しながら <kbd>R</kbd> を押す<br><small>（左下に小さな画面が出ます）</small></li>
+      <li>入力欄で <kbd>Ctrl</kbd> キーを押しながら <kbd>V</kbd> を押して貼り付け、<br><kbd>Enter</kbd> を押す</li>
+      <li>確認が出たら「実行」「はい」「OK」の順に押す</li>
+      <li>この画面を閉じて、「実寸法師を開く」を押す<br><small>（「開きますか？」と出たら「開く」）</small></li>
+    </ol>
+    <label>登録ファイルの場所<input id="reg-path" type="text" readonly></label>
+    <p class="hint">会社のネットワークにつながり、<br>実寸法師が入っているパソコンで使えます。</p>
+    <div class="row"><button type="button" id="reg-copy">もう一度コピー</button><button type="button" class="main" id="reg-close">閉じる</button></div>
+  </dialog>
+  <script>
+    // ブラウザから社内サーバーのファイルは直接開けないので、登録ファイルの場所をコピーして
+    // 「ファイル名を指定して実行」に貼ってもらう。登録済みかどうかはブラウザからは分からない。
+    (function () {
+      var $ = function (id) { return document.getElementById(id); };
+      if (!/Windows/.test(navigator.userAgent)) return;
+      // 登録ファイルは、起動先のHTMLと同じ共有フォルダにある(場所は上のボタンのリンクから作る)
+      var REG_NAME = '1_はじめに実行_プロトコル登録.reg';
+      var dir = decodeURIComponent($('openLink').getAttribute('href')).replace(/^jissun:\/\//, '').replace(/[^\/]*$/, '');
+      var path = '"\\\\' + (dir + REG_NAME).replace(/\//g, '\\') + '"';
+      async function copyReg() {
+        var box = $('reg-path'), msg = $('reg-msg'), ok = false;
+        box.value = path;
+        if (!$('reg-box').open) $('reg-box').showModal();
+        try { await navigator.clipboard.writeText(path); ok = true; }
+        catch (e) { box.focus(); box.select(); try { ok = document.execCommand('copy'); } catch (x) { /* 下で案内する */ } }
+        msg.className = ok ? '' : 'bad';
+        msg.innerHTML = ok ? '✓ 登録ファイルの場所をコピーしました。<br>次の順に操作してください'
+          : 'コピーできませんでした。<br>下の「登録ファイルの場所」を選んで<br>Ctrl+C でコピーしてください';
+      }
+      $('reg-open').addEventListener('click', copyReg);
+      $('reg-copy').addEventListener('click', copyReg);
+      $('reg-close').addEventListener('click', function () { $('reg-box').close(); });
+      $('reg').hidden = false;
+    })();
+  </script>
   <!-- 利用記録: ページが開かれたら日時をGAS(スプレッドシート)へ送る。jissun://への遷移は
        OSのハンドラーへ引き渡されるだけでこのページは残るため、送信は途中で切れない。
        GAS_URLが空、または送信に失敗しても、実寸法師の起動には影響しない。 -->
