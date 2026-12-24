@@ -6694,19 +6694,6 @@
             }
           }
         }
-        // (c0) 平面図に斜めに書かれた [150 の寸法(長さ)のそばの同じ向きの書き込みが「外装ALC下地」なら、備考はその通り(5B-07。4B-07 と同じ現場付けデッキ受けのある図だけ。
-        //      3B-31・4B-21 の備考は下の gai で直す)。
-        //      同じ所の L75 も。スタッドは平面図の同じ向き(寸法に直角)の 110 の線の数(5B-07: 2本)
-        if (!site && T.some(function (u) { return u.text === 'デッキ受け(現場付け)' && plan(u); })) T.forEach(function (d) {
-          var it = isNum(d) && d.tb && items['[-150x75x6.5x10|' + parseFloat(d.text)]; if (!it || !plan(d) || !it.notes.every(function (n) { return !n || n === 'ALC下地'; })) return;
-          var sa = Math.sin(d.tb.rot), ca = Math.cos(d.tb.rot); if (Math.abs(sa) < 0.5 || Math.abs(ca) < 0.05) return;
-          if (!T.some(function (u) { return u.text === '外装ALC下地' && u.tb && Math.abs(u.tb.rot - d.tb.rot) < 0.03 && plan(u) && dist(u, d) < 1200; })) return;
-          it.notes = ['外装ALC下地'];
-          var l75 = items['L-75x75x6|100']; if (l75 && l75.notes.every(function (n) { return !n || n === 'ALC下地'; })) l75.notes = ['外装ALC下地'];
-          var st = items['スタッド 16φ|110'], sl = P.layers.indexOf('スタッド') + 1; if (!st) return;
-          var n0 = L.filter(function (l) { var c = { x: (l[0] + l[2]) / 2, y: (l[1] + l[3]) / 2 }; return l[4] === sl && Math.abs(Math.hypot(l[0] - l[2], l[1] - l[3]) - 110) < 0.6 && Math.abs((l[2] - l[0]) * ca + (l[3] - l[1]) * sa) < 1 && inView(v, c) && !sectionOf(c, titles); }).length;
-          if (n0 > st.n) st.n = n0;
-        });
         // (c) 斜めの小梁の取合いの [150: 傾いた「[150」のそばの「外装ALC下地」と同じ寸法線の上の 100 以上の寸法(4B-07 の 240・4B-21 の 262.7)
         T.forEach(function (t) {
           if (t.text !== '[150' || !t.tb || !plan(t)) return;
@@ -6864,8 +6851,18 @@
             }
             rowsOf(sh, /^(LGS下地|デッキ受け)$/).forEach(function (k) { if (lg[sh].dims.indexOf(items[k].name) < 0) lg[sh].dims.push(items[k].name); });   // 断面図に長さの寸法が無い図(4B-18)
             lg[sh].dims.forEach(function (d) { if (d < 80 || d > 300 || d === z[0] || d === z[1]) return; var n = planBoxes(d, z[1]); if (n && (!best || n > best.n)) best = { d: d, n: n }; });
-            // 断面図にも今の行にも合う長さが無い図(4B-15・16 の D断面は梁のフランジ幅 199 だけ): 桜島の LGS下地の長さ 80・100
-            if (!best) [100, 80].forEach(function (d) { var n = !best && planBoxes(d, z[1]); if (n) best = { d: d, n: n }; });
+            // 断面図にも今の行にも合う長さが無い図(4B-15・16 の D断面は梁のフランジ幅 199 だけ): 平面図に描かれた、幅がフランジ幅の箱の長さを測る。
+            // 長さが1種類に決まるときだけ使う(以前は 100・80 を当てはめていた。2026-12-24)
+            if (!best) {
+              var lens = {};
+              L.forEach(function (l) {
+                if (l[4] !== alcLay || (Math.abs(l[0] - l[2]) > 0.5 && Math.abs(l[1] - l[3]) > 0.5)) return;
+                var d = Math.round(Math.hypot(l[0] - l[2], l[1] - l[3]) * 10) / 10;
+                if (d >= 50 && d <= 300 && d !== z[0] && d !== z[1] && !(d in lens) && inView(v, { x: (l[0] + l[2]) / 2, y: (l[1] + l[3]) / 2 })) lens[d] = planBoxes(d, z[1]);
+              });
+              var dn = Object.keys(lens).filter(function (d) { return lens[d]; });
+              if (dn.length === 1) best = { d: parseFloat(dn[0]), n: lens[dn[0]] };
+            }
             if (best) put(sh, best.d, best.n, /^(LGS下地|デッキ受け)$/, 'LGS下地');
           });
           // LGS下地の山形鋼(4B-14 の「L-65x65x6 / 下LG上取付」。上下のフランジの線の切れ目を拾って 21本にしていた): 平面図の 長さ×脚 の箱の数
