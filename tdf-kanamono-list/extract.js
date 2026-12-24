@@ -1837,8 +1837,12 @@
       stacks.forEach(function (col) {
         var top = col[0], bot = col[col.length - 1];
         // 符号の並びの持ち主 = 高さが並びの範囲(上下100)に入る板の表記のうち横に一番近いもの(1000以内)
-        var own = T.filter(function (u) { return RE_PLATE.test(u.text) && u.y >= bot.y - 300 && u.y <= top.y + 100 && Math.abs(u.x - bot.x) < 1000; })
-          .sort(function (a, b) { return Math.abs(a.x - bot.x) - Math.abs(b.x - bot.x); })[0];
+        var ownIn = function (up) {
+          return T.filter(function (u) { return RE_PLATE.test(u.text) && u.y >= bot.y - 300 && u.y <= top.y + up && Math.abs(u.x - bot.x) < 1000; })
+            .sort(function (a, b) { return Math.abs(a.x - bot.x) - Math.abs(b.x - bot.x); })[0];
+        };
+        // 100以内に無ければ、符号の行の間隔と同じ200まで上を見る(2026-12-24、桜島 4B-31 の A断面: 右の「PL-9」が OBRY127 の 105 上で漏れ、OBRY127・128 が各1枚になっていた。正しくは各2)
+        var own = ownIn(100) || ownIn(200);
         if (!own) return;
         var freed = [];
         labels = labels.filter(function (lb) {
@@ -2197,6 +2201,9 @@
       var sz1 = T.filter(function (t) { return RE_PLATE.test(t.text) && kindOf(plateSize(t.text)) === kind && !usedAt(t) && isLeft(t); });
       var mk1 = T.filter(function (t) {
         if (!RE_MARK.test(t.text) || RE_NOT_MARK.test(t.text) || usedAt(t) || t.text in knownSize) return false;
+        // 「2PL-16」の符号のすぐ上か下に並ぶ符号は、その 2PL-16 の2枚目の符号(下の fix4B の k)。遠くの余りの表記と組にしない
+        // (2026-12-24、桜島 4B-31: OBEY54 が立面図の「塞ぎPL / PL-9」と組になり、PL-9 の行が余計に出た)
+        if (labels.concat(elevLabels).some(function (lb) { return lb.cnt === 2 && lb.mark !== t.text && Math.abs(lb.x - t.x) < 30 && Math.abs(lb.y - t.y) > 1 && Math.abs(lb.y - t.y) < 200 && Math.abs(lb.sx - t.x) < 400 && Math.abs(lb.sy - t.y) < 400; })) return false;
         var pk = preKind[pre(t.text)]; return pk && pk[kind] && Object.keys(pk).length === 1;
       });
       if (sz1.length !== 1 || mk1.length !== 1 || !isLeft(mk1[0])) return;   // 符号のサイズが分からないので1つずつ残ったときだけ(2つ以上にすると 2G-01・3G-15・3G-17・4G-15・5G-15 で別の決まりの符号を取ってしまう)
