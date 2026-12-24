@@ -172,11 +172,11 @@
     var seen = {};
     texts = texts.filter(function (t) { var k = t.text + '@' + Math.round(t.x) + ',' + Math.round(t.y); if (seen[k]) return false; seen[k] = 1; return true; });
     // 同じ線の重複を除く
-    var lseen = {};
+    var lseen = new Set();
     lines = lines.filter(function (l) {
-      var a = [l[0], l[1], l[2], l[3]].map(function (v) { return Math.round(v * 10); });
-      if (a[0] > a[2] || (a[0] === a[2] && a[1] > a[3])) a = [a[2], a[3], a[0], a[1]];
-      var k = a.join(','); if (lseen[k]) return false; lseen[k] = 1; return true;
+      var a = Math.round(l[0] * 10), b = Math.round(l[1] * 10), c = Math.round(l[2] * 10), d = Math.round(l[3] * 10);
+      var k = a > c || (a === c && b > d) ? c + ',' + d + ',' + a + ',' + b : a + ',' + b + ',' + c + ',' + d;
+      if (lseen.has(k)) return false; lseen.add(k); return true;
     });
     return { texts: texts, lines: lines, layers: readLayers(u8) };
   }
@@ -495,6 +495,17 @@
     if (!(titles.length && titles[0].lines)) return [];   // 線がまだ無いときは覚えない
     var memo = titles.lh || (titles.lh = new Map()); if (memo.has(t)) return memo.get(t);
     var r = leaderHits0(t, titles); memo.set(t, r); return r;
+  }
+  // 線の端点を1mmの升目で引く索引。(x, y) から1未満にあり得る線だけを、元の並び順で返す
+  function endIndex(L) {
+    var ix = new Map();
+    L.forEach(function (l, i) { for (var e = 0; e < 4; e += 2) { var k = Math.floor(l[e]) * 4194304 + Math.floor(l[e + 1]), a = ix.get(k); if (a) a.push(i); else ix.set(k, [i]); } });
+    return function (x, y) {
+      var r = [], fx = Math.floor(x), fy = Math.floor(y);
+      for (var dx = -1; dx <= 1; dx++) for (var dy = -1; dy <= 1; dy++) { var a = ix.get((fx + dx) * 4194304 + fy + dy); if (a) for (var i = 0; i < a.length; i++) r.push(a[i]); }
+      if (r.length > 1) { r.sort(function (p, q) { return p - q; }); r = r.filter(function (v, i) { return !i || v !== r[i - 1]; }); }
+      return r.map(function (i) { return L[i]; });
+    };
   }
   function leaderHits0(t, titles) {
     var L = titles.length && titles[0].lines; if (!L) return [];
@@ -860,7 +871,7 @@
       // 左端(文字の書き始め)から分かれるものも(2026-11-27 ユーザー指摘、26-14 N2G-11 の拡大図「PL-9 <AGAR5K>」は左端から2本)
       var tips = [];
       var n = Math.max.apply(null, [h.x1, h.x0].map(function (ex) {
-        var ds = allLines.filter(function (l) {
+        var ds = (allLines.endIx || (allLines.endIx = endIndex(allLines)))(ex, h.y).filter(function (l) {
           if (Math.abs(l[1] - l[3]) < 0.5) return false;
           return Math.hypot(l[0] - ex, l[1] - h.y) < 1 || Math.hypot(l[2] - ex, l[3] - h.y) < 1;
         });
@@ -979,7 +990,7 @@
     var ha = tbH(a), hb = tbH(b), H = Math.max(ha, hb);
     if (Math.max(0, B.x0 - A.x1, A.x0 - B.x1) === 0 && Math.max(0, A.y0 - B.y1, B.y0 - A.y1) <= 0.3 * H) return true;
     var seg = function (l) { return { x0: Math.min(l[0], l[2]), x1: Math.max(l[0], l[2]) }; };
-    var ul = function (X, h) { return LN.filter(function (l) { return Math.abs(l[1] - l[3]) < 0.5 && Math.abs(l[0] - l[2]) >= 100 && X.y0 - l[1] >= -0.25 * h && X.y0 - l[1] <= 0.7 * h && boxSegDx(X, seg(l)) <= 0.5 * h; }); };
+    var ul = function (X, h) { return (LN.hz || (LN.hz = LN.filter(function (l) { return Math.abs(l[1] - l[3]) < 0.5 && Math.abs(l[0] - l[2]) >= 100; }))).filter(function (l) { return Math.abs(l[1] - l[3]) < 0.5 && Math.abs(l[0] - l[2]) >= 100 && X.y0 - l[1] >= -0.25 * h && X.y0 - l[1] <= 0.7 * h && boxSegDx(X, seg(l)) <= 0.5 * h; }); };
     var ua = ul(A, ha), ub = ul(B, hb);
     if (ua.some(function (l) { return ub.some(function (m) { return Math.abs(l[1] - m[1]) < 0.5 && Math.min(l[0], l[2]) <= Math.max(m[0], m[2]) + 1 && Math.min(m[0], m[2]) <= Math.max(l[0], l[2]) + 1; }); })) return true;
     var hang = function (us, Q) { return us.some(function (l) { var d = l[1] - Q.y1; return d > -0.25 * H && d < 1.8 * H && boxSegDx(Q, seg(l)) <= H; }); };
@@ -1341,7 +1352,7 @@
         if (st2.length === 1) c2 = st2[0];
       }
       // どちらの範囲にも無ければ、600 上まで(桜島 5B-22 の BT-250x300x6x6: OBBY151 が 368 上・OBBY150 が 514 上)
-      if (c2.length < 2 && !wideL) { var c3 = cands(300, 600, m); if (c3.length === 2 && c3.every(function (u) { return /^OBBY/.test(u.text); })) c2 = c3; }
+      if (c2.length < 2 && !wideL) { var c3 = cands(300, 600, m); if (c3.length === 2 && /^[A-Z]+/.exec(c3[0].text)[0] === (/^[A-Z]+/.exec(c3[1].text) || [])[0]) c2 = c3; }
       push2(c2, m, bt);
     });
     // 立面図の BT の✕の箱のすぐ横に、符号が縦に2つ並ぶもの(2026-12-22、桜島 3B-34 の 3Sb582-6: 右端の表記は「BT-250x300x9x9」「BT-250x300x12x12」の2段で、
@@ -1374,7 +1385,7 @@
       var used = got.reduce(function (a, g) { return a.concat(g); }, []);
       boxes.forEach(function (b, i) {
         if (got[i].length) return;
-        var g = free.filter(function (u) { return used.indexOf(u) < 0 && /^OBBY/.test(u.text) && u.y > b.y1 && u.y - b.y1 < 450 && u.x > b.x0 - 100 && u.x < b.x1 + 200; });
+        var g = free.filter(function (u) { return used.indexOf(u) < 0 && u.y > b.y1 && u.y - b.y1 < 450 && u.x > b.x0 - 100 && u.x < b.x1 + 200; });
         if (g.length === 2) got[i] = g;
       });
       boxes.forEach(function (b, i) {
@@ -1577,6 +1588,7 @@
     // 表記の引出線の先(2026-12-15 まとめ直し。場所ごとに書いていた探し方〈下40・下80、横+25・+5・±50〉を1つにした):
     // 表記の下(0〜80)の、文字の書き始めにかかる横線(一番近いもの)の両端から出る斜めの線の、もう一方の端。
     // { h: 横線, tips: [{x, y}] }。横線が無ければ null
+    var endsAt = null;
     function leaderTips(t, sameRow) {
       var h = hlines.filter(function (q) { return t.y - q.y >= 3 && t.y - q.y <= 80 && q.x0 <= t.x + 50 && q.x1 >= t.x - 50; })
         .sort(function (a, b) { return (t.y - a.y) - (t.y - b.y); })[0];
@@ -1585,7 +1597,7 @@
       if (!h) return null;
       var tips = [];
       [[h.x0, h.y], [h.x1, h.y]].forEach(function (e) {
-        L.forEach(function (l) {
+        (endsAt || (endsAt = endIndex(L)))(e[0], e[1]).forEach(function (l) {
           if (Math.abs(l[1] - l[3]) < 0.5) return;
           if (Math.hypot(l[0] - e[0], l[1] - e[1]) < 1) tips.push({ x: l[2], y: l[3], l: l }); else if (Math.hypot(l[2] - e[0], l[3] - e[1]) < 1) tips.push({ x: l[0], y: l[1], l: l });
         });
@@ -1742,10 +1754,10 @@
       var out = [];
       // 総当たりをやめ、中心を1.5の升目に入れて、近い升目の線だけ比べる(元と同じく、i より後ろの線を若い順に見る)
       var grid = new Map();
-      sh.forEach(function (b, j) { var k = Math.floor(b.cx / 1.5) + ',' + Math.floor(b.cy / 1.5); if (!grid.has(k)) grid.set(k, []); grid.get(k).push(j); });
+      sh.forEach(function (b, j) { var k = Math.floor(b.cx / 1.5) * 4194304 + Math.floor(b.cy / 1.5); if (!grid.has(k)) grid.set(k, []); grid.get(k).push(j); });
       sh.forEach(function (a, i) {
         var gx = Math.floor(a.cx / 1.5), gy = Math.floor(a.cy / 1.5), js = [];
-        for (var dx = -1; dx <= 1; dx++) for (var dy = -1; dy <= 1; dy++) { var c = grid.get((gx + dx) + ',' + (gy + dy)); if (c) c.forEach(function (j) { if (j > i) js.push(j); }); }
+        for (var dx = -1; dx <= 1; dx++) for (var dy = -1; dy <= 1; dy++) { var c = grid.get((gx + dx) * 4194304 + gy + dy); if (c) c.forEach(function (j) { if (j > i) js.push(j); }); }
         js.sort(function (x, y) { return x - y; });
         for (var m = 0; m < js.length; m++) {
           var b = sh[js[m]];
@@ -1954,7 +1966,7 @@
         if (!h) return;
         var tips = [];
         [h.x0, h.x1].forEach(function (ex) {
-          L.forEach(function (l) {
+          (endsAt || (endsAt = endIndex(L)))(ex, h.y).forEach(function (l) {
             if (Math.abs(l[1] - l[3]) < 0.5 || Math.abs(l[0] - l[2]) < 0.5) return;
             if (Math.hypot(l[0] - ex, l[1] - h.y) < 1) tips.push({ x: l[2], y: l[3] }); else if (Math.hypot(l[2] - ex, l[3] - h.y) < 1) tips.push({ x: l[0], y: l[1] });
           });
@@ -3801,7 +3813,7 @@
         var nearBox = function (b, m) { return m.x > b.x0 && m.x < b.x1 && ((m.y < b.y0 && b.y0 - m.y < 300) || (m.y > b.y1 && m.y - b.y1 < 300)); };
         var gapY = function (b, m) { return m.y < b.y0 ? b.y0 - m.y : m.y - b.y1; };
         T.forEach(function (m) {
-          if (m.lay !== gen || !(RE_MARK.test(m.text) || /^O[A-Z]+[0-9]+[AB]K$/.test(m.text)) || used[m.text] || !inView(v, m)) return;
+          if (m.lay !== gen || !(RE_MARK.test(m.text) || /^[A-Z]{2,6}[0-9]+[AB]K$/.test(m.text)) || used[m.text] || !inView(v, m)) return;
           var twin = T.filter(function (u) { return u !== m && u.text === m.text; });
           // 横に並ぶ別々のデッキ受けの箱に同じ符号が1つずつ(5B-19 の 5Sb496A-4: 左の箱と右の箱に OBBY187。右は OBBY188A の書き間違いの疑い)も、1つずつ
           if (twin.length && !twin.every(function (u) { return boxes.some(function (b) { return nearBox(b, u) && (nearBox(b, m) || boxes.some(function (c) { return c !== b && nearBox(c, m) && c.lay === b.lay && Math.abs(c.y0 - b.y0) < 1 && Math.abs(c.y1 - b.y1) < 1; })); }); })) return;   // 同じ箱のそばに同じ符号が2つ(4B-23 の OBBY193A = 3枚に分けた板の両端)は2枚
@@ -3853,7 +3865,7 @@
             });
           });
           if (!ld) return;
-          var t = 0, plen = 0;
+          var t = 0;
           L.forEach(function (a) {
             if (t || !vl(a) && !hl(a)) return;
             var v0 = vl(a), p0 = v0 ? a[0] : a[1], lo = Math.min(v0 ? a[1] : a[0], v0 ? a[3] : a[2]), hi = Math.max(v0 ? a[1] : a[0], v0 ? a[3] : a[2]);
@@ -3864,7 +3876,7 @@
               var p1 = v0 ? b[0] : b[1], lo1 = Math.min(v0 ? b[1] : b[0], v0 ? b[3] : b[2]), hi1 = Math.max(v0 ? b[1] : b[0], v0 ? b[3] : b[2]);
               var g = Math.abs(p1 - p0);
               if (g < 3 || g > 40 || Math.abs(lo1 - lo) > 1 || Math.abs(hi1 - hi) > 1) return;
-              t = Math.round(g * 10) / 10; plen = hi - lo;
+              t = Math.round(g * 10) / 10;
             });
           });
           if (!t) return;
@@ -4704,16 +4716,16 @@
           deckL.forEach(function (x) { doneShape[x] = 1; });
           var sill = T.find(function (t) { return t.text === '敷居受け' && inView(v, t) && !sectionOf(t, titles); });
           if (sill && sillL) {
-            var best = null;
+            var sillLen = null;
             nums.forEach(function (t) {
               var val = parseFloat(t.text);
               L.forEach(function (l) {
                 if (Math.abs(Math.hypot(l[2] - l[0], l[3] - l[1]) - val) > 0.2 || Math.hypot((l[0] + l[2]) / 2 - t.x, (l[1] + l[3]) / 2 - t.y) > 150) return;
                 if (Math.min(Math.hypot(l[0] - sill.x, l[1] - sill.y), Math.hypot(l[2] - sill.x, l[3] - sill.y)) > 700) return;
-                if (!best || val > best) best = val;
+                if (!sillLen || val > sillLen) sillLen = val;
               });
             });
-            if (best) { add(sillL, best, 1, '敷居受け'); doneShape[sillL] = 1; }
+            if (sillLen) { add(sillL, sillLen, 1, '敷居受け'); doneShape[sillL] = 1; }
           }
         }
       }
@@ -5455,7 +5467,7 @@
           var mate = L.some(function (g) { return g !== h && g[4] === lgsLayer && Math.abs(g[1] - g[3]) <= 0.5 && Math.abs(g[1] - h[1] - th) < 0.5 && Math.abs(Math.min(g[0], g[2]) - x0) < 0.5 && Math.abs(Math.abs(g[2] - g[0]) - w) < 0.5; });
           if (mate && !xs.some(function (x) { return Math.abs(x - x0) < 1; })) xs.push(x0);
         });
-        add(t.text, lenVal(lq), xs.length || 1, 'LGS下地');
+        add(t.text, lenVal(lq), xs.length || 1, 'LGS下地' + (xs.length ? '' : '・要確認(枚数)'));   // 数えられなければ1とし、備考で知らせる(2026-12-24 ユーザー承認)
       });
       // スリーブの補強リング(2026-11-27 ユーザー指示「500φ の孔だけは拾わない。EGリングやハイリングは拾う」、26-14 N2G-01 の「EGリングZタイプ-500ZN」):
       // リングの表記1つ = 1個、サイズ = 表記のまま、備考 スリーブ。孔の径だけの「500φ」・リングの孔の径「580φ」は数えない
@@ -5984,7 +5996,7 @@
           var sides = L.filter(function (l) { var d = ln(l); return d > 40 && d < 200 && (at(l, a[0], a[1]) || at(l, a[2], a[3])); });
           if (sides.length >= 2 && Math.abs(ln(sides[0]) - ln(sides[1])) < 0.5) nr++;
         });
-        add(mt[1] + 'x' + mt[2], mk ? mk.text : '', Math.round(nr / 2) || 1, mk ? '' : 'マーク漏れ');
+        add(mt[1] + 'x' + mt[2], mk ? mk.text : '', Math.round(nr / 2) || 1, (mk ? [] : ['マーク漏れ']).concat(nr ? [] : ['要確認(枚数)']).join('・'));
       });
       // 「き タイプ / 3階外装ファスナー先端要領図」の枠の中の符号付きの板(2026-12-15 ユーザー回答、26-14 N3B-03「2PL-9 / ABGR67」: 断面 A〜E に「き」が1つずつ → N3 6・N4 4):
       // 数 = 断面の図の中の同じ仮名1文字(枠の見出しの仮名を除く)の、断面の場所の数の合計 × 表記の枚数。符号の無い表記(PL-12・PL-16)は断面の符号の板なので拾わない
@@ -6322,7 +6334,7 @@
         var si = secInfo[k], fl = flagsBySec[k]; if (!fl || !(fl.matched.length + fl.unmatched)) return;
         if (ebsSecs.indexOf(k) < 0) return;
         var xs = {};
-        T.forEach(function (u) { if (/^E?S?P[0-9]+$/.test(u.text) && inView(v, u) && !sectionOf(u, titles)) xs[Math.round(u.x / 300)] = 1; });
+        T.forEach(function (u) { if (/^E?S?P[0-9]+$/.test(u.text) && inView(v, u) && !sectionOf(u, titles)) if (!Object.keys(xs).some(function (x) { return Math.abs(x - u.x) < 150; })) xs[u.x] = 1; });   // 同じ継手の書き込みは150以内を1つに(300の升目で数えると、図面の原点しだいで数が変わった。2026-12-24)
         var nj = Object.keys(xs).length;
         if (ebsSecs.length >= 2) {
           nj = ebsJ.filter(function (jx) {
@@ -6628,11 +6640,11 @@
         });
         delB(/^G?PL-/, function (it) { return /^HBJ[0-9]/.test(it.name); });
         // (k) 平面図の「2PL-16」のそばに符号が縦に2つ並ぶとき(5B-30: 左の 2PL-16 の上に OBEY88・51、右の 2PL-16 の下に OBEY88・54)、2枚 = 符号ごとに1枚
-        var two2 = {}, sz2 = null;
+        var two2 = {};
         elevLabels.forEach(function (lb) {
           if (lb.cnt !== 2 || !/^PL-/.test(lb.size) || !inView(v, { x: lb.sx, y: lb.sy })) return;
           var st = T.filter(function (u) { return RE_MARK.test(u.text) && P.layers[u.lay - 1] === 'GEN' && !RE_PLATE.test(u.text) && Math.abs(u.x - lb.x) < 30 && Math.abs(u.y - lb.y) < 200 && Math.abs(u.y - lb.sy) < 400 && plan(u); });
-          if (st.length === 2 && st[0].text !== st[1].text) { sz2 = lb.size; st.forEach(function (u) { two2[lb.size + '|' + u.text] = (two2[lb.size + '|' + u.text] || 0) + 1; }); }
+          if (st.length === 2 && st[0].text !== st[1].text) st.forEach(function (u) { two2[lb.size + '|' + u.text] = (two2[lb.size + '|' + u.text] || 0) + 1; });
         });
         Object.keys(two2).forEach(function (k) {
           if (elevLabels.some(function (lb) { return lb.size + '|' + lb.mark === k && inView(v, { x: lb.sx, y: lb.sy }) && lb.cnt !== 2; })) return;
@@ -6776,7 +6788,7 @@
           var fk = Object.keys(items).filter(function (k) { return items[k].size === rf[0].text; }); if (fk.length === 1 && items[fk[0]].n === 1) items[fk[0]].n = 2;
         }
         // (i) BT の符号の組が立面図の✕の箱ごとに書き分けられているとき(4B-11: 左の箱 OBBY174・175、右の箱 OBBY158・159)、断面の旗が両方の箱にあっても1か所ずつ
-        var gm = T.filter(function (u) { return /^OBBY[0-9]+$/.test(u.text) && P.layers[u.lay - 1] === 'GEN' && inView(v, u) && elev && u.y > elev.top && u.y < elev.top + 700; });
+        var gm = T.filter(function (u) { return RE_MARK.test(u.text) && !RE_NOT_MARK.test(u.text) && !RE_PLATE.test(u.text) && P.layers[u.lay - 1] === 'GEN' && inView(v, u) && elev && u.y > elev.top && u.y < elev.top + 700; });
         var grp = []; gm.forEach(function (u) { var g = grp.filter(function (q) { return Math.abs(q[0].x - u.x) < 30; })[0]; if (g) g.push(u); else grp.push([u]); });
         if (grp.length === 2 && grp.every(function (g) { return g.length === 2; })) {
           var bxs = views.xBoxes.filter(function (b) { return inView(v, b) && b.h > 200 && b.y > elev.top && b.y < elev.top + 450; });
@@ -7229,7 +7241,7 @@
             if (Math.abs(d - w) <= 1 && o <= 1) nBox++;
           }); });
           usedSizes.push(u);
-          out.push({ size: 'FB-' + m[1] + 'x' + m[2], name: len, n: nBox || 1, note: '' });
+          out.push({ size: 'FB-' + m[1] + 'x' + m[2], name: len, n: nBox || 1, note: nBox ? '' : '要確認(枚数)' });
         });
         // 間仕切用捨てPL: 立面図の板の絵の数
         function inAnySec(x, y) { return secT.some(function (s) { return y - s.y > 0 && y - s.y <= 2800 && Math.abs(x - s.x) <= 1900; }); }
@@ -7285,7 +7297,7 @@
             out.push({ size: u.text, name: '', n: 1, note: '' });
             return;
           }
-          if (!/^PL-[0-9.]+x[0-9.]+x[0-9.]+$/.test(u.text) || u.text === kSz || u.lay === kLay || u.lay === 34) return;
+          if (!/^PL-[0-9.]+x[0-9.]+x[0-9.]+$/.test(u.text) || u.text === kSz || u.lay === kLay) return;
           if (out.some(function (it) { return it.note === '間仕切用捨てPL' && it.size === u.text; })) return;   // 間仕切用捨てPL の表記(N1C-5・N1C-8 の3断面の上)
           if (/避雷針|支給/.test(T.filter(function (w) { return dist(w, u) <= 300; }).map(function (w) { return w.text; }).join(''))) return;
           if (angleMarks.some(function (m) { return dist(m, u) <= 600; })) return;
@@ -7464,7 +7476,6 @@
           if (flags.every(function (f) {
             return titles.some(function (ps) { var dy = f.y - ps.y, dx = Math.abs(f.x - (ps.x + ps.sx) / 2); return ps.letter !== L1 && dy > 0 && dy <= 2800 && dx <= 2500 && secInfo[ps.letter] && secInfo[ps.letter].shapes.indexOf(shape) >= 0; });   // 旗 a は B断面の見出しから左へ約1950(sectionOf の範囲の外)
           })) return;
-          var nLab0 = si.shapes.filter(function (x) { return x === shape; }).length;
           // 断面図の表記の引出線の先に、山形鋼を横から見た絵(同じ長さの平行な2本の線で、間が板厚)があればその長さ
           // (2026-11-27、N1C-6 c断面 デッキ受け L-75x75x6: 397。旗 c は C断面の中にあり、旗のそばの線では長さが分からない)
           var thk = parseFloat((/^L-[0-9.]+x[0-9.]+x([0-9.]+)$/.exec(shape) || [])[1]);
