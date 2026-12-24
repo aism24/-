@@ -455,11 +455,11 @@
   // 寸法も文字も保存しない。図面を閉じると消える(2026-12-24 ユーザー指示)
   let tools = null, notes = [], writing = null;
   const HINT = {
-    size: '先に指2本で、測る所を大きく広げてください。測りたい所を指で押さえ、虫めがねを見ながら合わせて離します。2か所で寸法が出ます。拡大して描かれた所は合わないので、書いてある寸法を見てください',
+    size: '先に指2本で、測る所を大きく広げてください。測りたい所に指を少し止めると虫めがねが出るので、合わせて離します。すぐ動かすと、図面が動きます。2か所で寸法が出ます。拡大して描かれた所は合わないので、書いてある寸法を見てください',
     note: '書きたい所を押すと、文字を入れられます。書いた文字は、押すと直せて、押したまま動かせます',
   };
   function openTools(ready) {
-    if (!tools) tools = window.PaintZumenTools.tools(sheet, $('zumen-over'), { change: showTools, edit: openNote });
+    if (!tools) tools = window.PaintZumenTools.tools(sheet, $('zumen-over'), { change: showTools, edit: openNote, short: () => notice('点は、指を少し止めて、虫めがねが出てから合わせてください') });
     clearTimeout(noticing); noticing = 0; closeForms(); $('zumen-tools').hidden = false; $('zumen-tools').inert = !ready;
     notes = []; tools.reset(notes);
   }
@@ -471,7 +471,7 @@
     document.querySelectorAll('#zumen-tools [data-mode]').forEach((b) => { b.classList.toggle('on', b.dataset.mode === s.mode); b.setAttribute('aria-pressed', b.dataset.mode === s.mode); });
     $('size-back').disabled = !s.count && !s.half; $('size-clear').disabled = !s.count && !s.half;
     toolState = s; if (noticing) return;
-    $('zumen-hint').textContent = s.mode === 'size' && s.half ? '2か所目を押さえてください' : HINT[s.mode] || ''; $('zumen-hint').hidden = !$('zumen-hint').textContent;
+    $('zumen-hint').textContent = s.mode === 'size' && s.half ? '2か所目に指を少し止めてください。指2本で広げたり、動かしたりしてもかまいません' : HINT[s.mode] || ''; $('zumen-hint').hidden = !$('zumen-hint').textContent;
   }
   function pickSize(size) { writing.size = size; document.querySelectorAll('#note-form [data-size]').forEach((b) => { b.classList.toggle('on', b.dataset.size === size); b.setAttribute('aria-pressed', b.dataset.size === size); }); }
   function openNote(n, fresh) {

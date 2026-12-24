@@ -5,6 +5,8 @@
 window.PaintZumenTools = (function () {
   const RED = '#d0021b', BLUE = '#0057d9', SIZES = { s: 4, m: 7, l: 12 }, LEAST = 13;      // 文字の高さ(A1の紙の上でのmm)と、画面でこれより小さくしない大きさ(px)
   const GRAB = 24, LOUPE = 74, POWER = 3;         // 吸い付く距離・虫めがねの半径(px)と倍率
+  // 重ねた指2本は、iPadには1本に見える。触れてすぐは点を選ばず、HOLDだけ止めたら選び始める。離したあともSPLITの間は決めず、近くに指が触れ直したら、広げる途中とみて取り消す
+  const HOLD = 250, SPLIT = 220, STILL = 12, CLOSE = 160;      // ミリ秒・ミリ秒・px・px
   const hyp = Math.hypot;
 
   // 線と円のうち (x,y) から r 以内を通るもの
@@ -66,10 +68,10 @@ window.PaintZumenTools = (function () {
 
   const digits = (v) => { const n = Math.round(v * 10) / 10; return (Math.abs(n - Math.round(n)) < 0.05 ? Math.round(n) : n).toLocaleString('ja-JP'); };
 
-  // view = zumen.js の viewer。over = 図面に重ねるcanvas。on = { change(状態), edit(文字, 新しいか) }
+  // view = zumen.js の viewer。over = 図面に重ねるcanvas。on = { change(状態), edit(文字, 新しいか), short(すぐ離した) }
   function tools(view, over, on) {
     const ctx = over.getContext('2d'), glass = document.createElement('canvas');
-    let mode = 'move', sizes = [], first = null, aim = null, notes = [], held = null, touched = null, waiting = false;
+    let mode = 'move', sizes = [], first = null, aim = null, notes = [], held = null, touched = null, waiting = false, press = null, ending = null;      // press: 触れてから点を選び始めるまで。ending: 離してから点が決まるまで
     const dpr = () => view.dpr();
     const toScreen = (p) => { const v = view.now(), s = v.sheet; return [v.x + (p.x - s.left) * v.k, v.y + (s.height - (p.y - s.bottom)) * v.k]; };
     const toSheet = (q) => { const v = view.now(), s = v.sheet; return { x: s.left + (q[0] - v.x) / v.k, y: s.bottom + s.height - (q[1] - v.y) / v.k }; };
@@ -129,16 +131,34 @@ window.PaintZumenTools = (function () {
     const aimAt = (q) => { const p = toSheet(q); aim = { at: q, point: snap(view.now().sheet.raw, p.x, p.y, GRAB * dpr() / view.now().k) }; };
     const under = (q) => { const m = 6 * dpr(); return [...notes].reverse().find((n) => { const b = shape(n); return q[0] >= b.x - m && q[0] <= b.x + b.w + m && q[1] >= b.y - m && q[1] <= b.y + b.h + m; }); };
 
+    const settle = () => {
+      if (!ending) return; clearTimeout(ending.timer); ending = null;
+      const p = aim.point, span = first ? hyp(p.x - first.x, p.y - first.y) : 0; aim = null;
+      if (!first) first = p; else if (span > 0) { sizes.push({ a: first, b: p, span }); first = null; }
+      tell(); draw();
+    };
+    const drop = () => { if (press) clearTimeout(press.timer); if (ending) clearTimeout(ending.timer); press = ending = aim = null; };
+
     view.use({
       drawn: paint,
       down(q) {
         if (mode === 'move') return false;
-        if (mode === 'size') aimAt(q);
-        else { const n = under(q); held = { from: q, last: q, moved: false, note: n, was: n && { x: n.x, y: n.y } }; touched = n || null; }
+        if (mode === 'size') {
+          if (ending) { if (hyp(q[0] - aim.at[0], q[1] - aim.at[1]) < CLOSE * dpr()) drop(); else settle(); }
+          const mine = press = { from: q, last: q, moved: false };
+          mine.timer = setTimeout(() => { if (press !== mine) return; press = null; aimAt(mine.last); draw(); }, HOLD);
+        } else { const n = under(q); held = { from: q, last: q, moved: false, note: n, was: n && { x: n.x, y: n.y } }; touched = n || null; }
         draw(); return true;
       },
       move(q) {
-        if (mode === 'size') { if (aim) aimAt(q); }
+        if (mode === 'size') {
+          if (aim) aimAt(q);
+          else if (press) {
+            if (!press.moved && hyp(q[0] - press.from[0], q[1] - press.from[1]) >= STILL * dpr()) { press.moved = true; clearTimeout(press.timer); }
+            if (press.moved) view.pan(q[0] - press.last[0], q[1] - press.last[1]);
+            press.last = q;
+          }
+        }
         else if (held) {
           if (!held.moved && hyp(q[0] - held.from[0], q[1] - held.from[1]) < 10 * dpr()) return;
           held.moved = true;
@@ -149,10 +169,9 @@ window.PaintZumenTools = (function () {
         draw();
       },
       up() {
-        if (mode === 'size' && aim) {
-          const p = aim.point, span = first ? hyp(p.x - first.x, p.y - first.y) : 0; aim = null;
-          if (!first) first = p; else if (span > 0) { sizes.push({ a: first, b: p, span }); first = null; }
-          tell();
+        if (mode === 'size') {
+          if (aim) ending = { timer: setTimeout(settle, SPLIT) };
+          else if (press) { const quick = !press.moved; drop(); if (quick) on.short(); }
         } else if (held) {
           const h = held; held = null; touched = null;
           if (h.note) { if (!h.moved) on.edit(h.note, false); }
@@ -161,13 +180,13 @@ window.PaintZumenTools = (function () {
         draw();
       },
       // 2本目の指が触れた(拡大に切り替わる)
-      cancel() { aim = null; if (held && held.note) Object.assign(held.note, held.was); held = null; touched = null; draw(); },
+      cancel() { drop(); if (held && held.note) Object.assign(held.note, held.was); held = null; touched = null; draw(); },
     });
     return {
-      mode(m) { mode = m; first = aim = held = touched = null; tell(); draw(); },
-      back() { if (first) first = null; else sizes.pop(); tell(); draw(); },
-      clear() { sizes = []; first = null; tell(); draw(); },
-      reset(list) { sizes = []; first = aim = held = touched = null; mode = 'move'; notes = list || []; tell(); draw(); },
+      mode(m) { drop(); mode = m; first = held = touched = null; tell(); draw(); },
+      back() { settle(); if (first) first = null; else sizes.pop(); tell(); draw(); },
+      clear() { drop(); sizes = []; first = null; tell(); draw(); },
+      reset(list) { drop(); sizes = []; first = held = touched = null; mode = 'move'; notes = list || []; tell(); draw(); },
       notes(list) { notes = list; draw(); },
     };
   }
