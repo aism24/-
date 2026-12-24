@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
 <title>鳥取 塗装管理</title>
-<link rel="stylesheet" href="style.css?v=20261224n">
+<link rel="stylesheet" href="style.css?v=20261224p">
 </head>
 <body>
 <header>
@@ -77,6 +77,11 @@
   <p class="hint">会社のネットワークにつながり、実寸法師が入っているパソコンで使えます。</p>
   <div class="row"><button type="button" id="reg-copy">もう一度コピー</button><button type="button" class="main" id="reg-close">閉じる</button></div>
 </dialog>
+<dialog id="zumen-box" aria-labelledby="zumen-name">
+  <div class="bar"><b id="zumen-name"></b><span id="zumen-info"></span>
+    <span class="keys"><button type="button" id="zumen-out" aria-label="小さくする">－</button><button type="button" id="zumen-in" aria-label="大きくする">＋</button><button type="button" id="zumen-all">全体</button><button type="button" class="main" id="zumen-close">閉じる</button></span></div>
+  <div class="paper"><canvas id="zumen"></canvas><p id="zumen-msg" role="status"></p></div>
+</dialog>
 <div id="toast" role="status"></div>
 
 <script>
@@ -87,7 +92,8 @@ window.PAINT_COLUMNS = ['plant', 'zu', 'mark', 'size', 'note1', 'note2', 'len', 
 // 加工先がここにある製品は、未塗装のうちは出さない(一覧・件数・進捗確認とも)
 window.PAINT_HIDE_PLANTS = ['本社', '夢前', '坂元', '三光'];
 </script>
-<script src="chart.js?v=20261224n"></script>
-<script src="app.js?v=20261224n"></script>
+<script src="chart.js?v=20261224p"></script>
+<script src="zumen.js?v=20261224p"></script>
+<script src="app.js?v=20261224p"></script>
 </body>
 </html>

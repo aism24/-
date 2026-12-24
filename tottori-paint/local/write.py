@@ -1,5 +1,5 @@
 """アプリの「Excel保存」を受け取り、塗装日と担当者氏名を入れた出荷リストを保存する。「Excel保存の受付.bat」から、window.py の画面で動かす。
-動かしている間は、10分ごとに新しい出荷リストと新しい工事を探して取り込む(import.py)。
+動かしている間は、10分ごとに新しい出荷リストと新しい工事を探して取り込み(import.py)、iPadで見る図面を新しくする(drawings.py)。
 
 動かしている間、依頼を見に行く。最新の出荷リストを読み、アプリの記録を全部入れたものを、元と同じフォルダに
 「元の名前（工場記入版）日時.xlsx」で書く。毎回べつのファイルになる。元の出荷リストは読むだけ。
@@ -18,11 +18,14 @@ import tempfile
 import threading
 import time
 
+import drawings
+import places
 from common import FACTORY, HERE, gas, newest_list, settings
 from paint_excel import write_book
 
 WAIT = 30          # 依頼を見に行く間隔(秒)
 LOOK = 600         # 新しい出荷リストを探す間隔(秒)
+PLACES = 3600      # 図面の場所を調べ直す間隔(秒)
 take = importlib.import_module('import').run
 STOP = threading.Event()        # 画面が閉じられる
 SAVING = threading.Event()      # Excelを書いている間だけ立つ
@@ -97,6 +100,34 @@ def look(conf, told):
     return failed
 
 
+def find_places(conf):
+    """図面の場所を、裏で1時間ごとに調べ直す(1分ほどかかるので、Excel保存を待たせない)"""
+    said = ''
+    while not STOP.is_set():
+        try:
+            places.refresh(conf)
+            said = ''
+        except Exception as e:
+            if said != str(e):
+                said = str(e)
+                say(f'図面の場所を調べられません。1時間後にやり直します: {said}')
+        STOP.wait(PLACES)
+
+
+def draw(conf, told):
+    """iPadで見る図面を送る。まだ残っていれば True。うまくいかなくても受付は止めず、次の回にやり直す"""
+    try:
+        more, why = drawings.send(conf, say), ''
+    except Exception as e:
+        more, why = False, str(e)
+        if '不明なaction' in why:
+            why = 'GASのコードが古いままです。新しい Code.gs を貼り付けて、新バージョンでデプロイしてください'
+    if why and told.get('図面') != why:
+        say(f'図面　【失敗】{why}')
+    told['図面'] = why
+    return more
+
+
 def only_one():
     """受付は、どのPCでも合わせて1つだけ動かす。つかんだファイルを返す(閉じるか、PCが止まると外れる)"""
     path = os.path.join(HERE, '受付中.txt')
@@ -126,7 +157,8 @@ def main():
     if not lock:
         return
     say('Excel保存の受付を始めました。出荷リストも10分ごとに確かめます。この画面は閉じないでください')
-    down, told, next_look = False, {}, 0
+    threading.Thread(target=find_places, args=(conf,), daemon=True).start()
+    down, told, next_look, next_draw, drawn = False, {}, 0, 0, {}
     while not STOP.is_set():
         try:
             once(conf)
@@ -139,7 +171,11 @@ def main():
             down = True
         if time.monotonic() >= next_look:
             told, next_look = look(conf, told), time.monotonic() + LOOK
-        STOP.wait(WAIT)
+        more = False
+        if time.monotonic() >= next_draw and not STOP.is_set():
+            more = draw(conf, drawn)
+            next_draw = 0 if more else time.monotonic() + LOOK
+        STOP.wait(1 if more else WAIT)
 
 
 if __name__ == '__main__':
