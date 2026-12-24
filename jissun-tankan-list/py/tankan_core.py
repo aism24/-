@@ -7,6 +7,7 @@
 import os, re, sys, csv, io, json, math, bisect, collections, unicodedata
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import tdf_binary as tb
+import tdf_column   # 全アプリ共通の抽出(tdf-core の写し)。図番と製品名(柱符号)に使う
 import plate
 
 FNAME = re.compile(r"^((?:[0-9A-Za-z]+-)?[0-9A-Za-z]+)-(\d+)(A?)(?:[　 _(（]|\.tdf$)", re.I)   # 2C-01　261002.tdf / 2C-01A　261002.tdf / 日付の無い 3C-01.tdf(3節)
@@ -48,6 +49,7 @@ _TDF_CACHE = {}   # {ファイル名: (中身のバイト列, 読んだ図面, �
 class _Loader:
     def __init__(self, files):
         self.files, self.mem = files, {}
+        self.name_ng = []   # 製品名・図番の食い違い(読み込み後の案内に出す)
         # 今回選ばれていない図面は捨てる(覚えておくのは今の取り込みの図面だけ)
         for k in [k for k in _TDF_CACHE if k not in files]:
             del _TDF_CACHE[k]
@@ -70,6 +72,20 @@ class _Loader:
     def texts(self, name):
         self.load(name)
         return self.mem[("texts", name)]
+
+    def products(self, name):
+        """共通の抽出(tdf-core の tdf_column)で読んだ (図番, [製品マーク])。読めないときは ("", [])"""
+        t = self.load(name)
+        if "_products" not in t.__dict__:
+            try:
+                rows = tdf_column.extract_column(t, name)
+            except Exception:   # 共通の抽出が止まっても、短管リストは以前の読み方で続ける(案内に出る)
+                rows = []
+            # 大組図の製品は柱。サイズが □ の行があればその行だけ(柱の図面に描かれた間柱・ピースを柱にしない)
+            rows = [r for r in rows if str(r.get("サイズ") or "").startswith("□")] or rows
+            t._products = (next((r["図番"] for r in rows if r.get("図番")), ""),
+                           sorted({r["製品マーク"] for r in rows if r.get("製品マーク")}))
+        return t._products
 
     @staticmethod
     def _texts(t):
@@ -125,6 +141,11 @@ def _index(files):
         z = use[0]
         return z, {no: n for (h, no), n in full.items() if h == z}, {no: n for (h, no), n in sec.items() if h == z}, skipped, dup
     return "・".join(use), {f"{h}-{no}": n for (h, no), n in full.items() if h in use}, {f"{h}-{no}": n for (h, no), n in sec.items() if h in use}, skipped, dup
+
+
+def _short_no(no):
+    """図番の番号の頭の 0 と全角・小文字の違いを除いた形(N1C-01 と N1C-1 を同じとみなす)"""
+    return re.sub(r"-0+(?=\d)", "-", unicodedata.normalize("NFKC", no)).upper()
 
 
 def _key(full, dwg):
@@ -991,6 +1012,15 @@ def extract(L, Z, full, sec, order_rows, progress=None):
                 syms = sorted({s for s, x, y, r, h in T if re.fullmatch(ZH.lstrip("ABCDEFGHIJKLMNOPQRSTUVWXYZ") + r"[A-Z0-9]+-[A-Z0-9]+", s) and h >= 110})
         if any("-" in s for s in syms):   # 「1C-X17Y5」の形(製品名)があれば、横の「1C2」(符号)は使わない(26-16)
             syms = [s for s in syms if "-" in s]
+        # 製品名(柱符号)は全アプリ共通の抽出で読む(2026-12-24)。上の読み方は照合用で、違えば案内に出す
+        no_, marks = L.products(f)
+        if marks and syms and marks != syms:
+            L.name_ng.append(f"{dwg}: 柱符号が、以前の読み方({'・'.join(syms)})と違います。共通の抽出の {'・'.join(marks)} を使いました")
+        elif syms and not marks:
+            L.name_ng.append(f"{dwg}: 柱符号を共通の抽出で読めません。以前の読み方の {'・'.join(syms)} を使いました")
+        syms = marks or syms
+        if no_ and not _short_no(no_).endswith(_short_no(dwg)):
+            L.name_ng.append(f"{dwg}: 図面に書かれた図番は {no_} です。ファイル名の {dwg} を使いました")
         qty = [s for s, x, y, r, h in T if re.fullmatch(r"[0-9０-９]+台", s) and h >= 110]
         fl_all = [(s, x, y) for s, x, y, r, h in T if re.fullmatch(r"C\dFL", s) and h >= 110]
         cstyle = bool(fl_all)   # 階ラベル「C2FL」の形(26-12)
@@ -1892,6 +1922,8 @@ def run(files, orders_csv, setsu=None, progress=None):
         caution.insert(0, ("板マークが書かれていない図面", "\n".join(
             [f"{d}: 断面図に板マーク(切板の符号)が見つかりません。この図面の短管は Excel に入っていません。" for d in nomark] +
             ["  (ダイアフラムの無い部材(柱脚だけの柱など)なら問題ありません。最新の図面で板マークが外されていることがあるので、「旧」「旧図」フォルダの同じ図面も確かめてください。書き漏れなら、記入してから読み込み直してください)"])))
+    if L.name_ng:
+        caution.insert(0, ("図番・柱符号の確認", "\n".join(L.name_ng + ["  図面の表の製品名とファイル名を確かめてください"])))
     if skipped:   # 選んだのに読まなかったTDF(別の節の図面・大組図のファイル名の形でないもの)。黙って外さない(2026-11-26 ユーザー指示)
         caution.insert(0, ("読まなかったファイル", "\n".join(
             [f"次の {len(skipped)} 個のTDFは、図番の頭が節の形(1C・N1C 等)でないか、大組図のファイル名の形でないため読んでいません。"] +

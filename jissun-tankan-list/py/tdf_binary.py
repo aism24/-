@@ -29,9 +29,11 @@ tdfファイルはオフセットベースの可変長レコード形式。本�
 """
 from __future__ import annotations
 
+import functools
 import math
 import re
 import struct
+import unicodedata
 from dataclasses import dataclass, field
 
 HEADER_LEN = 52
@@ -42,7 +44,10 @@ _SIZE_ARC_CENTER = -2147483600  # 0x80000030 = 48
 _SIZE_ARC_ANGLE = -2147483616   # 0x80000020 = 32
 _PAT_LINE = struct.pack("<i", _SIZE_LINE)
 _PAT_ARC_CENTER = struct.pack("<i", _SIZE_ARC_CENTER)
+_LINE_STRUCT = struct.Struct("<2i12x4d")
 _PAT_VAL16 = struct.pack("<i", 16)
+
+DAI_PATTERN = re.compile(r"^[0-9]+台$")
 
 # 直線・円弧の座標として読む値の上限(壊れた値を除くため)。当初1,000,000だったが、
 # N2B-40〜42等(26-14 N棟の小梁、23ファイル)はx=1,000,000を超える位置に描かれており、
@@ -53,8 +58,6 @@ _COORD_LIMIT = 10_000_000
 
 @dataclass
 class TextRecord:
-    idx: int
-    rec_start: int
     x: float
     y: float
     h: float
@@ -74,7 +77,7 @@ class LineRecord:
     x2: float
     y2: float
 
-    @property
+    @functools.cached_property
     def length(self) -> float:
         return math.hypot(self.x2 - self.x1, self.y2 - self.y1)
 
@@ -90,17 +93,18 @@ class ArcRecord:
 
 @dataclass
 class TdfData:
-    path: str
-    raw: bytes
     texts: list[TextRecord] = field(default_factory=list)
     lines: list[LineRecord] = field(default_factory=list)
     arcs: list[ArcRecord] = field(default_factory=list)
     polylines: list = field(default_factory=list)  # [(offset, [(x, y), ...]), ...]
     body_text_by_id: dict[int, str] = field(default_factory=dict)
-    # 印の付いた文字(マーカーの先頭が 00 でない「XX N 2N 00」。26-16 WA2 の切板符号 M900-50H は 60 08 10 00)。
-    # 今までの読み取りを変えないよう texts とは別に持つ(使う側が必要なものだけ拾う。2026-11-26)
-    # 要素は TextTuple (文字, x, y, 角度, 高さ)。実際の文字の箱(left・cx など)も属性で持つ(2026-12-22)
-    flagged_texts: list = field(default_factory=list)
+    raw: bytes = b""  # ファイルの中身(短管リストの板の外形で、円弧の角度を読むのに使う)
+
+    @functools.cached_property
+    def flagged_texts(self) -> list:
+        """印の付いた文字(マーカーの先頭が 00 でない「XX N 2N 00」。26-16 WA2 の切板符号 M900-50H は 60 08 10 00)。
+        texts とは別に持ち、使う側(短管リスト)が必要なものだけ拾う。使うときに初めて読む。要素は TextTuple。"""
+        return _flagged_texts(self.raw)
 
     def resolve_text(self, rec: TextRecord) -> str | None:
         if rec.text is not None:
@@ -130,12 +134,11 @@ def _markers(rx, data: bytes) -> list[int]:
 
 _TEXT_MARKER_RE = re.compile(rb"\x00(?=[\x01-\x3f][\x02-\x7e]\x00)")
 _TEXT_MARKER_FLAG_RE = re.compile(rb"[\x01-\xff](?=[\x01-\x3f][\x02-\x7e]\x00)")
-_LINE_STRUCT = struct.Struct("<2i12x4d")
 
 
-def _parse_texts(data: bytes, flagged: bool = False) -> list[TextRecord]:
+def _parse_texts(data: bytes, markers: list[int] | None = None) -> list[TextRecord]:
     records = []
-    for idx in (_find_all_text_markers(data) if not flagged else _markers(_TEXT_MARKER_FLAG_RE, data)):
+    for idx in _find_all_text_markers(data) if markers is None else markers:
         rec_start = idx - HEADER_LEN
         if rec_start < 0:
             continue
@@ -161,16 +164,17 @@ def _parse_texts(data: bytes, flagged: bool = False) -> list[TextRecord]:
                     text = None
 
         anchor = data[rec_start - 11] if rec_start >= 12 and data[rec_start - 12] in (1, 5) else -1
-        records.append(TextRecord(idx, rec_start, x, y, h, w, rot, id_field, text, anchor))
+        records.append(TextRecord(x, y, h, w, rot, id_field, text, anchor))
     return records
 
 
 def _parse_lines(data: bytes) -> list[LineRecord]:
     lines = []
     for i in _occurrences(data, _PAT_LINE, len(data) - 56):
-        val, ref0, x1, y1, x2, y2 = _LINE_STRUCT.unpack_from(data, i + 4)   # i < len(data) - 56 なので必ず読める
+        val, ref0, x1, y1, x2, y2 = _LINE_STRUCT.unpack_from(data, i + 4)
         if val == 1:
-            if -_COORD_LIMIT < x1 < _COORD_LIMIT and -_COORD_LIMIT < y1 < _COORD_LIMIT and -_COORD_LIMIT < x2 < _COORD_LIMIT and -_COORD_LIMIT < y2 < _COORD_LIMIT:
+            if (-_COORD_LIMIT < x1 < _COORD_LIMIT and -_COORD_LIMIT < y1 < _COORD_LIMIT
+                    and -_COORD_LIMIT < x2 < _COORD_LIMIT and -_COORD_LIMIT < y2 < _COORD_LIMIT):
                 lines.append(LineRecord(i, ref0, x1, y1, x2, y2))
     return lines
 
@@ -221,20 +225,6 @@ def _parse_polylines(data: bytes) -> list:
     return out
 
 
-class TextTuple(tuple):
-    """(文字, x, y, 角度, 高さ) のタプル。x, y は実際の文字の左下(ox, oy。記録の座標ではない)。
-    実際の文字の箱を属性(left・right・bottom・top・cx・cy・ox・oy・bx・by)でも持つ(2026-12-22)。"""
-
-
-def text_tuple(r: TextRecord, text: str, rot: float | None = None) -> TextTuple:
-    t = TextTuple((text, r.ox, r.oy, r.rot if rot is None else rot, r.h))
-    for k in ("left", "right", "bottom", "top", "cx", "cy", "ox", "oy", "width", "hx", "vy"):
-        setattr(t, k, getattr(r, k))
-    # bx, by = 文字の下の辺の真ん中(文字の向きで見た下中央。寸法の数字はふつうこの位置で寸法線に接する)
-    t.bx, t.by = r.ox + math.cos(r.rot) * r.width / 2, r.oy + math.sin(r.rot) * r.width / 2
-    return t
-
-
 def _set_box(r: TextRecord, text: str | None) -> None:
     """文字の実際の箱を r に入れる(2026-12-22)。
 
@@ -265,6 +255,44 @@ def _set_box(r: TextRecord, text: str | None) -> None:
     r.cx, r.cy = (r.left + r.right) / 2, (r.bottom + r.top) / 2
 
 
+class TextTuple(tuple):
+    """(文字, x, y, 角度, 高さ) のタプル。x, y は実際の文字の左下(ox, oy。記録の座標ではない)。
+    実際の文字の箱を属性(left・right・bottom・top・cx・cy・ox・oy・bx・by)でも持つ(2026-12-22、短管リスト)。"""
+
+
+def text_tuple(r: TextRecord, text: str, rot: float | None = None) -> TextTuple:
+    t = TextTuple((text, r.ox, r.oy, r.rot if rot is None else rot, r.h))
+    for k in ("left", "right", "bottom", "top", "cx", "cy", "ox", "oy", "width", "hx", "vy"):
+        setattr(t, k, getattr(r, k))
+    # bx, by = 文字の下の辺の真ん中(文字の向きで見た下中央。寸法の数字はふつうこの位置で寸法線に接する)
+    t.bx, t.by = r.ox + math.cos(r.rot) * r.width / 2, r.oy + math.sin(r.rot) * r.width / 2
+    return t
+
+
+def _flagged_texts(raw: bytes) -> list:
+    """印の付いた文字(座標・高さがまともで、文字を持つか、印の付いた本体を指す参照)"""
+    fl = [r for r in _parse_texts(raw, _markers(_TEXT_MARKER_FLAG_RE, raw))
+          if all(math.isfinite(v) for v in (r.x, r.y, r.h)) and abs(r.x) < 1e8 and abs(r.y) < 1e8 and 10 < r.h < 1000]
+    body = {}
+    for r in fl:
+        if r.text is not None and r.text.isprintable():
+            body.setdefault(r.id_field, r.text)
+    out, seen = [], set()
+    for r in fl:
+        if r.text is not None and not r.text.isprintable():
+            continue
+        # 角度は参照の文字も自分の記録の値(2026-12-22 から。以前は写し元の角度)
+        t = r.text if r.text is not None else body.get(r.id_field)
+        if not t:
+            continue
+        _set_box(r, t)
+        key = (t, round(r.ox, 1), round(r.oy, 1))
+        if key not in seen:
+            seen.add(key)
+            out.append(text_tuple(r, t))
+    return out
+
+
 def load(path: str, raw: bytes | None = None) -> TdfData:
     """tdfファイルを読み取り専用で解析する。raw = 読み込み済みの中身(あれば読み直さない)"""
     if raw is None:
@@ -282,8 +310,8 @@ def load(path: str, raw: bytes | None = None) -> TdfData:
             body_text_by_id.setdefault(r.id_field, r.text)
 
     tdf = TdfData(
-        path=path, raw=raw, texts=texts, lines=lines, arcs=arcs, polylines=polylines,
-        body_text_by_id=body_text_by_id,
+        texts=texts, lines=lines, arcs=arcs, polylines=polylines,
+        body_text_by_id=body_text_by_id, raw=raw,
     )
     for r in texts:
         _set_box(r, tdf.resolve_text(r))
@@ -299,23 +327,31 @@ def load(path: str, raw: bytes | None = None) -> TdfData:
         seen.add(key)
         uniq.append(r)
     tdf.texts = uniq
-    # 印の付いた文字(座標・高さがまともで、文字を持つか、印の付いた本体を指す参照)
-    fl = [r for r in _parse_texts(raw, flagged=True)
-          if all(math.isfinite(v) for v in (r.x, r.y, r.h)) and abs(r.x) < 1e8 and abs(r.y) < 1e8 and 10 < r.h < 1000]
-    fbody = {}
-    for r in fl:
-        if r.text is not None and r.text.isprintable():
-            fbody.setdefault(r.id_field, r.text)
-    seen = set()
-    for r in fl:
-        if r.text is not None and not r.text.isprintable():
-            continue
-        # 角度は参照の文字も自分の記録の値(2026-12-22 から。以前は写し元の角度)
-        t = r.text if r.text is not None else fbody.get(r.id_field)
-        if not t:
-            continue
-        _set_box(r, t)
-        key = (t, round(r.ox, 1), round(r.oy, 1))
-        if key not in seen:
-            seen.add(key); tdf.flagged_texts.append(text_tuple(r, t))
     return tdf
+
+
+def same_row(a: TextRecord, b: TextRecord, tol: float) -> bool:
+    """2つの文字が同じ行か(表のセル)。文字の高さが同じ(差5%以内)で、実際の箱の上端か下端の差が
+    tol 未満(2026-12-22)。表の文字は上の基準(左上・上中央)で書かれることが多いが、基準の種類が違っても
+    同じ行と分かるように箱で比べる。表の1行の文字は同じ高さで書かれる。高さの違う文字を許すと、表の横に
+    書かれた注記(「シャッター下地有り」「スリーブ有り」〈高さ84〉、方角の「南」〈120〉)が、表の行〈135〉と
+    中央や上端だけがたまたまそろって同じ行に入り、製品マーク・設計符号・サイズが1つずつずれた
+    (26-17 B2M4B-05・D1M2B-14・EMRB-47・48)。"""
+    if abs(a.h - b.h) > 0.05 * max(a.h, b.h):
+        return False
+    return abs(a.top - b.top) < tol or abs(a.bottom - b.bottom) < tol
+
+
+def same_col(a: TextRecord, b: TextRecord, tol: float) -> bool:
+    """2つの文字が同じ列か(表のセル)。左ぞろえ・中央ぞろえ・右ぞろえのどれかで、差が tol 未満(2026-12-22)。"""
+    return abs(a.left - b.left) < tol or abs(a.cx - b.cx) < tol or abs(a.right - b.right) < tol
+
+
+def is_dai_cell(text: str | None) -> bool:
+    """「N台」形式のセルかどうか(全角/半角ゆれを吸収)。"""
+    if not text:
+        return False
+    # 前後の空白は無視する(2026-11-13、26-17 B2M4B-05 の B2M4TH489-5A。本数が「 1台」と
+    # 先頭に空白付きで書かれていて、行ごと抜けていた)
+    normalized = unicodedata.normalize("NFKC", text).strip()
+    return bool(DAI_PATTERN.match(normalized))

@@ -17,14 +17,14 @@
 | tdf-master-web | `index.html` の埋め込み、`scripts/`(PCで動かすとき用) | 全部 |
 | tdf-kanamono-list | `py/` | 継手以外。金物の拾い出しは専用の `extract.js` |
 | column-sekkai | `py/` | 図番・製品マーク(サイズが □ の製品)。部材ごとの長さ・フロア・継手は専用の `extract.js` |
+| jissun-tankan-list | `py/`(`tdf_app.py` 以外) | 製品マーク(柱符号)、図番(ファイル名との照合)。短管の区間・板・手配書との照合は専用の `tankan_core.py`・`plate.py` |
 
-まだ独自に読んでいるもの: jissun-tankan-list(次。`py/tdf_binary.py` は枝分かれした別の版)。
 
 ## 直し方
 1. `tdf-core/*.py` を直す。
 2. `python3 -I <test-tdf>/core/run.py tdf-core` で前回値と比べる。変わった図面はすべて確かめる。
-3. `node tdf-core/sync.js` で全アプリへ写す(金物リスト・コラム切開明細の `PY_VER` と `app.js?v=` も書き換わる)。
-4. 金物リストの回帰(`node <test-tdf>/kanamono/run.js tdf-kanamono-list/extract.js`)も流す。
+3. `node tdf-core/sync.js` で全アプリへ写す(金物リスト・コラム切開明細の `PY_VER`、短管リストの `CORE_VER` と `app.js?v=` も書き換わる)。
+4. 金物リストの回帰(`node <test-tdf>/kanamono/run.js tdf-kanamono-list/extract.js`)と短管リストの回帰(`python3 -I <test-tdf>/tankan/run.py jissun-tankan-list/py`)も流す。
 5. コミットの前に `node tdf-core/sync.js --check` が「同じです」になることを見る。
 6. 本番のデプロイ前に、ローカルセッションで正解Excel全件の回帰確認をする(CLAUDE.md 6章)。デプロイは指示があったときに、使っているアプリをまとめて行う。
 

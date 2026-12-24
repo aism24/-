@@ -62,7 +62,7 @@
   4. 読めない値は推測で埋めない。空欄か「要確認」にする。計算で求めた値には必ず「推測」と表示する。
   5. 正解と一致しただけで完了としない。作るときに使っていない図面でも確かめる。
 - **製品情報(図番・製品マーク・設計符号・サイズ・長さ・本数・継手)の読み方は `tdf-core/` に1つだけ置く**(2026-12-24 ユーザー指示「全てのアプリを1つのコードにまとめる」。写し直しを指示までためる 2026-12-07 の決まりはやめた)。
-  直すのは `tdf-core/*.py` だけ。`node tdf-core/sync.js` で使うアプリ(今は tdf-master-web・tdf-kanamono-list・column-sekkai)へ同時に写し、コミット前に `node tdf-core/sync.js --check` を通す。写し(`tdf-master-web/index.html` の埋め込み・`scripts/`、`tdf-kanamono-list/py/`・`column-sekkai/py/`)は直接直さない。アプリ側で同じ項目を読み直さない。手順は `tdf-core/README.md`。
+  直すのは `tdf-core/*.py` だけ。`node tdf-core/sync.js` で使うアプリ(今は tdf-master-web・tdf-kanamono-list・column-sekkai・jissun-tankan-list)へ同時に写し、コミット前に `node tdf-core/sync.js --check` を通す。写し(`tdf-master-web/index.html` の埋め込み・`scripts/`、`tdf-kanamono-list/py/`・`column-sekkai/py/`・`jissun-tankan-list/py/` の `tdf_*.py`)は直接直さない。アプリ側で同じ項目を読み直さない。手順は `tdf-core/README.md`。
 - **`tdf-core/`(共通の抽出)を変えたら、本番デプロイの前に、ローカルセッションで正解Excel全件の回帰確認をする**(2026-12-07 ユーザー指示)。クラウドの test-tdf(`core/run.py` の275図面)や送られた図面だけで確かめた修正は、PR と報告に「正解Excelでの全件の回帰確認はローカルで未実施」と書き、ユーザーにローカルでの確認を促す。ローカルでは回帰確認ツールで main と修正版の抽出結果を比べ、変わった図面をすべて確かめる。「図面差し替えの可能性」「ファイルなし」の行も図面の差し替えと決めつけず、正解Excelのリンク先と同じ名前の図面を「旧」「旧図」フォルダから探し、Excel保存より前の一番新しい版で照合する(PR 1835 が 26-17 D1M3G-08 の長さを 9.9811→9.36 に変え、図面の差し替えに紛れて本番まで出た。PR 1845 で再修正)。
 - **huguai**: PDFは固定幅1280px・A4縦1ページ、結果分析の期間仕様など → `docs/apps/huguai.md`
 - **truck-fax**: 取込一覧は削除しない(例外: FAX単位の「このFAXを削除して取り込み直す」が可。変更前・変更後の相手の行は空欄に戻る)・手配業者・備考の扱い・車種の表記など → `docs/apps/truck-fax.md`

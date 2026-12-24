@@ -98,6 +98,13 @@ class TdfData:
     arcs: list[ArcRecord] = field(default_factory=list)
     polylines: list = field(default_factory=list)  # [(offset, [(x, y), ...]), ...]
     body_text_by_id: dict[int, str] = field(default_factory=dict)
+    raw: bytes = b""  # ファイルの中身(短管リストの板の外形で、円弧の角度を読むのに使う)
+
+    @functools.cached_property
+    def flagged_texts(self) -> list:
+        """印の付いた文字(マーカーの先頭が 00 でない「XX N 2N 00」。26-16 WA2 の切板符号 M900-50H は 60 08 10 00)。
+        texts とは別に持ち、使う側(短管リスト)が必要なものだけ拾う。使うときに初めて読む。要素は TextTuple。"""
+        return _flagged_texts(self.raw)
 
     def resolve_text(self, rec: TextRecord) -> str | None:
         if rec.text is not None:
@@ -118,15 +125,20 @@ def _find_all_text_markers(data: bytes) -> list[int]:
     """「00 N (2*N) 00」(N は 1〜MAX_N)の位置を小さい順に返す。
     以前は N ごとにファイル全体を探していた(63回)。1回の正規表現の走査で、重なりも含めて
     同じ位置を同じ順番で返す(2026-11-16)。"""
-    return [i for i in (m.start() for m in _TEXT_MARKER_RE.finditer(data)) if data[i + 2] == 2 * data[i + 1]]
+    return _markers(_TEXT_MARKER_RE, data)
+
+
+def _markers(rx, data: bytes) -> list[int]:
+    return [i for i in (m.start() for m in rx.finditer(data)) if data[i + 2] == 2 * data[i + 1]]
 
 
 _TEXT_MARKER_RE = re.compile(rb"\x00(?=[\x01-\x3f][\x02-\x7e]\x00)")
+_TEXT_MARKER_FLAG_RE = re.compile(rb"[\x01-\xff](?=[\x01-\x3f][\x02-\x7e]\x00)")
 
 
-def _parse_texts(data: bytes) -> list[TextRecord]:
+def _parse_texts(data: bytes, markers: list[int] | None = None) -> list[TextRecord]:
     records = []
-    for idx in _find_all_text_markers(data):
+    for idx in _find_all_text_markers(data) if markers is None else markers:
         rec_start = idx - HEADER_LEN
         if rec_start < 0:
             continue
@@ -243,10 +255,49 @@ def _set_box(r: TextRecord, text: str | None) -> None:
     r.cx, r.cy = (r.left + r.right) / 2, (r.bottom + r.top) / 2
 
 
-def load(path: str) -> TdfData:
-    """tdfファイルを読み取り専用で解析する。"""
-    with open(path, "rb") as f:
-        raw = f.read()
+class TextTuple(tuple):
+    """(文字, x, y, 角度, 高さ) のタプル。x, y は実際の文字の左下(ox, oy。記録の座標ではない)。
+    実際の文字の箱を属性(left・right・bottom・top・cx・cy・ox・oy・bx・by)でも持つ(2026-12-22、短管リスト)。"""
+
+
+def text_tuple(r: TextRecord, text: str, rot: float | None = None) -> TextTuple:
+    t = TextTuple((text, r.ox, r.oy, r.rot if rot is None else rot, r.h))
+    for k in ("left", "right", "bottom", "top", "cx", "cy", "ox", "oy", "width", "hx", "vy"):
+        setattr(t, k, getattr(r, k))
+    # bx, by = 文字の下の辺の真ん中(文字の向きで見た下中央。寸法の数字はふつうこの位置で寸法線に接する)
+    t.bx, t.by = r.ox + math.cos(r.rot) * r.width / 2, r.oy + math.sin(r.rot) * r.width / 2
+    return t
+
+
+def _flagged_texts(raw: bytes) -> list:
+    """印の付いた文字(座標・高さがまともで、文字を持つか、印の付いた本体を指す参照)"""
+    fl = [r for r in _parse_texts(raw, _markers(_TEXT_MARKER_FLAG_RE, raw))
+          if all(math.isfinite(v) for v in (r.x, r.y, r.h)) and abs(r.x) < 1e8 and abs(r.y) < 1e8 and 10 < r.h < 1000]
+    body = {}
+    for r in fl:
+        if r.text is not None and r.text.isprintable():
+            body.setdefault(r.id_field, r.text)
+    out, seen = [], set()
+    for r in fl:
+        if r.text is not None and not r.text.isprintable():
+            continue
+        # 角度は参照の文字も自分の記録の値(2026-12-22 から。以前は写し元の角度)
+        t = r.text if r.text is not None else body.get(r.id_field)
+        if not t:
+            continue
+        _set_box(r, t)
+        key = (t, round(r.ox, 1), round(r.oy, 1))
+        if key not in seen:
+            seen.add(key)
+            out.append(text_tuple(r, t))
+    return out
+
+
+def load(path: str, raw: bytes | None = None) -> TdfData:
+    """tdfファイルを読み取り専用で解析する。raw = 読み込み済みの中身(あれば読み直さない)"""
+    if raw is None:
+        with open(path, "rb") as f:
+            raw = f.read()
 
     texts = _parse_texts(raw)
     lines = _parse_lines(raw)
@@ -260,7 +311,7 @@ def load(path: str) -> TdfData:
 
     tdf = TdfData(
         texts=texts, lines=lines, arcs=arcs, polylines=polylines,
-        body_text_by_id=body_text_by_id,
+        body_text_by_id=body_text_by_id, raw=raw,
     )
     for r in texts:
         _set_box(r, tdf.resolve_text(r))

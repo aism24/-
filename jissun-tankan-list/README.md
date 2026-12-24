@@ -18,7 +18,7 @@ jissun-tankan-list/
   py/tankan_core.py  大組図の読み取り・板の外形・手配書との照合・板の線画(Pyodide で動かす。PC の Python でも動く)
   py/plate.py   板の外形の測り方と線画(ローカル版と同じ。SVG を文字で返すようにしただけ)
   py-worker.js  図面の読み取りを画面とは別の処理(Web Worker)で動かす
-  py/tdf_binary.py   TDF の読み込み(tdf-core/tdf_binary.py が元。印の付いた文字の読み取り等が違うので、そのまま写し合わない)
+  py/tdf_*.py   全アプリ共通の抽出(tdf-core の写し。直接直さず、tdf-core を直して node tdf-core/sync.js で写す)
   template/tankan-template.xlsx  Excel のひな形
   gas/Code.gs   スプレッドシート「短管リスト」に貼る GAS
   assets/ to-launcher.js vercel.json
@@ -44,6 +44,12 @@ jissun-tankan-list/
 - V列=図面番号・W列=A付き図面番号・X列=製品名に大組図 TDF へのリンク(柱符号1つにつき1行)
 - 改ページ: 1ページ58行まで(表の途中では切らない)
 - 材質(D列)・シーム方向・ダイア出寸法・「←ダイア出寸法」の注記は図面から読んで書く(読めないものは空欄。材質は黄色)。工事名はダウンロードのときに アプリ・図面・テキスト入力 から選ぶ
+
+## 製品名(柱符号)・図番の読み方(2026-12-24)
+- 柱符号は全アプリ共通の抽出(`tdf_column.py`)で読む。`tankan_core.py` に残した以前の読み方は照合用で、違うとき・共通で読めないときは案内「図番・柱符号の確認」に出す。
+- 図番は今までどおりファイル名(リンク・A付きの組に使う)。図面に書かれた図番と違えば案内に出す。
+- `tankan_core.py`・`plate.py` を変えたら `app.js` の `PY_VER` の日付を変える(後ろの `CORE_VER` は sync.js が書く)。
+- 確認: 手元の柱図面24枚で変更前と結果が完全に同じ。正解Excel 19件の回帰(`excel-regress.py`)はローカルセッションで行う。
 
 ## 確認のしかた
 - `py/tankan_core.py` を変えたら、PC の Python でローカル版の結果(ok2.json・check.json・verify.json・order_rows.json・板の絵)と比べる(大組図は公開リポジトリに入れない)
