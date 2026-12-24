@@ -34,7 +34,7 @@ async function handle(m) {
       py.FS.writeFile('/input.tdf', new Uint8Array(m.buf));
       py.globals.set('tdf_filename', m.name);
       const mod = m.column ? 'tdf_column' : 'tdf_app';
-      const out = await py.runPythonAsync("json.dumps([[r.get('製品マーク'), r.get('長さ'), r.get('サイズ'), r.get('本数'), r.get('設計符号')] for r in " + mod + ".extract_file('/input.tdf', tdf_filename)], ensure_ascii=False)");
+      const out = await py.runPythonAsync("json.dumps([[r.get('製品マーク'), r.get('長さ'), r.get('サイズ'), r.get('本数'), r.get('設計符号'), r.get('長さの確認')] for r in " + mod + ".extract_file('/input.tdf', tdf_filename)], ensure_ascii=False)");
       self.postMessage({ type: 'done', id: m.id, out });
     } catch (err) { self.postMessage({ type: 'error', id: m.id, message: err.message || String(err) }); }
   }
