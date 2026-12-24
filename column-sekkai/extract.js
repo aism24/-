@@ -170,7 +170,7 @@ function learnRoles(drawing) {
 // ---- 図番と柱名 ------------------------------------------------------------
 // 共通の抽出(tdf-core)が読んだ図番と製品名を使う。番号の桁だけは、ファイル名の書き方に合わせる(図面 K4B-1C-1、ファイル K4B-1C-01)。
 // readTitle は、共通の抽出に切り替える前(2026-12-24 まで)の読み方。違いを知らせるためと、共通の抽出で読めないときのために残している。
-// 正解Excel全件で違いが無いことを確かめたら、readTitle・readPlanTitle は消す
+// 消さないこと: 部材の表に柱名が無い図面(共通の抽出では0行)を KEY PLAN から補うのと、ファイル名との違いのお知らせに使っている
 function chooseTitle(core, texts, fileName, warn) {
   const notes = [];
   const before = readTitle(texts, fileName, (text, unread = false) => notes.push({ text, unread }));
