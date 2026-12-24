@@ -453,9 +453,9 @@
 
   // ---- 図面で寸法を測る・文字を書く(試作。zumen-tools.js) ----
   // 寸法も文字も保存しない。図面を閉じると消える(2026-12-24 ユーザー指示)
-  let tools = null, notes = [], writing = null, lastSpan = 0;
+  let tools = null, notes = [], writing = null;
   const HINT = {
-    size: '先に指2本で、測る所を大きく広げてください。測りたい所を指で押さえ、虫めがねを見ながら合わせて離します。2か所で寸法が出ます',
+    size: '先に指2本で、測る所を大きく広げてください。測りたい所を指で押さえ、虫めがねを見ながら合わせて離します。2か所で寸法が出ます。拡大して描かれた所は合わないので、書いてある寸法を見てください',
     note: '書きたい所を押すと、文字を入れられます。書いた文字は、押すと直せて、押したまま動かせます',
   };
   function openTools(ready) {
@@ -466,13 +466,12 @@
   // 図面を開いている間は、いつもの知らせ(toast)が図面の後ろに隠れるので、下の帯に出す
   let toolState = null, noticing;
   function notice(text) { $('zumen-hint').textContent = text; $('zumen-hint').hidden = false; clearTimeout(noticing); noticing = setTimeout(() => { noticing = 0; showTools(toolState); }, 6000); }
-  function closeForms() { $('note-form').hidden = $('fit-form').hidden = true; writing = null; }
+  function closeForms() { $('note-form').hidden = true; writing = null; }
   function showTools(s) {
     document.querySelectorAll('#zumen-tools [data-mode]').forEach((b) => { b.classList.toggle('on', b.dataset.mode === s.mode); b.setAttribute('aria-pressed', b.dataset.mode === s.mode); });
-    $('size-back').disabled = !s.count && !s.half; $('size-clear').disabled = !s.count && !s.half; $('size-fit').disabled = !s.count; lastSpan = s.last;
+    $('size-back').disabled = !s.count && !s.half; $('size-clear').disabled = !s.count && !s.half;
     toolState = s; if (noticing) return;
-    const scaled = s.rate !== 1 ? `※ 縮尺を合わせて測っています（図面の${Number((1 / s.rate).toFixed(3))}倍で描かれた所）。` : '';
-    $('zumen-hint').textContent = scaled + (s.mode === 'size' && s.half ? '2か所目を押さえてください' : HINT[s.mode] || ''); $('zumen-hint').hidden = !$('zumen-hint').textContent;
+    $('zumen-hint').textContent = s.mode === 'size' && s.half ? '2か所目を押さえてください' : HINT[s.mode] || ''; $('zumen-hint').hidden = !$('zumen-hint').textContent;
   }
   function pickSize(size) { writing.size = size; document.querySelectorAll('#note-form [data-size]').forEach((b) => { b.classList.toggle('on', b.dataset.size === size); b.setAttribute('aria-pressed', b.dataset.size === size); }); }
   function openNote(n, fresh) {
@@ -485,15 +484,6 @@
     if (!text) { notice('文字を入れてください'); return; }
     Object.assign(note, { text, size }); if (fresh) notes.push(note);
     closeForms(); tools.notes(notes);
-  }
-  function openFit() {
-    closeForms(); $('fit-msg').textContent = `最後に測った所は、図面の上で ${Math.round(lastSpan * 10) / 10} です。そこに書いてある寸法を入れてください`;
-    $('fit-value').value = ''; $('fit-form').hidden = false; $('fit-value').focus();
-  }
-  function saveFit(e) {
-    e.preventDefault(); const v = Number($('fit-value').value.normalize('NFKC').replace(/,/g, ''));
-    if (!(v > 0)) { notice('寸法を数字で入れてください'); return; }
-    closeForms(); tools.fit(v);
   }
 
   // ---- 図面を開く準備(Windowsだけ) ----
@@ -731,10 +721,6 @@
   $('zumen-tools').addEventListener('click', (e) => { const m = e.target.dataset.mode; if (m) { closeForms(); tools.mode(m); } });
   $('size-back').addEventListener('click', () => { closeForms(); tools.back(); });
   $('size-clear').addEventListener('click', () => { closeForms(); tools.clear(); });
-  $('size-fit').addEventListener('click', openFit);
-  $('fit-form').addEventListener('submit', saveFit);
-  $('fit-cancel').addEventListener('click', closeForms);
-  $('fit-off').addEventListener('click', () => { closeForms(); tools.fit(0); });
   $('note-form').addEventListener('submit', saveNote);
   $('note-form').addEventListener('click', (e) => { if (e.target.dataset.size) pickSize(e.target.dataset.size); });
   $('note-cancel').addEventListener('click', closeForms);

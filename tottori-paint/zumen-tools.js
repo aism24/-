@@ -69,11 +69,11 @@ window.PaintZumenTools = (function () {
   // view = zumen.js の viewer。over = 図面に重ねるcanvas。on = { change(状態), edit(文字, 新しいか) }
   function tools(view, over, on) {
     const ctx = over.getContext('2d'), glass = document.createElement('canvas');
-    let mode = 'move', sizes = [], first = null, aim = null, rate = 1, notes = [], held = null, touched = null, waiting = false;
+    let mode = 'move', sizes = [], first = null, aim = null, notes = [], held = null, touched = null, waiting = false;
     const dpr = () => view.dpr();
     const toScreen = (p) => { const v = view.now(), s = v.sheet; return [v.x + (p.x - s.left) * v.k, v.y + (s.height - (p.y - s.bottom)) * v.k]; };
     const toSheet = (q) => { const v = view.now(), s = v.sheet; return { x: s.left + (q[0] - v.x) / v.k, y: s.bottom + s.height - (q[1] - v.y) / v.k }; };
-    const tell = () => on.change({ mode, count: sizes.length, half: !!first, rate, last: sizes.length ? sizes[sizes.length - 1].span : 0 });
+    const tell = () => on.change({ mode, count: sizes.length, half: !!first });
 
     const label = (text, x, y, size, color) => {
       ctx.font = `700 ${size}px "Hiragino Sans","Yu Gothic UI",sans-serif`; ctx.textBaseline = 'middle'; ctx.textAlign = 'center';
@@ -86,8 +86,8 @@ window.PaintZumenTools = (function () {
       const d = dpr(), a = toScreen(m.a), b = toScreen(m.b), long = hyp(b[0] - a[0], b[1] - a[1]) || 1, nx = -(b[1] - a[1]) / long, ny = (b[0] - a[0]) / long;
       ctx.strokeStyle = BLUE; ctx.lineWidth = 2.5 * d; ctx.beginPath(); ctx.moveTo(...a); ctx.lineTo(...b); ctx.stroke(); cross(a, BLUE); cross(b, BLUE);
       const side = ny > 0 || (ny === 0 && nx > 0) ? -1 : 1, away = 18 * d, x = (a[0] + b[0]) / 2 + nx * side * away, y = (a[1] + b[1]) / 2 + ny * side * away;
-      label(digits(m.span * m.rate) + (m.rate === 1 ? '' : '※'), x, y, 17 * d, BLUE);
-      const w = Math.abs(m.a.x - m.b.x) * m.rate, h = Math.abs(m.a.y - m.b.y) * m.rate;
+      label(digits(m.span), x, y, 17 * d, BLUE);
+      const w = Math.abs(m.a.x - m.b.x), h = Math.abs(m.a.y - m.b.y);
       if (w > 1 && h > 1) label(`横${digits(w)} 縦${digits(h)}`, x, y + 21 * d, 12 * d, BLUE);
     };
     // 文字の置き場所。点が左下
@@ -121,7 +121,7 @@ window.PaintZumenTools = (function () {
       ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, over.width, over.height);
       if (!v.sheet) return;
       notes.forEach(note); sizes.forEach(measure);
-      if (first && aim) measure({ a: first, b: aim.point, span: hyp(aim.point.x - first.x, aim.point.y - first.y), rate });
+      if (first && aim) measure({ a: first, b: aim.point, span: hyp(aim.point.x - first.x, aim.point.y - first.y) });
       else if (first) cross(toScreen(first), BLUE);
       if (aim) { cross(toScreen(aim.point), RED); loupe(); }
     };
@@ -151,7 +151,7 @@ window.PaintZumenTools = (function () {
       up() {
         if (mode === 'size' && aim) {
           const p = aim.point, span = first ? hyp(p.x - first.x, p.y - first.y) : 0; aim = null;
-          if (!first) first = p; else if (span > 0) { sizes.push({ a: first, b: p, span, rate }); first = null; }
+          if (!first) first = p; else if (span > 0) { sizes.push({ a: first, b: p, span }); first = null; }
           tell();
         } else if (held) {
           const h = held; held = null; touched = null;
@@ -167,9 +167,7 @@ window.PaintZumenTools = (function () {
       mode(m) { mode = m; first = aim = held = touched = null; tell(); draw(); },
       back() { if (first) first = null; else sizes.pop(); tell(); draw(); },
       clear() { sizes = []; first = null; tell(); draw(); },
-      // 最後に測った所の、図面に書いてある寸法。拡大して描いた部分を測るときに使う。0 でもとに戻す
-      fit(written) { const m = sizes[sizes.length - 1]; rate = written > 0 && m ? written / m.span : 1; if (written > 0 && m) m.rate = rate; tell(); draw(); },
-      reset(list) { sizes = []; first = aim = held = touched = null; rate = 1; mode = 'move'; notes = list || []; tell(); draw(); },
+      reset(list) { sizes = []; first = aim = held = touched = null; mode = 'move'; notes = list || []; tell(); draw(); },
       notes(list) { notes = list; draw(); },
     };
   }
