@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
 <title>鳥取 塗装管理</title>
-<link rel="stylesheet" href="style.css?v=20261224m">
+<link rel="stylesheet" href="style.css?v=20261224n">
 </head>
 <body>
 <header>
@@ -84,8 +84,10 @@
 window.PAINT_GAS_URL = 'https://script.google.com/macros/s/AKfycbwHplg4OOAJGgV0RQrK6L5wF3pJPFsvL8yyj6FBKluOZI4JMrGWJMo58DgRq5daX8mu/exec';
 // 塗装の一覧に出す列と順番。使える名前は app.js の COLUMNS を参照
 window.PAINT_COLUMNS = ['plant', 'zu', 'mark', 'size', 'note1', 'note2', 'len', 'weight', 'kind', 'shape', 'j1', 'j2', 'splf'];
+// 加工先がここにある製品は、未塗装のうちは出さない(一覧・件数・進捗確認とも)
+window.PAINT_HIDE_PLANTS = ['本社', '夢前', '坂元', '三光'];
 </script>
-<script src="chart.js?v=20261224m"></script>
-<script src="app.js?v=20261224m"></script>
+<script src="chart.js?v=20261224n"></script>
+<script src="app.js?v=20261224n"></script>
 </body>
 </html>

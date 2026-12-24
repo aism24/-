@@ -186,10 +186,12 @@
   function state(p) { const v = p.key in marks ? marks[p.key][0] : p.excel; return v === '未' ? '' : v; }
   const whoOf = (p) => (p.key in marks && state(p) ? marks[p.key][1] : '');
   const savedAt = (p) => (p.key in marks && state(p) ? (marks[p.key][2] || '').slice(5, 16) : '');
-  const group = (p) => { const s = state(p); return !s ? 'todo' : s === '×' ? 'out' : 'done'; };
+  const away = (p) => !state(p) && (window.PAINT_HIDE_PLANTS || []).includes(p.plant);        // ほかの工場で塗る未塗装の製品。一覧にも件数にも出さない(2026-12-24 ユーザー指示)
+  const group = (p) => { const s = state(p); return away(p) ? 'away' : !s ? 'todo' : s === '×' ? 'out' : 'done'; };
 
   // 一覧に出すもの: 未塗装と、塗装済でもExcel保存がまだのもの。Excel保存が済んだら出さない
-  const listed = (p) => (p.key in marks ? marks[p.key][0] === '未' || !marks[p.key][3] : !p.excel);
+  // 加工先がほかの工場の未塗装も出さない。ただし、この端末に未保存の「完了」が残っていれば、取り消せるように出す
+  const listed = (p) => (!away(p) || !!waiting[p.key]) && (p.key in marks ? marks[p.key][0] === '未' || !marks[p.key][3] : !p.excel);
 
   const notInExcel = () => products.filter((p) => group(p) === 'done' && listed(p));      // データ保存済みで、Excelにまだ入っていないもの
 
@@ -383,6 +385,7 @@
       const live = hits.filter(listed);
       if (!live.length) {
         const p = hits[0], s = state(p);
+        if (!s) return ask(`「${p.mark}」は、\n加工先が「${p.plant}」なので、\n一覧には出していません。`);
         return ask(`「${p.mark}」は${s === '×' ? '塗装の対象外' : '塗装済み' + (s === '済' ? '' : `(${dayText(s)})`)}なので、一覧にはありません。`);
       }
       let places = spots(live);
