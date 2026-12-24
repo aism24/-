@@ -64,6 +64,10 @@ main{max-width:1680px;margin:0 auto;padding:12px 14px}
 #saves #save{background:#ffd84d;border-color:#d9ae00}
 #saves #excel{background:#217346;border-color:#fff;color:#fff}
 #sync{text-align:center;padding:5px 16px;background:#3f4347;color:#fff;font-size:14px;line-height:1.6}
+#others{display:grid;gap:6px;padding:8px 16px;background:#ffd84d;color:#1c2733}
+#others[hidden]{display:none}
+#others div{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:4px 10px}
+#others button{min-height:40px;white-space:nowrap}
 #sync .bad{color:#ffb4ab;font-weight:700}
 #toast{position:fixed;left:50%;bottom:40px;transform:translateX(-50%);background:#1c2733;color:#fff;border:1px solid #fff;padding:10px 18px;border-radius:8px;opacity:0;transition:opacity .2s;pointer-events:none;z-index:9}
 #toast.show{opacity:1}
