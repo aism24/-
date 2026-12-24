@@ -173,7 +173,7 @@ function learnRoles(drawing) {
 // 正解Excel全件で違いが無いことを確かめたら、readTitle・readPlanTitle は消す
 function chooseTitle(core, texts, fileName, warn) {
   const notes = [];
-  const before = readTitle(texts, fileName, m => notes.push(m));
+  const before = readTitle(texts, fileName, (text, unread = false) => notes.push({ text, unread }));
   before.columns ??= before.column ? [before.column] : [];
   const rows = (core ?? []).filter(r => /^□/.test(r['サイズ'] ?? ''));     // コラムの製品だけ
   const coreNo = matchDigits(rows[0]?.['図番'] ?? '', fileName);
@@ -181,7 +181,9 @@ function chooseTitle(core, texts, fileName, warn) {
 
   const drawingNo = coreNo || before.drawingNo;
   const columns = coreColumns.length ? coreColumns : before.columns;
-  if (!coreNo || !coreColumns.length) notes.forEach(m => warn(m));
+  // ファイル名と図面の食い違いは、いつも知らせる。「読めなかった」(unread)だけは、共通の抽出で読めていれば要らない
+  const read = coreNo && coreColumns.length;
+  notes.filter(n => !(n.unread && read)).forEach(n => warn(n.text));
   if (core) {
     const compare = (label, now, old) => {
       if (!now && old) warn(`${label}を共通の抽出で読めません。以前の読み方の ${old} を使いました`);
@@ -207,7 +209,7 @@ function readTitle(texts, fileName, warn) {
   const dated = stem.match(/^((?:[A-Z][A-Za-z0-9]*-)*\d+C-\d+[A-Z]?)(?:\([^)]*\))?(?:\s+\d{6})?$/);
   if (dated && !(m && /\dC/.test(m[2]))) return readPlanTitle(texts, dated[1], warn);
   if (!m) {
-    warn('ファイル名が「図番(柱名)」の形ではありません');
+    warn('ファイル名が「図番(柱名)」の形ではありません', true);
     return { drawingNo: '', column: '' };
   }
   const written = new Set(texts.map(t => t.text.normalize('NFKC')));
@@ -266,7 +268,7 @@ function readPlanTitle(texts, no, warn) {
   const listed = names.filter(n => texts.some(t => t.text === n
     && texts.some(c => /^\d+台$/.test(c.text.normalize('NFKC')) && near(c.cy, t.cy, 5) && c.x > t.x && c.x - t.x < 2500)));
   const columns = listed.length ? listed.sort((a, b) => a.localeCompare(b, 'ja', { numeric: true })) : names.length === 1 ? names : [];
-  if (!columns.length) warn(`柱名が決まりません(${names.join('・') || 'なし'})`);
+  if (!columns.length) warn(`柱名が決まりません(${names.join('・') || 'なし'})`, true);
   if (listed.length && listed.length !== names.length) warn(`図面の柱名(${names.join('・')})と、部材の表の柱名(${listed.join('・')})が違います`);
   return { drawingNo: written ? no : '', column: columns[0] ?? '', columns };
 }
