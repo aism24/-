@@ -25,6 +25,7 @@ tdf-master-web/
   gas/Code.gs  … GAS側に貼り付けるバックエンドコード(記録・重量表/工事番号一覧・
                  利用ログのJSON API)
   scripts/     … 参照用のPythonソース一式(index.html に埋め込まれている内容と同一。
+                 どちらも tdf-core/ の写し。直すのは tdf-core/ で、node tdf-core/sync.js が書く。
                  tdf_binary.py/tdf_master_extractor.py/tdf_master_extractor_multi.py は
                  masamizsumi-dotcom/tdf-master-extract の検証済みコードを無改変のまま
                  コピーしたもの。tdf_app.py のみ、Excel書き込みをdictリスト返却に

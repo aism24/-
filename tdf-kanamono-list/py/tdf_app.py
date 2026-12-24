@@ -1,4 +1,3 @@
-
 """ブラウザ(Pyodide)から呼び出すTDF抽出アプリのラッパー。
 
 tdf_binary.py / tdf_master_extractor.py / tdf_master_extractor_multi.py は

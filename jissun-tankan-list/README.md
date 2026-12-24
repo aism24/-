@@ -18,7 +18,7 @@ jissun-tankan-list/
   py/tankan_core.py  大組図の読み取り・板の外形・手配書との照合・板の線画(Pyodide で動かす。PC の Python でも動く)
   py/plate.py   板の外形の測り方と線画(ローカル版と同じ。SVG を文字で返すようにしただけ)
   py-worker.js  図面の読み取りを画面とは別の処理(Web Worker)で動かす
-  py/tdf_binary.py   TDF の読み込み(tdf-master-web/scripts/tdf_binary.py が元。印の付いた文字の読み取り等が違うので、そのまま写し合わない)
+  py/tdf_binary.py   TDF の読み込み(tdf-core/tdf_binary.py が元。印の付いた文字の読み取り等が違うので、そのまま写し合わない)
   template/tankan-template.xlsx  Excel のひな形
   gas/Code.gs   スプレッドシート「短管リスト」に貼る GAS
   assets/ to-launcher.js vercel.json
