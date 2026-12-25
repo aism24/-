@@ -5525,13 +5525,13 @@ def _bolts_on_member(bolts, x1: float, x2: float, y_end: float, direction: int) 
                for bx, by in bolts)
 
 
-def _joint_near(caps, bolts, x1: float, x2: float, y_end: float, direction: int) -> str | None:
+def _joint_near(caps, bolts, x1: float, x2: float, y_end: float, direction: int, is_other=None) -> str | None:
     """柱の端の近くにある継手の長丸の名前(判定は _joint_near_found)。"""
-    found = _joint_near_found(caps, bolts, x1, x2, y_end, direction)
+    found = _joint_near_found(caps, bolts, x1, x2, y_end, direction, is_other)
     return found[1] if found else None
 
 
-def _joint_near_found(caps, bolts, x1: float, x2: float, y_end: float, direction: int):
+def _joint_near_found(caps, bolts, x1: float, x2: float, y_end: float, direction: int, is_other=None):
     """柱の端(direction=-1 下端、+1 上端)の近くにある継手の長丸。
     見つかったときは (端より内側の長丸か, 継手名) を返す。
 
@@ -5547,6 +5547,10 @@ def _joint_near_found(caps, bolts, x1: float, x2: float, y_end: float, direction
     - 端の外側に長丸があれば、内側の長丸より先に使う(26-16 の EB3-0P-01 は、下端の
       228上・横600に横の梁の継手 TB489 があり、下端にボルトがあるので内側でも候補に
       なっていた。間柱の継手 PJ294 は下端の570下・横630)。
+      ただし、is_other の長丸(すぐ上か下に別の部材のサイズが書かれたもの。_size_by_cap)は、その部材の
+      継手なので、外側にあっても先にしない。内側の長丸と同じ扱いにして近い方を使う
+      (2026-12-25、26-12 の間柱 2P-05。下端の296下・横775に、左へ出るブラケット CSb20W
+      H-200x200x8x12 の継手 BJ20W、下端の107上・横386に間柱の継手 PJ25W)。
     """
     inward_ok = _bolts_on_member(bolts, x1, x2, y_end, direction)
     half = (x2 - x1) / 2
@@ -5560,7 +5564,7 @@ def _joint_near_found(caps, bolts, x1: float, x2: float, y_end: float, direction
         # (26-16 の EA1-4CP-03 の下継手 zC700A は下端の1219下・横27)
         reach_out = JOINT_FAR if dx <= half else JOINT_DY
         if -reach_out <= inward <= (exm.BOLT_REACH if inward_ok else 0.0) and dx <= JOINT_DX:
-            d = (inward > 0.0, math.hypot(dx, dy))  # 端の外側の長丸を先に
+            d = (inward > 0.0 or (is_other is not None and is_other(c)), math.hypot(dx, dy))  # 端の外側の長丸を先に
             if best is None or d < best[0]:
                 best = (d, c[5], (cx, cy))
     # 3つ目は (長丸の中心, 端からの距離)。上下の端で同じ長丸を選んだときに近い方へ付けるため
@@ -5608,7 +5612,7 @@ def _in_side_member(tdf: tb.TdfData, cap, x1: float, x2: float, bottom: float, t
     return False
 
 
-SIZE_BELOW_CAP = 250.0  # 長丸のすぐ下とみなす範囲(梁モードの取り付く部材の継手と同じ)
+SIZE_BELOW_CAP = 250.0  # 長丸のすぐ下(_size_by_cap ではすぐ上も)とみなす範囲(梁モードの取り付く部材の継手と同じ)
 
 
 def _size_below_cap(tdf: tb.TdfData, cap, own_sizes) -> bool:
@@ -5621,13 +5625,19 @@ def _size_below_cap(tdf: tb.TdfData, cap, own_sizes) -> bool:
     すぐ横にあり、上継手になっていた。柱の上継手は無し)。
     横の重なりは実際の文字の箱で見る(サイズの文字は左端が長丸より左に出ることがある。2026-12-22 から。
     以前は記録の座標から 文字数×高さ×0.7 で見積もっていた)。"""
+    return _size_by_cap(tdf, cap, own_sizes, above=False)
+
+
+def _size_by_cap(tdf: tb.TdfData, cap, own_sizes, above: bool = True) -> bool:
+    """水平の長丸のすぐ下(above のときはすぐ上も)に、長丸と横に重なる別の部材のサイズの
+    文字があるか。部材の符号・サイズ・継手は縦に並べて書かれる(条件は _size_below_cap の説明)。"""
     ax, ay, bx, by, r = cap[:5]
     if abs(ay - by) > AXIS_TOL:
         return False
     cy = (ay + by) / 2
     lo_x, hi_x = min(ax, bx) - r, max(ax, bx) + r
     for t in tdf.texts:
-        if t.rot != 0 or not (0.0 < cy - t.cy <= SIZE_BELOW_CAP):
+        if t.rot != 0 or not (0.0 < (abs(cy - t.cy) if above else cy - t.cy) <= SIZE_BELOW_CAP):
             continue
         s = _norm(tdf.resolve_text(t))
         if not s or not _is_size(s) or not re.search(r"\d\s*[xX×]\s*\d", s) or s.replace(" ", "") in own_sizes:
@@ -5793,6 +5803,13 @@ def extract_column(tdf: tb.TdfData, filename: str | None = None, names_only: boo
         chains = _dim_chains(tdf)
         plates = _plate_thicknesses(tdf)
     own_sizes = {_norm(r["size"]).replace(" ", "") for r in rows if r.get("size")}
+    other_caps = {}
+
+    def is_other(c):
+        # 別の部材のサイズがすぐ上か下に書かれた長丸か。端の近くの長丸だけ調べる(同じ長丸は1回だけ)
+        if c not in other_caps:
+            other_caps[c] = _size_by_cap(tdf, c, own_sizes)
+        return other_caps[c]
 
     found = {}  # 外形の幅ごとの本体の候補(製品ごとに分ける前)
     joint_caps = {}  # 本体ごとの継手の候補(横に取り付く梁の継手を除いた長丸)
@@ -5868,8 +5885,8 @@ def extract_column(tdf: tb.TdfData, filename: str | None = None, names_only: boo
             gots = [(b, got) for b, got in gots
                     if got is not None and (_is_flange_end(tdf, b["x1"], b["x2"], got[1], tf)
                                             or _is_flange_end(tdf, b["x1"], b["x2"], got[2], tf)
-                                            or (_joint_near([c for c in jcaps(b, got) if c[6]], bolts, b["x1"], b["x2"], got[1], -1)
-                                                and _joint_near([c for c in jcaps(b, got) if c[6]], bolts, b["x1"], b["x2"], got[2], +1)))]
+                                            or (_joint_near([c for c in jcaps(b, got) if c[6]], bolts, b["x1"], b["x2"], got[1], -1, is_other)
+                                                and _joint_near([c for c in jcaps(b, got) if c[6]], bolts, b["x1"], b["x2"], got[2], +1, is_other)))]
         # 上端に細い部材が立つ柱は、その部材の上端までを長さにし、上継手は探さない
         # (上の部材に付く別の部材の継手を拾うため: EA1-4C-04 の zB150)
         stub = set()
@@ -5902,11 +5919,11 @@ def extract_column(tdf: tb.TdfData, filename: str | None = None, names_only: boo
                 length = got[0]
             elif abs(got[0] - length) > 0.6:
                 continue
-            f = _joint_near_found(jcaps(b, got), bolts, b["x1"], b["x2"], got[1], -1)
+            f = _joint_near_found(jcaps(b, got), bolts, b["x1"], b["x2"], got[1], -1, is_other)
             if f:
                 bottoms.append(f)
             if id(b) not in stub:
-                f = _joint_near_found(jcaps(b, got), bolts, b["x1"], b["x2"], got[2], +1)
+                f = _joint_near_found(jcaps(b, got), bolts, b["x1"], b["x2"], got[2], +1, is_other)
                 if f:
                     tops.append(f)
         pick = lambda fs: min(fs, key=lambda f: f[0]) if fs else None  # min は同じ値なら先のもの
