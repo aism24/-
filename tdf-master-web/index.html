@@ -5400,11 +5400,12 @@ def _split_far(segs):
 
 
 def _bodies(tdf: tb.TdfData, widths: list[float], by_x, caps, tf: float | None = None,
-            min_body: float = MIN_BODY, split_main: bool = False):
+            min_body: float = MIN_BODY, split_main: bool = False, drop_dims: bool = False):
     """柱本体の候補(立面図が2つあれば2つ以上)と、その上下の端の候補のY。
 
     split_main: 外形線の組の線が長丸をまたぐときも、長丸の位置で切って使う
     (extract_column の measure で、長さが求まらなかったときだけ使う)。
+    drop_dims: 幅の寸法の引き出し線を数字で見分けて除く(_drop_width_dim_segs)。
 
     - 外形線の組: 外形の幅だけ離れた垂直線の組で、内側に板厚の線か中心線があるもの。
       外形線の無い区間で内側に収まる細い組(上の方が細い角形やH形に変わる柱)も足す。
@@ -5432,6 +5433,8 @@ def _bodies(tdf: tb.TdfData, widths: list[float], by_x, caps, tf: float | None =
         # (SEPARATE_GAP より長い)で分けて、それぞれを本体の候補にする(2026-11-16、26-17 の
         # 間柱 D1M1P-06。D1M1P1-1 と D1M1P1-2 の図が上下に並び、1本の本体になっていた)
         for segs in _split_far(segs):
+            if drop_dims:
+                segs = _drop_width_dim_segs(tdf, x1, x2, segs)
             bounds = [-1e18] + cuts + [1e18]
             best = None
             for k in range(len(bounds) - 1):
@@ -5535,6 +5538,31 @@ def _drop_extension_segs(tdf: tb.TdfData, x1: float, x2: float, segs):
                 continue
         out.append(s)
     return out
+
+
+WIDTH_TEXT_DY = 120.0  # 幅の寸法の線と、その数字の中心との距離
+
+
+def _drop_width_dim_segs(tdf: tb.TdfData, x1: float, x2: float, segs):
+    """一番上・下の区間のうち、外の端に外形の幅の寸法(端から端までの水平線と、その真ん中の
+    幅の数字)があるものを除く(幅の寸法の引き出し線。寸法の点の無い図面でも見分けられる)。
+    短い部材として測り直しても、断面図の幅しか取れないときだけ使う(2026-12-25、26-14 の S1P-12。長さ670の
+    間柱の上下に690・420の引き出し線があり、長さが求まらなかった)。"""
+    cx, w = (x1 + x2) / 2, x2 - x1
+    nums = [t.cy for t in tdf.texts if abs(t.cx - cx) <= w / 2
+            and _NUMERIC.match(_norm(tdf.resolve_text(t))) and abs(float(_norm(tdf.resolve_text(t))) - w) < 0.6]
+    segs = sorted(segs, key=tuple)
+
+    def is_dim(y):
+        return (any(abs(c - y) <= WIDTH_TEXT_DY for c in nums)
+                and any(abs(a - x1) <= WIDTH_TOL and abs(b - x2) <= WIDTH_TOL
+                        for _, a, b in _hlines(tdf, y - 1.0, y + 1.0)))
+
+    if len(segs) > 1 and is_dim(segs[-1][1]):
+        segs = segs[:-1]
+    if len(segs) > 1 and is_dim(segs[0][0]):
+        segs = segs[1:]
+    return segs
 
 
 _PLATE_T = re.compile(r"PL-(\d+(?:\.\d+)?)")
@@ -5675,7 +5703,48 @@ def determine_length(body, vals, chains=None):
 
 
 DIM_MID_TOL = 5.0        # 寸法の数字が範囲の真ん中にあるとみなす差
+EXTEND_MIN = 500.0       # 上へ続く部分とみなす長さの下限
 MISPLACED_COVER = 0.8    # 代わりの長さの範囲に入る外形線の、もとの長さに対する割合の下限
+
+
+def _vertical_dims(tdf: tb.TdfData):
+    """縦の寸法の数字(回転した文字)の (値, 中心のY)。"""
+    out = []
+    for t in tdf.texts:
+        if t.rot != 0:
+            s = _norm(tdf.resolve_text(t)).replace(",", "")
+            if _NUMERIC.match(s):
+                out.append((float(s), t.cy))
+    return out
+
+
+def _dim_at_mid(labels, l: float, h: float) -> bool:
+    """l〜h の長さと同じ数字が、その真ん中の高さに書かれているか。"""
+    return any(abs(v - (h - l)) < 0.6 and abs(y - (l + h) / 2) <= DIM_MID_TOL for v, y in labels)
+
+
+def _extend_by_dims(tdf: tb.TdfData, body, got):
+    """柱が got の上端より上へ続き、その先の寸法が足し算で書かれているときの全長。
+
+    got の上端から次の端までの寸法の数字がその真ん中にあり、そのあいだにも外形線が続くとき、
+    そこまで延ばすことをくり返す。最後の端は本体の一番上の外形線の端であること(2026-12-25、
+    26-14 の S1P-02・04。間柱が途中の梁の高さを貫いて上へ続き、全長の寸法が無い:
+    3310+2330=5640、3012+298+1730=5040。下の部分だけの 3310・3012 になっていた)。
+    該当しなければ None。"""
+    top = max(hi for _, hi in body["segs"])
+    if top - got[2] < EXTEND_MIN:
+        return None
+    labels = _vertical_dims(tdf)
+    if not _dim_at_mid(labels, got[1], got[2]):
+        return None
+    y = got[2]
+    while top - y > WIDTH_TOL:
+        up = [h for h in body["ends"] if h - y > WIDTH_TOL and h <= top + WIDTH_TOL and _dim_at_mid(labels, y, h)
+              and sum(max(0.0, min(b, h) - max(a, y)) for a, b in body["segs"]) >= (h - y) * EXTEND_COVER_SHARE]
+        if not up:
+            return None
+        y = max(up)
+    return round(y - got[1], 1), got[1], y
 
 
 def _misplaced_dim(tdf: tb.TdfData, body, got):
@@ -5686,15 +5755,10 @@ def _misplaced_dim(tdf: tb.TdfData, body, got):
     ものは線が無いので当たらない)、真ん中に数字のある別の端の組があれば、そちらを使う(2026-12-25、26-14 の
     N5P-18。下の寸法の補助線の端から上端の板までが、たまたま階高と同じ 5500 で、本当の長さ
     5150 より先に使っていた)。該当しなければ None。"""
-    labels = []
-    for t in tdf.texts:
-        if t.rot != 0:
-            s = _norm(tdf.resolve_text(t)).replace(",", "")
-            if _NUMERIC.match(s):
-                labels.append((float(s), t.cy))
+    labels = _vertical_dims(tdf)
 
     def mid(l, h):
-        return any(abs(v - (h - l)) < 0.6 and abs(y - (l + h) / 2) <= DIM_MID_TOL for v, y in labels)
+        return _dim_at_mid(labels, l, h)
 
     def cover(l, h):
         return sum(max(0.0, min(hi, h) - max(lo, l)) for lo, hi in body["segs"])
@@ -5708,7 +5772,7 @@ def _misplaced_dim(tdf: tb.TdfData, body, got):
     need = cover(got[1], got[2]) * MISPLACED_COVER
     ends = body["ends"]
     found = [(cover(l, h), h - l, l, h) for i, l in enumerate(ends) for h in ends[i + 1:]
-             if h - l >= MIN_BODY and cover(l, h) >= need and mid(l, h)]
+             if cover(l, h) >= need and mid(l, h)]
     if not found:
         return None
     _, length, l, h = max(found)
@@ -6193,15 +6257,21 @@ def extract_column(tdf: tb.TdfData, filename: str | None = None, names_only: boo
             # 外形線が梁の外の短い線だけで、梁の間は幅153の線。上の断面図(長さ1467)が本体に
             # なるため、本体が無いときの探し方に進まず長さが空になっていた)
             alt = measure_with(size, widths, h_in_drawing, owner, False, short=True)
+            # H形の部材で、断面図の幅(H-175 の 175)しか取れなかったときは、
+            # 幅の寸法の引き出し線を除いて測り直す(26-14 の S1P-12)
+            if _flange_thickness(size) is not None and alt[0] is not None and abs(alt[0] - widths[0]) < 0.6:
+                alt2 = measure_with(size, widths, h_in_drawing, owner, False, short=True, drop_dims=True)
+                if alt2[0] is not None:
+                    return alt2
             if alt[0] is not None:
                 return alt
         return res
 
-    def measure_with(size, widths, h_in_drawing, owner, split_main, short=False):
+    def measure_with(size, widths, h_in_drawing, owner, split_main, short=False, drop_dims=False):
         tf = _flange_thickness(size)
-        key = (tuple(widths), tf, split_main, short)
+        key = (tuple(widths), tf, split_main, short, drop_dims)
         if key not in found:
-            kw = {"min_body": widths[0]} if short else {}
+            kw = {"min_body": widths[0], "drop_dims": drop_dims} if short else {}
             got = _bodies(tdf, widths, by_x, body_caps, tf, split_main=split_main, **kw) if widths else []
             if widths and not got:
                 # 柱本体が1つも無いときだけ、外形の幅以上・長さ1000未満の外形線の組も
@@ -6236,6 +6306,8 @@ def extract_column(tdf: tb.TdfData, filename: str | None = None, names_only: boo
         # 描かれることがある(N1P-1のPJ200W)ので、同じ長さになる立面図から順に探す
         gots = [(b, determine_length(b, vals, chains) or determine_length_by_chain(tdf, b, chains, size)) for b in bodies]
         gots = [(b, got and (_misplaced_dim(tdf, b, got) or got)) for b, got in gots]
+        if tf is not None:
+            gots = [(b, got and (_extend_by_dims(tdf, b, got) or got)) for b, got in gots]
         if h_in_drawing and tf is not None:
             # 図の中のH形の文字からサイズを取った柱は、上下の端のどちらかがH形の端の面の
             # 線のときだけ長さを使う。外形線が寸法の引き出し線や継手の先の部材まで一続きに
