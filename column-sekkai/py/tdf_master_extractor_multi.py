@@ -626,7 +626,8 @@ def assign_joints_batch(tdf: tb.TdfData, rows: list, tier_info: dict, lengths: d
                     if 0 < my - a.cy <= SECTION_JOINT_SIZE_DROP and a.left <= mx <= a.right}
     # 梁の端の上に立つ間柱の継手も、梁の端のすぐ上に描かれる(2026-12-25、S2G-13 の 2CG102-S1。左端に立つ
     # SP175WAX の継手 PD175WA が左継手になっていた。3階の同じ梁の正解は左継手無し)。間柱の名前は縦書きで
-    # 柱のそばに書かれ、継手と同じ番号(175WA)を持つ。番号が行の設計符号に無く、長丸が梁の天端より
+    # 柱のそばに書かれ、英字のすぐ後ろに継手と同じ番号(175WA)が付く。縦書きの寸法(1000 等)は名前ではない
+    # (SRG-01 の右継手 SGW100 が、度切りの寸法 1000 のために消えていた)。番号が行の設計符号に無く、長丸が梁の天端より
     # 上にあるときだけ除く(下の scan)。梁自身の継手も天端より上に書かれることがあるため、位置だけでは決めない。
     post_names = [(rec.cx, rec.cy, tdf.resolve_text(rec) or "") for rec in tdf.texts
                   if abs(math.degrees(rec.rot or 0.0) % 180.0 - 90.0) <= JOINT_ANGLE_TOL_DEG]
@@ -634,7 +635,7 @@ def assign_joints_batch(tdf: tb.TdfData, rows: list, tier_info: dict, lengths: d
     for mx, my, t in candidates_raw:
         m = re.search(r"[0-9]{2,}[A-Za-z0-9]*$", t.strip())
         if m and not any(m.group(0) in (r.design_code or "") for r in rows) and any(
-                m.group(0) in name and "-" not in name and abs(x - mx) <= POST_NAME_REACH
+                re.match(r"[A-Za-z]+" + re.escape(m.group(0)) + r"(?![0-9])", name) and abs(x - mx) <= POST_NAME_REACH
                 and abs(y - my) <= POST_NAME_REACH for x, y, name in post_names):
             post_joints.add((mx, my, t))
     # 梁の端から端までの寸法の行の見出しに、板の名前と一緒に書かれた継手は、梁の途中に付く板の
