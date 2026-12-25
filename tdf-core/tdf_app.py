@@ -1169,7 +1169,6 @@ def _extract_small_beam(tdf: tb.TdfData, filename: str | None = None) -> list[di
             gx1 = max(m.x_next for m in members)
             for m in members:
                 group_range[id(m)] = (gx0, gx1)
-    beam_range = dict(group_range)  # 行をまとめた範囲(group_range は、使わなかった行を途中で消す)
     for row in rows:
         _tier_label, tier_y_max = tier_info.get(id(row), (None, None))
         if row.size_missing:
@@ -1489,12 +1488,12 @@ def _extract_small_beam(tdf: tb.TdfData, filename: str | None = None) -> list[di
         _tier_label, tier_y_max = tier_info.get(id(row), (None, None))
         if joint_caps is None:
             joint_caps = _joint_capsule_centers(tdf)
-        # 今の長さを見つけた範囲。行をまとめた範囲を使わなかった行も、梁の全体が見えるまとめた範囲で見直す
-        rng = group_range.get(id(row)) or beam_range.get(id(row)) or (row.x_mark, row.x_next)
+        # 今の長さを見つけた範囲だけで探す。使わなかった「行をまとめた範囲」まで広げない(同じ段に左右に並ぶ
+        # 別の製品の梁が入り、片端に継手の無い製品がその長さになる。2026-12-25、26-17 D1ML-02・B1M2B-003 など8行)
+        rng = group_range.get(id(row), (row.x_mark, row.x_next))
         jointed = _jointed_length(tdf, lengths[id(row)], joint_caps, *rng, row.y, tier_y_max)
         if jointed is not None:
             lengths[id(row)] = jointed
-            group_range[id(row)] = rng  # 継手・サイズも、この長さを見つけた範囲で探す
         length_value = lengths[id(row)]
         debug = size_missing_debug.get(id(row), {})
         beam_types[id(row)] = classify_beam_type(
