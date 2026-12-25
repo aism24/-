@@ -1018,6 +1018,8 @@ def extract(L, Z, full, sec, order_rows, progress=None):
             L.name_ng.append(f"{dwg}: 柱符号が、以前の読み方({'・'.join(syms)})と違います。共通の抽出の {'・'.join(marks)} を使いました")
         elif syms and not marks:
             L.name_ng.append(f"{dwg}: 柱符号を共通の抽出で読めません。以前の読み方の {'・'.join(syms)} を使いました")
+        elif not marks:   # どちらの読み方でも読めない(26-19 KN1-3C-01: 部材の表に柱名が無い)。推測で補わず知らせる(2026-12-25)
+            L.name_ng.append(f"{dwg}: 柱符号を読めません。空欄のままです")
         syms = marks or syms
         if no_ and not _short_no(no_).endswith(_short_no(dwg)):
             L.name_ng.append(f"{dwg}: 図面に書かれた図番は {no_} です。ファイル名の {dwg} を使いました")
@@ -1135,6 +1137,8 @@ def extract(L, Z, full, sec, order_rows, progress=None):
             # 断面図はあるのに板マークが1つも書かれていない図面(26-16 WA2-1C-03 261124版)。読み込み後の案内で知らせる(2026-11-26 ユーザー指示)
             log.append(f"{dwg}: 板マークが無い")
             continue
+        if not secmark and secs:   # 板マークの形の文字はあるが、どの断面図とも結び付かない(26-19 KN1-3C-01)。0件のまま黙って終わらせない(2026-12-25)
+            log.append(f"{dwg}: 板マークの形の文字({'・'.join(sorted({_dymark(a[0]) for a in TA if _dymark(a[0])}))})はあるが、断面図と結び付かないため短管を作れない")
         [TMAP.setdefault(m, t_) for m, t_ in secmark.values() if t_]
         view = [a for a in T if fx - 2000 < a[1] < fx + 12000]
         # 立面図のめっき抜き孔の高さ(部分めっきの柱。26-14 心斎橋 N棟4節 N4C-2・3・4・7: RFL より上の □-350 はめっき、下の □-700 はめっきでない)
