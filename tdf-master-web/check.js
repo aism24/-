@@ -520,7 +520,6 @@ async function checkFindDetailDirs(kojiDir) {
 // 以前は8つの読み手が最初にキューが空だとすぐ終わり、実際には1フォルダずつ読んでいた
 // (2026-11-10 修正。読み中のフォルダがある間は、新しく見つかったフォルダを待って読み続ける)。
 const CHECK_WALK_PARALLEL = 8;
-const CHECK_PREFETCH = 4; // 解析中に先に読んでおく図面の数
 async function checkWalkTdf(dirs, need, onProgress) {
   const found = new Map(); // 図番 → [{ handle, path }]
   const queue = dirs.map(d => ({ dir: d, path: [d.name], base: checkDirBase.get(d) || [] }));
@@ -738,7 +737,7 @@ async function processCheckFileInner(files) {
   const file = Array.from(files).find(f => /\.xls[xm]?$/i.test(f.name));
   if (!file) { showToast('Excelファイルを選択してください', 'error'); return; }
   document.getElementById('check-file-input').value = '';
-  if (!pyodide) { showToast('準備中です。しばらくお待ちください', 'error'); return; }
+  if (!extractor) { showToast('準備中です。しばらくお待ちください', 'error'); return; }
 
   // ファイル名の工事番号(工事のリストにある番号だけ)が、選んだ工事と違えば知らせる
   const known = new Set([...document.getElementById('koji-select').options].map(o => o.value).filter(Boolean));
@@ -803,13 +802,12 @@ async function processCheckFileInner(files) {
     }
 
     // 抽出(図面ごとに1回)。更新日時・大きさ・抽出の版が前回と同じ図面は、覚えた結果を使う。
-    // Python が1つの図面を解析している間に、次の図面(CHECK_PREFETCH 件先まで)の読み込みと
-    // 前回の結果の確認を済ませておく(2026-11-10。以前は1件ずつ順番に待っていた)。
+    // 図面の読み込み・前回の結果の確認・抽出は、何枚か先まで同時に進め(extractor.js の readAhead)、結果は順番に受け取る。
     const files = [...found.values()].flat();
     const res = new Map(); // パス → { mode, rows, err, mtime }
     const ver = await checkScriptsVersion();
     let reused = 0;
-    const prepare = f => (async () => {
+    const take = readAhead(files, async f => {
       const key = f.path.join('\\');
       const mode = checkModeOfPath(f.path);
       try {
@@ -817,35 +815,20 @@ async function processCheckFileInner(files) {
         const ckey = [ver, kojiNo, key, blob.lastModified, blob.size].join('|');
         const saved = await checkIdbGet(ckey, CHECK_EXTRACT_STORE);
         if (saved && saved.mode === mode) return { key, mode, blob, saved };
-        return { key, mode, blob, ckey, bytes: new Uint8Array(await blob.arrayBuffer()) };
+        const rows = await extractor.run(mode === 'column', f.handle.name, new Uint8Array(await blob.arrayBuffer()));
+        checkIdbSet(ckey, { mode, rows }, CHECK_EXTRACT_STORE); // 書き込みは待たない(失敗しても照合は続ける)
+        return { key, mode, blob, rows };
       } catch (e) {
         return { key, mode, err: e };
       }
-    })();
-    const pending = [];
+    });
     for (let i = 0; i < files.length; i++) {
-      for (let j = pending.length; j <= Math.min(i + CHECK_PREFETCH, files.length - 1); j++) pending.push(prepare(files[j]));
       const f = files[i];
       showStatus('図面を解析しています', `(${i + 1}/${files.length}) ${f.handle.name}` + (reused ? `  前回の結果を使用 ${reused} 件` : ''));
-      const p = await pending[i];
-      pending[i] = null; // 読んだ中身を早めに手放す
+      const p = await take(i);
       if (p.err) { res.set(p.key, { mode: p.mode, rows: [], err: p.err.message, mtime: null, path: f.path, base: f.base }); continue; }
-      if (p.saved) {
-        res.set(p.key, { mode: p.mode, rows: p.saved.rows, err: null, mtime: p.blob.lastModified, path: f.path, base: f.base });
-        reused++;
-        continue;
-      }
-      try {
-        pyodide.FS.writeFile('/input.tdf', p.bytes);
-        pyodide.globals.set('tdf_filename', f.handle.name);
-        const py = await pyodide.runPythonAsync(`${p.mode === 'column' ? 'tdf_column' : 'tdf_app'}.extract_file('/input.tdf', tdf_filename)`);
-        const rows = py.toJs({ dict_converter: Object.fromEntries });
-        py.destroy();
-        res.set(p.key, { mode: p.mode, rows, err: null, mtime: p.blob.lastModified, path: f.path, base: f.base });
-        checkIdbSet(p.ckey, { mode: p.mode, rows }, CHECK_EXTRACT_STORE); // 書き込みは待たない(失敗しても照合は続ける)
-      } catch (e) {
-        res.set(p.key, { mode: p.mode, rows: [], err: e.message, mtime: null, path: f.path, base: f.base });
-      }
+      if (p.saved) reused++;
+      res.set(p.key, { mode: p.mode, rows: (p.saved || p).rows, err: null, mtime: p.blob.lastModified, path: f.path, base: f.base });
     }
     const t2 = performance.now();
 
