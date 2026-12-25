@@ -1025,6 +1025,39 @@ def _splice_gap_length(tdf, current, debug, gx0, gx1, y_ref, y_max):
     return best if best is not None and best != current else None
 
 
+def _joint_capsule_centers(tdf):
+    """文字の入った継手の長丸の中心。"""
+    return [((c[0] + c[2]) / 2, (c[1] + c[3]) / 2)
+            for c in ex._find_stadium_capsules_no_size(tdf) if ex.texts_in_capsule(tdf, c)]
+
+
+def _jointed_both_ends(tdf, joint_caps, x0, x1, y_ref, y_max, length):
+    """長さが length の直線の両端の近く(X方向700・Y方向1500以内)に、継手の長丸があるか。"""
+    ep = exm._find_reference_line_endpoints(tdf, x0, x1, y_ref, y_max, length)
+    return ep is not None and all(any(abs(cx - e[0]) <= 700 and abs(cy - e[1]) <= 1500 for cx, cy in joint_caps)
+                                  for e in ep)
+
+
+def _jointed_length(tdf, current, joint_caps, x0, x1, y_ref, y_max):
+    """今の長さの両端に継手がそろっていないとき、両端に継手がある別の候補がちょうど1つなら、それを全長として返す。
+
+    梁は継手から継手までなので、両端に継手の無い長さは、梁に付く部材や途中の寸法のことがある
+    (2026-12-25、26-17 D1M3G-009 の D1M3G5H。改訂でデッキ受けの線が増え、一致する直線が 3930.5 は8本、
+    全長 10581.1 は7本になった)。候補は、一致する直線が1位の半分以上、
+    かつ4本以上(上下のフランジの線)のものだけ。サーバーの3項目の表
+    932行では、両端に継手がある861行の長さはすべて正しく、この決まりで変わるのは読み違いの3行だけ。"""
+    if current is None:
+        return None
+    _value, debug = _determine_length_counted(tdf, x0, x1, y_ref, y_max=y_max)
+    cands = debug.get("candidates") or []
+    top = max([c[1] for c in cands] or [0])
+    near = [c[0] for c in cands if c[1] >= 4 and c[1] * 2 >= top and abs(c[0] - current) >= 0.5]
+    if not near or _jointed_both_ends(tdf, joint_caps, x0, x1, y_ref, y_max, current):
+        return None
+    ended = [v for v in near if _jointed_both_ends(tdf, joint_caps, x0, x1, y_ref, y_max, v)]
+    return ended[0] if len(ended) == 1 else None
+
+
 def _spanning_length(tdf, current, g_debug, gx0, gx1, y_ref, y_max):
     """現在の長さの直線が範囲の端から端までかからないとき、直線が8本以上で端から端までかかる別の候補を返す。"""
     if current is None or not g_debug.get("candidates"):
@@ -1136,6 +1169,7 @@ def _extract_small_beam(tdf: tb.TdfData, filename: str | None = None) -> list[di
             gx1 = max(m.x_next for m in members)
             for m in members:
                 group_range[id(m)] = (gx0, gx1)
+    beam_range = dict(group_range)  # 行をまとめた範囲(group_range は、使わなかった行を途中で消す)
     for row in rows:
         _tier_label, tier_y_max = tier_info.get(id(row), (None, None))
         if row.size_missing:
@@ -1177,13 +1211,10 @@ def _extract_small_beam(tdf: tb.TdfData, filename: str | None = None) -> list[di
                 tops = [c for c in (g_debug.get("candidates") or []) if c[1] == grp]
                 if len(tops) > 1:
                     if joint_caps is None:
-                        joint_caps = [((c[0] + c[2]) / 2, (c[1] + c[3]) / 2)
-                                      for c in ex._find_stadium_capsules_no_size(tdf)
-                                      if ex.texts_in_capsule(tdf, c)]
+                        joint_caps = _joint_capsule_centers(tdf)
                     ended = []
                     for c in tops:
-                        ep = exm._find_reference_line_endpoints(tdf, gx0, gx1, row.y, tier_y_max, c[0])
-                        if ep is not None and all(any(abs(cx - e[0]) <= 700 and abs(cy - e[1]) <= 1500 for cx, cy in joint_caps) for e in ep):
+                        if _jointed_both_ends(tdf, joint_caps, gx0, gx1, row.y, tier_y_max, c[0]):
                             ended.append(c[0])
                     if len(ended) == 1:
                         g_value = ended[0]
@@ -1456,6 +1487,14 @@ def _extract_small_beam(tdf: tb.TdfData, filename: str | None = None) -> list[di
 
     for row in size_missing_rows:
         _tier_label, tier_y_max = tier_info.get(id(row), (None, None))
+        if joint_caps is None:
+            joint_caps = _joint_capsule_centers(tdf)
+        # 今の長さを見つけた範囲。行をまとめた範囲を使わなかった行も、梁の全体が見えるまとめた範囲で見直す
+        rng = group_range.get(id(row)) or beam_range.get(id(row)) or (row.x_mark, row.x_next)
+        jointed = _jointed_length(tdf, lengths[id(row)], joint_caps, *rng, row.y, tier_y_max)
+        if jointed is not None:
+            lengths[id(row)] = jointed
+            group_range[id(row)] = rng  # 継手・サイズも、この長さを見つけた範囲で探す
         length_value = lengths[id(row)]
         debug = size_missing_debug.get(id(row), {})
         beam_types[id(row)] = classify_beam_type(
