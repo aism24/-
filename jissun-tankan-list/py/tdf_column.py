@@ -1296,18 +1296,29 @@ def _stub_total(by_x, chains, vals, body):
 # 1ファイル分
 # ---------------------------------------------------------------------------
 
-def extract_column(tdf: tb.TdfData, filename: str | None = None) -> list[dict]:
+def extract_column(tdf: tb.TdfData, filename: str | None = None, names_only: bool = False) -> list[dict]:
+    """names_only=True は、図番・製品マーク・設計符号・サイズだけを返し、長さ・継手を求めない。
+    この4項目の読み方は同じ。長さを使わないアプリ(コラム切開明細・短管リスト)用(2026-12-25。1枚 約30→14ms)。"""
     drawing_number = ex.find_drawing_number(tdf, filename)
     rows = find_rows(tdf)
     if not rows:
         return []
-    by_x = _vertical_lines(tdf)
-    caps = _capsules(tdf)
-    body_caps = [c for c in caps if c[6]]  # 本体の区切り・長さの確かめに使う長丸(_capsules の説明)
+    by_x = caps = body_caps = bolts = vals = chains = plates = None
+
+    def read_shapes():
+        # 外形線と長丸。names_only では、引き出し線でサイズを決める図面(leader_size)でだけ要る
+        nonlocal by_x, caps, body_caps
+        by_x = _vertical_lines(tdf)
+        caps = _capsules(tdf)
+        body_caps = [c for c in caps if c[6]]  # 本体の区切り・長さの確かめに使う長丸(_capsules の説明)
+
+    if not names_only:
+        read_shapes()
+        bolts = exm._bolt_marks(tdf)
+        vals = _numeric_values(tdf)
+        chains = _dim_chains(tdf)
+        plates = _plate_thicknesses(tdf)
     own_sizes = {_norm(r["size"]).replace(" ", "") for r in rows if r.get("size")}
-    bolts = exm._bolt_marks(tdf)
-    vals = _numeric_values(tdf)
-    chains = _dim_chains(tdf)
 
     found = {}  # 外形の幅ごとの本体の候補(製品ごとに分ける前)
     joint_caps = {}  # 本体ごとの継手の候補(横に取り付く梁の継手を除いた長丸)
@@ -1456,7 +1467,6 @@ def extract_column(tdf: tb.TdfData, filename: str | None = None) -> list[dict]:
     out = []
     leaders = None
     leader_bodies = {}  # (サイズ, 短い部材か) → _bodies の結果。同じサイズを何度も調べ直さない
-    plates = _plate_thicknesses(tdf)
 
     def leader_size(row):
         # 製品の行にサイズの欄が無く、図の中に「□-」も設計符号の下のサイズも無いとき、その
@@ -1466,6 +1476,8 @@ def extract_column(tdf: tb.TdfData, filename: str | None = None) -> list[dict]:
         nonlocal leaders
         if leaders is None:
             leaders = _leader_sizes(tdf)
+            if by_x is None:
+                read_shapes()
         got = set()
         for short in (False, True):
             # 長さ1000以上の部材で見つからなければ、短い部材も候補にする(2026-11-16、26-17 の
@@ -1507,6 +1519,9 @@ def extract_column(tdf: tb.TdfData, filename: str | None = None) -> list[dict]:
                 h_in_drawing = size is not None
         else:
             size, widths = row["size"], _widths_from_size(row["size"])
+        if names_only:
+            out.append({"図番": drawing_number, "製品マーク": row["mark"], "設計符号": row["code"], "サイズ": size})
+            continue
         owner = unit[id(row)] if multi else None
         key = (size, tuple(widths), h_in_drawing, owner)
         if key not in measured:
@@ -1523,15 +1538,15 @@ def extract_column(tdf: tb.TdfData, filename: str | None = None) -> list[dict]:
     # 空にする(製品マーク・設計符号・サイズ・本数だけ出す)。図の描き方が普通でなく、
     # 求められた行の長さも確かめられないため(26-16 の EA2-1P-10・11。ユーザー指示)。
     # 画面では「長さ抽出範囲が不明瞭」として知らせる。
-    if any(r["長さ"] is None for r in out):
+    if not names_only and any(r["長さ"] is None for r in out):
         for r in out:
             r["長さ"] = r["下継手"] = r["上継手"] = None
     return out
 
 
-def extract_file(path: str, filename: str | None = None) -> list[dict]:
+def extract_file(path: str, filename: str | None = None, names_only: bool = False) -> list[dict]:
     """1つの.tdfファイル(柱・間柱の詳細図)を解析して製品情報のリスト(dict)を返す。
 
     filename は元のファイル名(ブラウザでは /input.tdf に書き込むため別に渡す)。
-    省略時は path のファイル名を使う。"""
-    return extract_column(tb.load(path), filename or path)
+    省略時は path のファイル名を使う。names_only は extract_column の説明のとおり。"""
+    return extract_column(tb.load(path), filename or path, names_only)

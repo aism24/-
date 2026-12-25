@@ -1,0 +1,15 @@
+# tdf-core/(共通の抽出の正本)と、各アプリに置いた写しが同じかを確かめる。違えば失敗にする。
+# 直し方: node tdf-core/sync.js を実行してコミットする
+name: tdf-core の写しの確認
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: node tdf-core/sync.js --check

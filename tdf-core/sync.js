@@ -34,10 +34,10 @@ for (const m of MODULES) {
 put('tdf-master-web/index.html', html);
 
 // 金物リスト・コラム切開明細・短管リスト: py/ と、ブラウザに古い py を使わせないための版(PY_VER・app.js?v=)
-// 短管リストは梁(tdf_app)を使わない。専用の py もあるので、版は CORE_VER に書く(PY_VER = 専用の版 + CORE_VER)
+// コラム切開明細・短管リストは梁(tdf_app)を使わない。短管リストは専用の py もあるので、版は CORE_VER に書く(PY_VER = 専用の版 + CORE_VER)
 for (const dir of ['tdf-kanamono-list', 'column-sekkai', 'jissun-tankan-list']) {
   const tankan = dir === 'jissun-tankan-list', name = tankan ? 'CORE_VER' : 'PY_VER';
-  for (const m of MODULES) if (!tankan || m !== 'tdf_app') put(`${dir}/py/${m}.py`, src[m]);
+  for (const m of MODULES) if (dir === 'tdf-kanamono-list' || m !== 'tdf_app') put(`${dir}/py/${m}.py`, src[m]);
   const app = replaceOne(read(`${dir}/app.js`), new RegExp(`const ${name} = '[^']*';`), `const ${name} = '${ver}';`, `${dir}/app.js`);
   if (put(`${dir}/app.js`, app)) {
     const day = new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10).replace(/-/g, '');

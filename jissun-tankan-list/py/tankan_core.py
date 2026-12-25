@@ -79,7 +79,7 @@ class _Loader:
         t = self.load(name)
         if "_products" not in t.__dict__:
             try:
-                rows = tdf_column.extract_column(t, name)
+                rows = tdf_column.extract_column(t, name, names_only=True)   # 長さは使わない
             except Exception:   # 共通の抽出が止まっても、短管リストは以前の読み方で続ける(案内に出る)
                 rows = []
             # 大組図の製品は柱。サイズが □ の行があればその行だけ(柱の図面に描かれた間柱・ピースを柱にしない)
