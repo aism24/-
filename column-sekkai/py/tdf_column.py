@@ -602,6 +602,18 @@ def _solid_at(tdf: tb.TdfData, y: float, xa: float, xb: float) -> bool:
     return False
 
 
+def _end_plate_ys(tdf: tb.TdfData, x1: float, x2: float, y_end: float, direction: int):
+    """外形線の端 y_end に接し、X1〜X2の幅を覆う板が折れ線(四角)で描かれているとき、その
+    外側の面のY。direction は +1 が上の端、-1 が下の端。板の厚さは END_PLATE_REACH まで。"""
+    out = []
+    for _off, pts in getattr(tdf, "polylines", []):
+        ys = [(ay + by) / 2 for (ax, ay), (bx, by) in zip(pts, pts[1:])
+              if abs(ay - by) <= VERT_TOL and min(ax, bx) <= x1 + WIDTH_TOL and max(ax, bx) >= x2 - WIDTH_TOL]
+        if any(abs(y - y_end) <= WIDTH_TOL for y in ys):
+            out += [y for y in ys if WIDTH_TOL < (y - y_end) * direction <= END_PLATE_REACH]
+    return out
+
+
 def _center_ys(tdf: tb.TdfData, cx: float, lo: float, hi: float):
     """柱の中心を覆う水平線のY(lo〜hiの範囲)。上の方が細い部分の端の板(N4C-9の
     上端の厚さ22の板)は外形の幅を覆わないので、本体の外側ではこれも端の候補にする。"""
@@ -740,6 +752,13 @@ def _bodies(tdf: tb.TdfData, widths: list[float], by_x, caps, tf: float | None =
                 # (26-12 の 1P-17 はベースPL の下の線(折れ線)が一点鎖線に重なる: 5760)。
                 ends.update(y for y in _spanning_ys(tdf, x1, x2, max(lo - END_PLATE_REACH, lo_b), min(hi + END_PLATE_REACH, hi_b))
                             if lo <= y <= hi or _solid_at(tdf, y, x1 + WIDTH_TOL, x2 - WIDTH_TOL))
+                # 角形の柱の端に接する板(ダイアフラム等)が折れ線の四角だけで描かれているときは、
+                # その外側の面も端の候補にする(2026-12-25、26-14 の S4C-03。上端の厚さ32の板の
+                # 天端 5006 が候補に無く、途中のダイアフラムまでの 4300 になっていた)。H形の柱は
+                # 端の面の線で確かめるので足さない(26-14 の NT5C-2 でブレースの寸法 4555 に偶然合う)
+                if tf is None:
+                    ends.update(y for y in _end_plate_ys(tdf, x1, x2, lo, -1) if y >= lo_b)
+                    ends.update(y for y in _end_plate_ys(tdf, x1, x2, hi, +1) if y <= hi_b)
                 cx = (x1 + x2) / 2
                 ends.update(y for y in _center_ys(tdf, cx, max(lo - END_PLATE_REACH, lo_b), lo) if _solid_at(tdf, y, cx - 1.0, cx + 1.0))
                 ends.update(y for y in _center_ys(tdf, cx, hi, min(hi + END_PLATE_REACH, hi_b)) if _solid_at(tdf, y, cx - 1.0, cx + 1.0))
