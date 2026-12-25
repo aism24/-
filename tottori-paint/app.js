@@ -30,9 +30,16 @@
     },
   };
   const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
-  const pad = (n) => String(n).padStart(2, '0');
-  const ymd = (d) => `${d.getFullYear()}/${pad(d.getMonth() + 1)}/${pad(d.getDate())}`;
-  const today = () => ymd(new Date());
+  // 塗装日は、端末の時計ではなくGASの時刻(日本時間)で決める。gap=端末の時計とのずれ(ミリ秒)。つながるたびに測り直し、電波が無い間は前のずれを使う
+  let gap = store.get('gap', 0);
+  const parse = (t) => new Date(t.replace(/\//g, '-').replace(' ', 'T') + '+09:00').getTime();
+  const japan = (days = 0) => new Date(Date.now() + gap + 9 * 3600000 + days * 86400000).toISOString();
+  const today = () => japan().slice(0, 10).replace(/-/g, '/');
+  const nowText = () => `${today()} ${japan().slice(11, 19)}`;
+  function setClock(now) {
+    const g = now ? parse(now) - Date.now() : 0, use = Math.abs(g) < 60000 || isNaN(g) ? 0 : g;         // 通信の間の数秒は、ずれとみない
+    if (Math.abs(use - gap) > 5000 || (!use && gap)) { gap = use; store.set('gap', gap); }
+  }
   const newId = () => Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 12);
   function dayText(s) {
     if (!s) return '日付なし';
@@ -61,7 +68,23 @@
   const isOffice = () => offices.includes(me);        // Excel保存は事務所担当者だけ(GASでも確かめる)
   let regFile = store.get('regFile', '');        // 図面のリンクを使えるようにする登録ファイルの場所(「情報」シート)
   function setNames(a) { people = a.people; offices = a.offices || []; store.set('people', people); store.set('offices', offices); }
+  // 同じ端末の別のタブでも押していることがあるので、書く前に、残してあるものを読み直す。残せなかったとき(kept=false)は、画面が持っているものが正しい
+  let kept = true;
+  function reload() { if (kept) { drafts = store.get('drafts', []); want = store.get('want', []); } }
+  function keepDrafts() { kept = store.set('drafts', drafts); return kept; }
   const mine = () => drafts.filter((d) => d.koji === koji);
+  // 開いていない工事の未保存 [[工事番号, 件数]]。最初の画面では、全部の工事
+  function others() {
+    const n = new Map(), all = !$('login').hidden; drafts.forEach((d) => { if (all || d.koji !== koji) n.set(d.koji, (n.get(d.koji) || 0) + 1); });
+    return [...n];
+  }
+  function showOthers() {
+    const box = $('others'); box.textContent = ''; const list = others(); box.hidden = !list.length;
+    list.forEach(([no, n]) => {
+      const k = kojis.find((x) => x.no === no), row = el('div'), b = el('button', '', saving ? '保存中…' : 'ここで保存'); b.type = 'button'; b.dataset.save = no; b.disabled = saving;
+      row.append(el('span', '', `${no}${k ? ' ' + k.name : ''} に`), el('b', '', `未保存が${n}件`), el('span', '', 'あります'), b); box.append(row);
+    });
+  }
 
   // ---- 通信 ----
   async function call(body, tries = 3) {
@@ -75,7 +98,7 @@
       } catch (e) { error = e; }
       clearTimeout(timer);
       if (answer) {
-        if (answer.status === 'success') return answer;
+        if (answer.status === 'success') { setClock(answer.now); return answer; }
         const e = new Error(answer.message || '返事がありません'); e.server = true; throw e;
       }
       if (navigator.onLine === false) break;
@@ -84,16 +107,18 @@
     throw error;
   }
 
-  const isLate = () => Date.now() - new Date(excel.at.replace(/\//g, '-').replace(' ', 'T') + '+09:00') > 180000;
+  const isLate = () => Date.now() + gap - parse(excel.at) > 180000;
   function showSync() {
+    showOthers();
     const box = $('sync'), n = mine().length; box.textContent = '';
     const k = kojis.find((x) => x.no === koji); $('who').textContent = `${k ? k.no + ' ' + k.name : ''}　担当: ${me}`;
     $('save').textContent = saving ? '保存中…' : n ? `データ保存 ${n}件` : 'データ保存';
-    $('save').disabled = saving; $('saves').hidden = !info; $('excel').hidden = !isOffice();
-    const left = notInExcel().length;
+    $('save').disabled = saving; $('saves').hidden = !info || !$('login').hidden; $('excel').hidden = !isOffice();
+    const left = notInExcel().length + undone().length;
     // 3分たっても終わらないのは、社内のPCが閉じているとき。依頼は残っていて、PCで受付が開くと自動で保存される
     const busy = excel && excel.state === '依頼中', late = busy && isLate(); $('excel').textContent = late ? 'Excel保存 受付済' : busy ? 'Excel保存中…' : left ? `Excel保存 ${left}件` : 'Excel保存';
     if (!info) return;
+    if (Math.abs(gap) > 600000) box.append(el('div', 'bad', 'この端末の時計がずれています。塗装日は、正しい日付で記録します'));
     box.append(el('div', '', `出荷リスト: ${info.file}　${lastSync ? lastSync + ' 更新' : '確認中…'}`));
     if (offline) box.append(el('div', 'bad', '電波がありません。' + (want.includes(koji) ? `未保存の${n}件は、つながると自動で保存します` : '押した内容はこの端末に残ります')));
     else if (problem) box.append(el('div', 'bad', problem));
@@ -120,7 +145,7 @@
       info = a.koji; marks = a.marks; excel = a.excel; setNames(a);
       if (a.products) setProducts(a.products);
       offline = false; problem = '';
-      const d = new Date(); lastSync = `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+      lastSync = japan().slice(11, 16);
       // ほかの人が先に保存した製品は、自分の未保存から外す
       const lost = mine().filter((q) => markOf(q.key) !== q.base && marks[q.key] && marks[q.key][1] !== q.name);
       if (lost.length) drop(lost, lost.map((q) => ({ key: q.key, value: marks[q.key][0], name: marks[q.key][1] })));
@@ -129,7 +154,7 @@
     } catch (e) { failed(e); }
   }
   function drop(list, conflicts) {
-    const ids = new Set(list.map((q) => q.id)); drafts = drafts.filter((q) => !ids.has(q.id)); store.set('drafts', drafts);
+    reload(); const ids = new Set(list.map((q) => q.id)); drafts = drafts.filter((q) => !ids.has(q.id)); keepDrafts();
     if (conflicts.length) {
       alert('ほかの担当者が先に保存していたため、次の製品は保存していません。\n' + conflicts.slice(0, 10)
         .map((c) => `${c.key.split('|')[1]}　${c.value === '未' ? '未塗装に戻した' : dayText(c.value) + ' 塗装'}(${c.name})`).join('\n') + (conflicts.length > 10 ? `\nほか${conflicts.length - 10}件` : ''));
@@ -143,6 +168,7 @@
   // データ保存。送れた分だけ未保存から消す
   async function save(no = koji) {
     if (saving) return false;
+    reload();
     let list = drafts.filter((d) => d.koji === no);
     if (!list.length) { want = want.filter((w) => w !== no); store.set('want', want); return true; }
     saving = true; epoch++; showSync();
@@ -152,31 +178,31 @@
         const part = list.slice(0, 300);
         const a = await call({ action: 'record', koji: no, events: part.map(({ id, key, value, name, base }) => ({ id, key, value, name, base })) });
         const bad = new Map(a.conflicts.map((c) => [c.key, c]));
-        if (no === koji) part.forEach((q) => { const c = bad.get(q.key); marks[q.key] = c ? [c.value, c.name, '', ''] : [q.value, q.name, '', '']; });
+        if (no === koji && info) part.forEach((q) => { const c = bad.get(q.key); marks[q.key] = c ? [c.value, c.name, '', ''] : [q.value, q.name, '', '']; });
         count += part.length - bad.size;
         drop(part, a.conflicts);
         list = drafts.filter((d) => d.koji === no && list.some((q) => q.id === d.id));
       }
       want = want.filter((w) => w !== no); store.set('want', want);
       offline = false; problem = ''; ok = true;
-      if (no === koji) saveCache(no);
+      if (no === koji && info) saveCache(no);
       toast(`${count}件をデータ保存しました`);
     } catch (e) {
       if (!e.server && !want.includes(no)) { want.push(no); store.set('want', want); }
       failed(e);
     } finally { saving = false; epoch++; render(); }
-    if (ok) refresh();
+    if (ok && no === koji && info) refresh();
     return ok;
   }
   // Excel保存。先に自分の未保存を保存してから、社内PCに頼む
   async function saveExcel() {
     if (saving || (excel && excel.state === '依頼中' && !mine().length)) return;
     if (!(await save())) return;
-    const no = koji, d = new Date();
+    const no = koji;
     try {
       await call({ action: 'excel', koji: no, name: me, id: newId() });
       if (no !== koji) return;
-      epoch++; excel = { at: `${ymd(d)} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`, who: me, state: '依頼中', result: '' };
+      epoch++; excel = { at: nowText(), who: me, state: '依頼中', result: '' };
       toast('Excel保存を頼みました'); showSync(); refresh();
     } catch (e) { failed(e); if (!e.server) toast('電波がないため、Excel保存を頼めませんでした'); }
   }
@@ -194,14 +220,17 @@
   // 加工先がほかの工場の未塗装も出さない。ただし、この端末に未保存の「完了」が残っていれば、取り消せるように出す
   const listed = (p) => (!away(p) || !!waiting[p.key]) && (p.key in marks ? marks[p.key][0] === '未' || !marks[p.key][3] : !p.excel);
 
+  // Excel保存まで済んだ製品。ふだんの一覧には出さず、製品名・図番で探したときだけ出して、押し間違いを戻せるようにする(2026-12-25 ユーザー了承)
+  const filed = (p) => p.key in marks && !!marks[p.key][3] && !!state(p);
+  const undone = () => products.filter((p) => p.key in marks && marks[p.key][0] === '未' && !marks[p.key][3]);       // 未塗装に戻して、まだExcelに入れていないもの
   const notInExcel = () => products.filter((p) => group(p) === 'done' && listed(p));      // データ保存済みで、Excelにまだ入っていないもの
 
   // 未塗装なら「完了」(塗装日は今日)、塗装済なら「戻す」を、未保存として端末に置く。on=false は取り消し
   function press(list, on) {
     const keys = new Set(list.map((p) => p.key));
-    drafts = drafts.filter((d) => d.koji !== koji || !keys.has(d.key));
+    reload(); drafts = drafts.filter((d) => d.koji !== koji || !keys.has(d.key));
     if (on) list.forEach((p) => drafts.push({ id: newId(), koji, key: p.key, value: state(p) ? '未' : today(), name: me, base: markOf(p.key) }));
-    if (!store.set('drafts', drafts)) alert('この端末に残せませんでした。\n画面を閉じる前に「データ保存」を押してください。');
+    if (!keepDrafts()) alert('この端末に残せませんでした。\n画面を閉じる前に「データ保存」を押してください。');
     const y = window.scrollY; render(); window.scrollTo(0, y);
   }
 
@@ -212,7 +241,7 @@
   // 全部塗り終わって、Excel保存を待つだけのまとまりは、下の一覧に出す
   // 「10月中旬」のような文字の建方日は、過ぎたかどうかが分からないので急ぎにしない
   const isDay = (s) => /^\d{4}\/\d\d\/\d\d$/.test(s);
-  const dayAfter = (n) => { const d = new Date(); d.setDate(d.getDate() + n); return ymd(d); };
+  const dayAfter = (n) => japan(n).slice(0, 10).replace(/-/g, '/');
   const zoneKey = (p) => ['急ぎ', p.block, p.part, p.date].join('|');
   let nextDays = [], zoneKeys = new Set();
   function setZones() {
@@ -233,7 +262,7 @@
   function shown(anyPart) {
     const word = $('f-text').value.normalize('NFKC').trim().toUpperCase();
     if (pick && !anyPart) return products.filter((p) => listed(p) && inPick(p));
-    return products.filter((p) => listed(p) && (anyPart || word || !part || p.part === part)
+    return products.filter((p) => (listed(p) || !!waiting[p.key] || (!anyPart && word && filed(p))) && (anyPart || word || !part || p.part === part)
       && (!word || (p.mark + ' ' + p.zu).normalize('NFKC').toUpperCase().includes(word)));
   }
   const inPick = (p) => p.block === pick.block && p.date === pick.date;
@@ -249,7 +278,7 @@
   }
   function itemRow(p, button) {
     const d = waiting[p.key], painted = state(p), row = el('tbody', 'item' + (button && pick && pick.keys.has(p.key) ? ' hit' : '') + (d ? ' draft' : painted ? ' done' : '')), tr = el('tr');
-    const saved = painted && ['塗装済 ' + (painted === '済' ? '' : dayText(painted)), whoOf(p), savedAt(p) && savedAt(p) + ' 保存'].filter(Boolean).join('　');
+    const saved = painted && ['塗装済 ' + (painted === '済' ? '' : dayText(painted)), whoOf(p), savedAt(p) && savedAt(p) + ' 保存', filed(p) && 'Excel保存済'].filter(Boolean).join('　');
     const note = d ? (painted ? '未塗装に戻す(未保存)' : '完了(未保存)') : saved;
     if (button) {
       const word = painted ? '戻す' : '完了', b = el('button', 'do' + (painted ? ' back' : ''), (d ? '✓ ' : '') + word), td = el('td', 'act');
@@ -261,7 +290,7 @@
       const v = valueOf(p, k), s = el('td', [COLUMNS[k][2], k === 'mark' && 'mark', !v && 'empty'].filter(Boolean).join(' ')); s.dataset.label = COLUMNS[k][0];
       let box = s;
       if (PC && p.link && v && (k === 'mark' || k === 'zu')) { box = el('a'); box.href = p.link; box.title = '実寸法師で開く'; s.append(box); }
-      else if (!PC && info && info.drawings && p.link && v && (k === 'mark' || k === 'zu')) { box = el('button', 'zu'); box.type = 'button'; box.dataset.zumen = p.link; box.title = '図面を見る'; s.append(box); }
+      else if (!PC && info && info.drawings && !filed(p) && p.link && v && (k === 'mark' || k === 'zu')) { box = el('button', 'zu'); box.type = 'button'; box.dataset.zumen = p.link; box.title = '図面を見る'; s.append(box); }
       box.append(k === 'mark' ? el('i', p.made ? 'made' : '', v) : v); tr.append(s);
     });
     row.append(tr);
@@ -388,7 +417,7 @@
       if (!live.length) {
         const p = hits[0], s = state(p);
         if (!s) return ask(`「${p.mark}」は、\n加工先が「${p.plant}」なので、\n一覧には出していません。`);
-        return ask(`「${p.mark}」は${s === '×' ? '塗装の対象外' : '塗装済み' + (s === '済' ? '' : `(${dayText(s)})`)}なので、一覧にはありません。`);
+        return ask(`「${p.mark}」は${s === '×' ? '塗装の対象外' : '塗装済み' + (s === '済' ? '' : `(${dayText(s)})`)}なので、一覧にはありません。` + (filed(p) ? '\n未塗装に戻すときは、製品名で探してください。' : ''));
       }
       let places = spots(live);
       // 同じ製品名が別のブロックにもあるときは、写真に写っているブロックで決める
@@ -429,22 +458,71 @@
   }
 
   // ---- 図面を見る(iPad・携帯) ----
+  // 端末の「戻る」(画面の端から指を滑らせるなど)で、アプリごと閉じずに図面だけを閉じるように、履歴を1つ足す。ふつうに閉じたときは、足した分を戻す
+  let leaving = false;
+  const marked = () => !!(history.state && history.state.zumen);
+  function mark() { if (!leaving && !marked()) history.pushState({ zumen: true }, ''); }
+  function unmark() { if (!leaving && marked()) { leaving = true; history.back(); } }
   let sheet = null, asking = 0;
   async function openZumen(link) {
     const mine = ++asking, msg = $('zumen-msg'); let name = link;
     try { name = decodeURIComponent(link).split('\\').pop(); } catch (e) { /* そのまま出す */ }
     $('zumen-name').textContent = name.replace(/\.tdf$/i, ''); $('zumen-info').textContent = ''; msg.hidden = false; msg.textContent = '図面を読み込んでいます…';
-    if (!$('zumen-box').open) $('zumen-box').showModal();
+    if (!$('zumen-box').open) { $('zumen-box').showModal(); mark(); }
     sheet = sheet || window.PaintZumen.viewer($('zumen')); sheet.show(null);
+    openTools(false);
     try {
       const a = await call({ action: 'drawing', link }, 2);
       if (mine !== asking) return;            // 待つ間に閉じたか、別の図面を開いた
       sheet.show(window.PaintZumen.prepare(window.PaintZumen.read(Uint8Array.from(atob(a.data), (c) => c.charCodeAt(0)))));
       msg.hidden = true;
+      openTools(true);
       [`図面の更新 ${a.stamp.slice(0, 16)}`, a.checked && `最新か確かめた時刻 ${a.checked.slice(5, 16)}`].filter(Boolean).forEach((t) => $('zumen-info').append(el('span', '', t)));
     } catch (e) {
       if (mine === asking) msg.textContent = e.server ? e.message : e instanceof TypeError || e.name === 'AbortError' || navigator.onLine === false ? '電波がないため、図面を読み込めませんでした' : e.message;
     }
+  }
+
+  // ---- 図面で寸法を測る・文字を書く(zumen-tools.js) ----
+  // 寸法も文字も保存しない。図面を閉じると消える(2026-12-24 ユーザー指示)
+  let tools = null, notes = [], writing = null;
+  const HINT = {
+    size: '指2本で大きく広げ、測る所に指を少し止めると虫めがねが出ます。合わせて離します。\n赤い字で「図面の数字は」と出たら、図面に書いてある寸法を使ってください',
+    note: '書きたい所を押すと、文字を入れられます。\n書いた文字は、押すと直せて、押したまま動かせます。図面を閉じると消えます',
+  };
+  function openTools(ready) {
+    if (!tools) tools = window.PaintZumenTools.tools(sheet, $('zumen-over'), { change: showTools, edit: openNote, short: () => notice('点は、指を少し止めて、虫めがねが出てから合わせてください'), far: () => notice('まだ小さいので、点を選べません。\n指2本か「＋」で、もっと広げてください') });
+    clearTimeout(noticing); noticing = 0; closeForms(); $('zumen-tools').hidden = false; $('zumen-tools').inert = !ready;
+    notes = []; tools.reset(notes);
+  }
+  // 図面を開いている間は、いつもの知らせ(toast)が図面の後ろに隠れるので、下の帯に出す
+  let toolState = null, noticing;
+  function notice(text) { $('zumen-hint').textContent = text; $('zumen-hint').hidden = false; clearTimeout(noticing); noticing = setTimeout(() => { noticing = 0; showTools(toolState); }, 6000); }
+  // 文字を入れている間は、図面と道具を止める(書きかけが消えないように)。閉じたあとも少しだけ止め、「決定」の2度押しが下の図面に当たらないようにする
+  let freeing;
+  function closeForms() {
+    if (!writing) return;
+    $('note-form').hidden = true; writing = null; $('zumen-tools').inert = false; showTools(toolState);
+    clearTimeout(freeing); freeing = setTimeout(() => $('zumen-box').classList.remove('writing'), 400);
+  }
+  function showTools(s) {
+    document.querySelectorAll('#zumen-tools [data-mode]').forEach((b) => { b.classList.toggle('on', b.dataset.mode === s.mode); b.setAttribute('aria-pressed', b.dataset.mode === s.mode); });
+    $('size-back').disabled = !s.count && !s.half; $('size-clear').disabled = !s.count && !s.half;
+    if (s !== toolState) { clearTimeout(noticing); noticing = 0; }          // 点が決まるなど状態が変わったら、知らせは消す
+    toolState = s; if (noticing) return;
+    $('zumen-hint').textContent = writing ? '文字を入れて「決定」を押してください。\n書かないときは「やめる」を押してください' : s.mode === 'size' && s.half ? '2か所目に指を少し止めてください。\n指2本で広げたり、動かしたりしてもかまいません' : HINT[s.mode] || ''; $('zumen-hint').hidden = !$('zumen-hint').textContent;
+  }
+  function pickSize(size) { writing.size = size; document.querySelectorAll('#note-form [data-size]').forEach((b) => { b.classList.toggle('on', b.dataset.size === size); b.setAttribute('aria-pressed', b.dataset.size === size); }); }
+  function openNote(n, fresh) {
+    writing = { note: n, fresh, size: n.size }; clearTimeout(freeing); $('zumen-box').classList.add('writing'); $('zumen-tools').inert = true; clearTimeout(noticing); noticing = 0; showTools(toolState);
+    $('note-text').value = n.text; $('note-del').hidden = fresh;
+    pickSize(n.size); $('note-form').hidden = false; $('note-text').focus();
+  }
+  function saveNote(e) {
+    e.preventDefault(); if (!writing) return; const text = $('note-text').value.trim(), { note, fresh, size } = writing;
+    if (!text) { notice('文字を入れてください'); return; }
+    Object.assign(note, { text, size }); if (fresh) notes.push(note);
+    closeForms(); tools.notes(notes);
   }
 
   // ---- 図面を開く準備(Windowsだけ) ----
@@ -474,6 +552,9 @@
 
     const wait = notInExcel();
     if (wait.length) root.append(el('div', 'note', `Excel未保存 ${cell(wait)}` + (isOffice() ? '　右上の「Excel保存」を押してください' : '　事務所の担当者がExcel保存をすると、塗装の一覧から消えます')));
+
+    const back = undone();
+    if (back.length) root.append(el('div', 'note', `未塗装に戻して、Excelにまだ入れていないもの ${cell(back)}`));
 
     const keys = new Set(products.map((p) => p.key));
     const gone = Object.keys(marks).filter((k) => !keys.has(k));
@@ -563,7 +644,7 @@
     $('login').hidden = false; $('paint').hidden = $('office').hidden = $('sync').hidden = $('saves').hidden = $('who').hidden = document.querySelector('nav').hidden = true;
     $('login-msg').textContent = msg || '';
     editing(null);
-    fillPick(koji, me);
+    fillPick(koji, me); reload(); showOthers();
   }
   function fillPick(no, name) {
     const k = $('koji'), n = $('name'); k.textContent = n.textContent = '';
@@ -659,7 +740,10 @@
   });
   // 端末の「戻る」でも最初の画面へ帰れるように、履歴を1つ足す
   $('chart-open').addEventListener('click', () => { history.pushState({ chart: true }, ''); showChart(true); loadChart(); });
-  window.addEventListener('popstate', () => showChart(false));
+  window.addEventListener('popstate', () => {
+    if (leaving) { leaving = false; if ($('zumen-box').open) mark(); return; }        // 戻し終わる前に、次の図面を開いていた
+    if ($('zumen-box').open) $('zumen-box').close(); else if (!$('chart').hidden) showChart(false);
+  });
   $('edit-open').addEventListener('click', openEdit);
   $('edit-cancel').addEventListener('click', () => { editing(null); $('login-msg').textContent = ''; });
   $('edit').addEventListener('click', (e) => {
@@ -678,7 +762,18 @@
   $('shot').addEventListener('click', shot);
   document.addEventListener('click', (e) => { const b = e.target.closest('[data-zumen]'); if (b) openZumen(b.dataset.zumen); });
   $('zumen-close').addEventListener('click', () => $('zumen-box').close());
-  $('zumen-box').addEventListener('close', () => { if ($('zumen-box').open) return; asking++; sheet.show(null); });        // 知らせは遅れて届く。もう開き直していれば何もしない
+  // 図面を開いている間は、長押しでの文字の選択・図面の持ち上げ(ドラッグ)・後ろの画面の動きを止める。文字の入力欄だけは、いつもどおり
+  const hold = (e) => { if (e.cancelable && !(e.target.closest && e.target.closest('textarea'))) e.preventDefault(); };
+  ['selectstart', 'dragstart', 'contextmenu', 'gesturestart', 'touchmove'].forEach((n) => $('zumen-box').addEventListener(n, hold, { passive: false }));
+  $('zumen').addEventListener('touchstart', hold, { passive: false });
+  $('zumen-box').addEventListener('close', () => { if ($('zumen-box').open) return; unmark(); asking++; if (tools) openTools(false); sheet.show(null); });        // 知らせは遅れて届く。もう開き直していれば何もしない
+  $('zumen-tools').addEventListener('click', (e) => { const m = e.target.dataset.mode; if (m) { closeForms(); tools.mode(m); } });
+  $('size-back').addEventListener('click', () => { closeForms(); tools.back(); });
+  $('size-clear').addEventListener('click', () => { closeForms(); tools.clear(); });
+  $('note-form').addEventListener('submit', saveNote);
+  $('note-form').addEventListener('click', (e) => { if (e.target.dataset.size) pickSize(e.target.dataset.size); });
+  $('note-cancel').addEventListener('click', closeForms);
+  $('note-del').addEventListener('click', () => { notes = notes.filter((n) => n !== writing.note); closeForms(); tools.notes(notes); });
   $('zumen-in').addEventListener('click', () => sheet.zoom(1.6));
   $('zumen-out').addEventListener('click', () => sheet.zoom(1 / 1.6));
   $('zumen-all').addEventListener('click', () => sheet.whole());
@@ -688,7 +783,11 @@
   $('picked').addEventListener('click', (e) => { if (e.target.dataset.unpick) { pick = null; refilter(); } });
   $('paint').addEventListener('click', (e) => {
     const done = e.target.closest('.do'), open = e.target.closest('[data-block]'), all = e.target.closest('[data-all]');
-    if (done) return press(products.filter((p) => p.key === done.dataset.key), !waiting[done.dataset.key]);
+    if (done) {
+      const ps = products.filter((p) => p.key === done.dataset.key), on = !waiting[done.dataset.key], p = ps[0];
+      if (on && p && filed(p) && !confirm(`「${p.mark}」を未塗装に戻しますか？\n\n塗装日　${dayText(state(p))}\n担当者　${whoOf(p)}\n\nExcel保存が済んでいます。\n「データ保存」のあと、もう一度Excel保存をすると、\n新しく作るExcelから塗装日が消えます。`)) return;
+      return press(ps, on);
+    }
     if (all) {
       const ps = groups.get(all.dataset.all).filter((p) => !state(p)), full = ps.every((p) => waiting[p.key]);
       return press(ps, !full);         // 確認は出さない(ユーザー指示)。「全部とりけす」で戻せる
@@ -710,6 +809,17 @@
     const y = window.scrollY; renderOffice(); window.scrollTo(0, y);
   });
   $('save').addEventListener('click', () => { if (mine().length) save(); else toast('未保存のものはありません'); });
+  $('others').addEventListener('click', async (e) => {
+    const no = e.target.dataset.save; if (!no || saving) return;
+    const ok = await save(no); showOthers();
+    if (!ok) toast(problem || '電波がないため、保存できませんでした。つながると自動で保存します');
+  });
+  // 別のタブで、完了・戻す・データ保存を押したとき
+  window.addEventListener('storage', (e) => {
+    if (e.key !== 'tottori-paint:drafts' || saving) return;
+    const n = mine().length; reload(); const y = window.scrollY; render(); showOthers(); window.scrollTo(0, y);
+    if (mine().length < n) again();
+  });
   $('excel').addEventListener('click', saveExcel);
   $('who').addEventListener('click', start);
 

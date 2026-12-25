@@ -26,7 +26,7 @@
  * 最初に1回 setup を実行する。2026-12-24f から図面をドライブに置くので、貼り替えた後にもう1回 setup を実行して、ドライブの使用を許可する。
  * デプロイ: ウェブアプリ ／ 次のユーザーとして実行=自分 ／ アクセスできるユーザー=全員
  */
-const CODE_VERSION = '2026-12-24f';
+const CODE_VERSION = '2026-12-25a';
 const HEAD = {
   '取り込み': ['工事番号', '工事名', '出荷リスト', '取込日時', '版', '出荷リストの更新日時', 'リンクの印'],
   '塗装記録': ['記録日時', '工事番号', 'キー', '値', '担当者', '送信番号', 'Excel保存日時'],
@@ -89,7 +89,7 @@ function doPost(e) {
 
 function answer_(run) {
   let result;
-  try { result = Object.assign({ status: 'success', codeVersion: CODE_VERSION }, run()); }
+  try { result = Object.assign({ status: 'success', codeVersion: CODE_VERSION, now: time_() /* 端末の日付がずれていても、正しい塗装日にするため */ }, run()); }
   catch (err) { result = { status: 'error', codeVersion: CODE_VERSION, message: String((err && err.message) || err) }; }
   return ContentService.createTextOutput(JSON.stringify(result)).setMimeType(ContentService.MimeType.JSON);
 }
