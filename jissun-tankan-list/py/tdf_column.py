@@ -1160,6 +1160,21 @@ def _joint_near_found(caps, bolts, x1: float, x2: float, y_end: float, direction
     return (best[0][0], best[1], (best[2], best[0][1])) if best else None
 
 
+LEVEL_TEXT_DY = 120.0  # 高さの数字と、その下の線との距離
+
+
+def _is_level_line(tdf: tb.TdfData, y: float, a: float, b: float, bottom: float) -> bool:
+    """柱の下端からの高さを書いた寸法の線か: 線のすぐ上に、下端からその線までの高さと同じ
+    数字が書かれている(2026-12-25、26-14 の N3P-01。下端から 500・1000… の線が柱の横に並び、
+    そのあいだの下継手 PD300W を、横に取り付く梁の継手と間違えていた)。"""
+    for t in tdf.texts:
+        if a <= t.cx <= b and 0.0 < t.cy - y <= LEVEL_TEXT_DY:
+            s = _norm(tdf.resolve_text(t))
+            if _NUMERIC.match(s) and abs(float(s) - (y - bottom)) < 1.0:
+                return True
+    return False
+
+
 def _in_side_member(tdf: tb.TdfData, cap, x1: float, x2: float, bottom: float, top: float) -> bool:
     """水平の長丸が、柱の横に取り付く梁の外形線の内側にあるか: 長丸を上下からはさみ、
     どちらも柱を横切らずに柱の片側にだけある2本の水平線(長丸を覆う)で、柱に近い側の
@@ -1196,6 +1211,7 @@ def _in_side_member(tdf: tb.TdfData, cap, x1: float, x2: float, bottom: float, t
         # 柱に近い側の端がそろっていること(遠い側は寸法の補助線とつながることがある)
         if any(abs((b1 - b2) if left else (a1 - a2)) <= WIDTH_TOL
                and not (abs(top - y1) <= END_PLATE_REACH and abs(y2 - bottom) <= END_PLATE_REACH)
+               and not _is_level_line(tdf, y1, a1, b1, bottom) and not _is_level_line(tdf, y2, a2, b2, bottom)
                for y1, a1, b1 in above for y2, a2, b2 in below):
             return True
     return False
@@ -1502,7 +1518,6 @@ def extract_column(tdf: tb.TdfData, filename: str | None = None, names_only: boo
         # 同じ製品の図が複数あるとき(正面と横から見た図など)は、端の外側の長丸を、別の図の
         # 端より内側の長丸より先に使う(2026-11-13、26-14 の N2P-15・17。横から見た図の
         # 下端の110上にブレースの継手 BRJ32K、正面の図の下端の89下に間柱の継手 PJ100WK)。
-        # どちらも同じ側なら、従来どおり先に調べた図のもの。
         bottoms, tops = [], []
         for b, got in gots:
             if got is None:
@@ -1518,7 +1533,10 @@ def extract_column(tdf: tb.TdfData, filename: str | None = None, names_only: boo
                 f = _joint_near_found(jcaps(b, got), bolts, b["x1"], b["x2"], got[2], +1, is_other)
                 if f:
                     tops.append(f)
-        pick = lambda fs: min(fs, key=lambda f: f[0]) if fs else None  # min は同じ値なら先のもの
+        # どちらの図の長丸も同じ側のときは、端に近い方を使う(2026-12-25、26-14 の N3P-15。横から
+        # 見た図の上端の926先のブレースの継手 BRJ32K を、正面の図の409先の間柱の継手 PJ100WK より
+        # 先に使っていた)
+        pick = lambda fs: min(fs, key=lambda f: (f[0], f[2][1])) if fs else None
         fb, ft = pick(bottoms), pick(tops)
         # 上下の端で同じ長丸(端より内側)を選んだときは、近い方の端だけの継手にする(2026-11-16、
         # 26-17 の D1M1P-03 の D1M1T2-1。長さ425.5の部材の上端の100下にある TJ2 が下継手にもなっていた)
