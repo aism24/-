@@ -230,7 +230,9 @@ function renderServers() {
 const workers = [];
 const jobs = new Map();
 let nextJob = 0;
-function extract(buffer, name) {
+async function extract(buffer, name) {
+  const core = await readCore(buffer.slice(0), name);
+
   if (!workers.length) {
     const count = Math.max(1, Math.min(4, (navigator.hardwareConcurrency || 2) - 1));
     for (let i = 0; i < count; i++) {
@@ -247,9 +249,51 @@ function extract(buffer, name) {
   return new Promise((resolve, reject) => {
     const id = nextJob++;
     jobs.set(id, { resolve, reject });
-    workers[id % workers.length].postMessage({ id, buffer, name }, [buffer]);
+    workers[id % workers.length].postMessage({ id, buffer, name, core }, [buffer]);
   });
 }
+
+// 図番と製品名は、共通の抽出(py/ = tdf-core/ の写し)で読む。動かせないときは null を返し、画面の「確認が必要なこと」で知らせる
+const PYODIDE_URL = 'https://cdn.jsdelivr.net/pyodide/v0.26.4/full/';
+const PY_FILES = ['tdf_binary.py', 'tdf_master_extractor.py', 'tdf_master_extractor_multi.py', 'tdf_app.py', 'tdf_column.py'];
+const PY_VER = 'e0d6750e6f';   // tdf-core の中身から決まる版。sync.js が書く
+const coreJobs = new Map();
+let corePromise = null, coreFailed = false, nextCore = 0;
+function loadCore() {
+  corePromise ??= new Promise((resolve, reject) => {
+    const w = new Worker(`py-worker.js?v=${PY_VER}`);
+    const stop = message => {
+      w.terminate();
+      coreFailed = true;             // 次に取り込むときに、もう一度読み込む
+      coreJobs.forEach(j => j.reject(new Error(message)));
+      coreJobs.clear();
+      reject(new Error(message));
+    };
+    w.onmessage = ({ data }) => {
+      if (data.type === 'ready') resolve(w);
+      else if (data.type === 'failed') stop(data.message);
+      else {
+        const job = coreJobs.get(data.id);
+        coreJobs.delete(data.id);
+        if (data.type === 'error') job.reject(new Error(data.message)); else job.resolve(data.rows);
+      }
+    };
+    w.onerror = () => stop('共通の抽出の部品を動かせません');
+    w.postMessage({ type: 'init', url: PYODIDE_URL, files: PY_FILES, ver: PY_VER });
+  });
+  return corePromise;
+}
+async function readCore(buffer, name) {
+  try {
+    const w = await loadCore();
+    return await new Promise((resolve, reject) => {
+      const id = nextCore++;
+      coreJobs.set(id, { resolve, reject });
+      w.postMessage({ type: 'run', id, buffer, name }, [buffer]);
+    });
+  } catch { return null; }
+}
+loadCore().catch(() => {});          // 部品(約5MB)は、画面を開いたときから裏で読んでおく
 async function eachOf(items, atOnce, run) {
   let next = 0;
   await Promise.all(Array.from({ length: atOnce }, async () => { while (next < items.length) await run(items[next++]); }));
@@ -279,6 +323,7 @@ async function importFolder() {
       return;
     }
     const reading = found.filter(f => !f.skip);
+    if (coreFailed) { corePromise = null; coreFailed = false; }
     let done = 0;
     busy('図面を読んでいます…', 0);
     await eachOf(reading, 8, async f => {
@@ -327,6 +372,8 @@ function summarize() {
     if (!products.has(r.product)) products.set(r.product, new Set());
     products.get(r.product).add(r.drawingNo);
   }
+  const failed = used.filter(e => e.result.coreFailed).length;
+  if (failed) checks.unshift({ name: '', text: `図番と製品名の共通の抽出を動かせず、${failed}枚は以前の読み方で読みました。通信を確かめて、フォルダを選び直してください` });
   for (const [product, drawings] of products) {
     if (drawings.size > 1) checks.push({ name: '', text: `製品名 ${product} が、違う図面にあります: ${[...drawings].join('、')}` });
   }

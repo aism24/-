@@ -742,7 +742,7 @@ function render() {
     const items = p.items.map((it, idx) => ({ it, idx })).sort((a, b) => KanamonoExtract.cmpItem(a.it, b.it));
     html += `<div class="prod-card"><table class="kl">
       <tr class="phead"><td>図面番号</td><td>製品名</td><td>サイズ</td><td>長さ（mm）</td><td>台数</td><td class="gap"></td><td class="wcol"></td><td class="wcol"></td></tr>
-      <tr class="pval"><td>${zb}</td><td>${nm}</td><td>${esc(p.size)}</td><td>${esc(p.length || '')}</td><td>${esc(p.dai)}</td><td class="gap"></td><td class="wcol"></td><td class="wcol"></td></tr>
+      <tr class="pval"><td>${zb}</td><td>${nm}</td><td>${esc(p.size)}</td><td${p.lenCheck ? ` class="${p.lenCheck === '推測' ? 'len-estimated' : 'len-check'}" title="${esc(p.lenCheck)}"` : ''}>${esc(p.length || '')}</td><td>${esc(p.dai)}</td><td class="gap"></td><td class="wcol"></td><td class="wcol"></td></tr>
       <tr class="lhead"><td>サイズ</td><td>切板名（長さ）</td><td>枚数（本数）</td><td>備考</td><td></td><td class="gap"></td><td class="wcol wh">単重（kg）</td><td class="wcol wh">重量（kg）</td></tr>` +
       items.map(({ it, idx }) => {
         const g = KanamonoExtract.kindOf(it.size) === 'GPL' ? ' gpl' : '';
@@ -841,10 +841,10 @@ function buildExportProducts() {
     items: p.items.map(it => ({ size: it.size, name: it.name, n: it.n, note: it.note })),
   }));
 }
-// ---------- 長さ(tdf-master-web と同じ Python を Pyodide で動かす。py/ は tdf-master-web の写し) ----------
+// ---------- 製品の情報(共通の抽出 tdf-core/ の Python を Pyodide で動かす。py/ は node tdf-core/sync.js が書く写し。ここでは直さない) ----------
 const PYODIDE_URL = 'https://cdn.jsdelivr.net/pyodide/v0.26.4/full/';   // tdf-master-web と同じ版
 const PY_FILES = ['tdf_binary.py', 'tdf_master_extractor.py', 'tdf_master_extractor_multi.py', 'tdf_app.py', 'tdf_column.py'];   // tdf_column = 柱モード(2026-11-20)
-const PY_WORKER = 'py-worker.js?v=20261221i';
+const PY_WORKER = 'py-worker.js?v=20261224a';
 // Python は画面とは別の処理の流れ(Web Worker、py-worker.js)で動かす(2026-12-21。TDF の読み取りと並行して長さを読み、計算中も画面が固まらない)
 let pyPromise = null, pyJobId = 0;
 const pyJobs = new Map();   // 長さを頼んだ図面 id → { res, rej }
@@ -872,7 +872,7 @@ function loadPy(onProgress) {
   }
   return pyPromise;
 }
-// [[製品マーク, 長さ(m), サイズ, 本数, 設計符号], …]。柱の図面(column)は tdf-master-web の柱モード(tdf_column)で求める(2026-11-20 ユーザー指摘「長さは？」。EB1-0C-04: 梁モードだと 368.1、柱モードは 324
+// [[製品マーク, 長さ(m), サイズ, 本数, 設計符号, 長さの確認(推測・要確認・null)], …]。柱の図面(column)は tdf-master-web の柱モード(tdf_column)で求める(2026-11-20 ユーザー指摘「長さは？」。EB1-0C-04: 梁モードだと 368.1、柱モードは 324
 async function masterLengths(buf, name, onProgress, column) {
   const w = await loadPy(onProgress);
   return new Promise((res, rej) => { const id = ++pyJobId; pyJobs.set(id, { res, rej }); w.postMessage({ type: 'run', id, buf, name, column: !!column }); });
@@ -906,8 +906,15 @@ async function applyMasterLengths(buf, name, res, step, pre) {
     if (dai(m[3])) p.dai = dai(m[3]);
     if (m[4]) p.fugo = m[4];
   });
+  // 共通の抽出が「推測」「要確認」とした長さは、最新図のアプリと同じ文と色で知らせる(以前は印を捨て、確かな長さと見分けがつかなかった。2026-12-24 ユーザー承認)
+  ml.forEach(m => {
+    const p = res.products.find(q => q.name === m[0]); if (!p) return;
+    const mark = m[1] ? m[5] : '要確認'; if (!mark) return;
+    p.lenCheck = mark;
+    res.warnings.push(`${p.name}: 長さ ${p.length || '(空欄)'} は「${mark}」です\n(${!m[1] ? '長さの範囲を図面から決められませんでした' : mark === '推測' ? '寸法の合計から求めた長さ' : '合う寸法が無く、確かめられなかった長さ'})`);
+  });
 }
-const PY_VER = '20261222c';
+const PY_VER = 'e0d6750e6f';   // tdf-core の中身から決まる版。sync.js が書く
 // 長さを読む Python の部品(約5MB。初回の準備に数秒)を裏で読み始める。ページを開いたときに1回だけ呼ぶ(2026-11-25。最初のTDFを取り込むときの待ちを短くするため)。
 // 失敗しても何も出さない(取り込むときに読み直す)
 function preloadPy() { setTimeout(() => { loadPy().catch(() => {}); }, 300); }
