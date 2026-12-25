@@ -128,6 +128,30 @@ def _beam_depth(size):
     return float(m.group(1)) if m else None
 
 
+def _is_tapered(size):
+    """梁せいが途中で変わるサイズ表記か(BH-1000-1500x400x19x32 など)。"""
+    return bool(re.match(r"^[^-0-9]*-[0-9]+(?:\.[0-9]+)?-[0-9]+(?:\.[0-9]+)?x", size or ""))
+
+
+def _covers_member(tdf, member, length, x0, x1, y_ref, y_max):
+    """長さが length の直線(梁の線と平行、4本以上)のどれかが、梁の線 member を端から端まで含むか。
+
+    梁せいが途中で変わる梁は、下フランジの平行な部分だけが梁の線として見つかり、図面の寸法より短くなる。
+    寸法と同じ長さの線がその部分を含んでいれば、寸法は梁全体の長さなので「要確認」にしない
+    (2026-12-26、26-14 の NRB-01。下フランジの平行部分は 3589.6・5592.9、寸法は 5141.5・7144.8)。
+    """
+    if length is None:
+        return False
+    member_length, (pa, pb), deg = member
+    if length <= member_length:
+        return False
+    lines = _lines_for_length(tdf, length, x0, x1, y_ref, y_max, deg % 180.0)
+    ux, uy = math.cos(math.radians(deg)), math.sin(math.radians(deg))
+    lo, hi = sorted((pa[0] * ux + pa[1] * uy, pb[0] * ux + pb[1] * uy))
+    spans = [sorted((ln.x1 * ux + ln.y1 * uy, ln.x2 * ux + ln.y2 * uy)) for ln in lines]
+    return len(spans) >= 4 and any(s <= lo + 1.0 and e >= hi - 1.0 for s, e in spans)
+
+
 def _healed_lines(near, tf, depth):
     """梁に重なる板の縁で切れて描かれたフランジの線を、つないだ1本の線にして返す。
 
@@ -1619,7 +1643,8 @@ def _extract_small_beam(tdf: tb.TdfData, filename: str | None = None) -> list[di
             elif loose is not None:
                 length_value = loose
                 _member_length, member_ends[id(row)], axis = member
-            else:
+            elif not (_is_tapered(row.size)
+                      and _covers_member(tdf, member, length_value, x_min, x_max, row.y, tier_y_max)):
                 length_checks[id(row)] = "要確認"
         lengths[id(row)] = length_value
         # 梁の向きは、フランジから求めたときはフランジの線の向きで判定する。寸法線は
