@@ -3595,8 +3595,17 @@ def _finish_flange_member(c, joinable, depth):
         mine = bands.get(level)
         if mine is None or depth is None:
             return depth_at(pos)
-        pair = [v for k, v in bands.items()
-                if k != level and abs(max(v[1], mine[1]) - min(v[0], mine[0]) - depth) <= 0.6]
+
+        def pairs(bs):
+            return [v for k, v in bs.items()
+                    if k != level and abs(max(v[1], mine[1]) - min(v[0], mine[0]) - depth) <= 0.6]
+        # 傾いた梁の度切りの端では、もう1組のフランジが端の手前で終わる。端の位置に組が
+        # 無ければ、梁せいの範囲で探す(2026-12-26、26-14 の SRG-11。別の図のフランジを拾い、左端が
+        # 約2300ずれて左継手が取れなかった)
+        pair = pairs(bands)
+        if not pair and _tilted(math.degrees(th)):
+            pair = pairs({(round(f[1]), round(f[2])): (f[1], f[2]) for f in fs
+                          if f[3] - depth <= pos <= f[4] + depth})
         if not pair:
             return depth_at(pos)
         return (min(mine[0], pair[0][0]), max(mine[1], pair[0][1]))
@@ -3613,6 +3622,11 @@ BENT_MIN_DEG = 0.05   # 腰折れ梁とみなす左右の梁の向きの差(下�
 BENT_MAX_DEG = 10.0   # 同(上限)
 BENT_MAX_GAP = 100.0  # 腰折れ梁の左右の梁の端(梁せいの中央)どうしの距離の上限(ダイアフラム等)
 BENT_MAX_BRIDGE = 1500.0  # 通しダイアフラムの板をはさむときの、左右の梁の端どうしの距離の上限
+
+
+def _tilted(deg):
+    """梁の向き[度]が水平でも垂直でもないか。"""
+    return abs((deg + 45.0) % 90.0 - 45.0) >= BENT_MIN_DEG
 
 
 def _axis(deg):
@@ -3913,6 +3927,30 @@ def _drawn_value(dim_values, length):
     """
     near = [v for v in dim_values if abs(v - length) <= MEMBER_DIM_TOL + 1e-9]
     return min(near, key=lambda v: abs(v - length)) if near else None
+
+
+def _skew_cut_value(tdf, member, tf):
+    """傾いた梁の端が度切りで、上下のフランジの長さが違うときの、長いほうの寸法の文字の値。
+
+    梁の線は端の開先の分だけ長く読まれ、寸法の文字と0.1以内で合わないことがある。傾いた梁の
+    フランジの寸法は梁と同じ向きに書かれるので、梁と平行で、梁の両端の間に書かれ、梁の線の
+    長さとの差が板厚以内のものから一番長い値を使う(2026-12-26、26-14 の SRG-05・09・11。
+    ユーザー指示: 上下で違うときは長いほう)。水平・垂直の梁では None。
+    """
+    length, (pa, pb), deg = member
+    if not tf or not _tilted(deg):
+        return None
+    ux, uy = math.cos(math.radians(deg)), math.sin(math.radians(deg))
+    a, b = sorted((pa[0] * ux + pa[1] * uy, pb[0] * ux + pb[1] * uy))
+    vals = []
+    for rec in tdf.texts:
+        t = (tdf.resolve_text(rec) or "").strip().replace(",", "")
+        if not _NUMERIC_TEXT.match(t) or abs(float(t) - length) > tf + MEMBER_DIM_TOL:
+            continue
+        d = abs(math.degrees(rec.rot or 0.0) - deg) % 180.0
+        if min(d, 180.0 - d) <= BENT_MIN_DEG and a <= rec.cx * ux + rec.cy * uy <= b:
+            vals.append(float(t))
+    return max(vals) if vals else None
 
 
 def _flange_width(size):
@@ -4504,6 +4542,9 @@ def _extract_small_beam(tdf: tb.TdfData, filename: str | None = None) -> list[di
             ep = _end_plate_member(tdf, member, _beam_depth(row.size), dim_values)
             if ep is not None:
                 member, drawn = ep
+        if member is not None and drawn is None:
+            # 傾いた梁の度切りで上下のフランジの長さが違うときは、長いほうの寸法
+            drawn = _skew_cut_value(tdf, member, _flange_thickness(row.size))
         if drawn is not None:
             _member_length, member_ends[id(row)], axis = member
             length_value = drawn
