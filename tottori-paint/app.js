@@ -14,8 +14,7 @@
   const LIST = Object.assign(Object.create(null), Object.fromEntries(['plant', 'zu', 'mark', 'size', 'note1', 'note2', 'len', 'n', 'weight', 'kind', 'shape', 'j1', 'j2', 'splf'].map((k, i) => [k, i])));
   const valueOf = (p, k) => { const v = p.cells ? p.cells[LIST[k]] : COLUMNS[k][1](p); return k === 'weight' && v && !isNaN(v) ? Number(v).toFixed(3) : v || ''; };
   // 図面を開けるのは、実寸法師の入ったWindowsのパソコンだけ。iPad・携帯では普通の文字にする
-  const TRIAL = !!window.PAINT_TRIAL;          // 試作。本物の記録には書き込まない
-  const PC = !TRIAL && /Windows NT/.test(navigator.userAgent);       // 試作は、パソコンでも図面をこの画面で開く
+  const PC = /Windows NT/.test(navigator.userAgent);
   // iPad・携帯では、製品名と図番を押すと、社内PCが送っておいた図面をこの画面の中で見られる(zumen.js)。図面を送っていない工事では普通の文字
   const SHOW = window.PAINT_COLUMNS.filter((c) => COLUMNS[c]);
   const store = {
@@ -89,7 +88,6 @@
 
   // ---- 通信 ----
   async function call(body, tries = 3) {
-    if (TRIAL && ['record', 'excel', 'people', 'opened'].includes(body.action)) { const e = new Error('試作の画面なので、保存はしません'); e.server = true; throw e; }
     let error;
     for (let i = 0; i < tries; i++) {
       const stop = new AbortController(), timer = setTimeout(() => stop.abort(), 60000);
@@ -115,7 +113,7 @@
     const box = $('sync'), n = mine().length; box.textContent = '';
     const k = kojis.find((x) => x.no === koji); $('who').textContent = `${k ? k.no + ' ' + k.name : ''}　担当: ${me}`;
     $('save').textContent = saving ? '保存中…' : n ? `データ保存 ${n}件` : 'データ保存';
-    $('save').disabled = saving; $('saves').hidden = !info || TRIAL || !$('login').hidden; $('excel').hidden = !isOffice();
+    $('save').disabled = saving; $('saves').hidden = !info || !$('login').hidden; $('excel').hidden = !isOffice();
     const left = notInExcel().length + undone().length;
     // 3分たっても終わらないのは、社内のPCが閉じているとき。依頼は残っていて、PCで受付が開くと自動で保存される
     const busy = excel && excel.state === '依頼中', late = busy && isLate(); $('excel').textContent = late ? 'Excel保存 受付済' : busy ? 'Excel保存中…' : left ? `Excel保存 ${left}件` : 'Excel保存';
@@ -472,20 +470,20 @@
     $('zumen-name').textContent = name.replace(/\.tdf$/i, ''); $('zumen-info').textContent = ''; msg.hidden = false; msg.textContent = '図面を読み込んでいます…';
     if (!$('zumen-box').open) { $('zumen-box').showModal(); mark(); }
     sheet = sheet || window.PaintZumen.viewer($('zumen')); sheet.show(null);
-    if (TRIAL) openTools(false);
+    openTools(false);
     try {
       const a = await call({ action: 'drawing', link }, 2);
       if (mine !== asking) return;            // 待つ間に閉じたか、別の図面を開いた
       sheet.show(window.PaintZumen.prepare(window.PaintZumen.read(Uint8Array.from(atob(a.data), (c) => c.charCodeAt(0)))));
       msg.hidden = true;
-      if (TRIAL) openTools(true);
+      openTools(true);
       [`図面の更新 ${a.stamp.slice(0, 16)}`, a.checked && `最新か確かめた時刻 ${a.checked.slice(5, 16)}`].filter(Boolean).forEach((t) => $('zumen-info').append(el('span', '', t)));
     } catch (e) {
       if (mine === asking) msg.textContent = e.server ? e.message : e instanceof TypeError || e.name === 'AbortError' || navigator.onLine === false ? '電波がないため、図面を読み込めませんでした' : e.message;
     }
   }
 
-  // ---- 図面で寸法を測る・文字を書く(試作。zumen-tools.js) ----
+  // ---- 図面で寸法を測る・文字を書く(zumen-tools.js) ----
   // 寸法も文字も保存しない。図面を閉じると消える(2026-12-24 ユーザー指示)
   let tools = null, notes = [], writing = null;
   const HINT = {
@@ -837,6 +835,5 @@
   setInterval(() => { tick++; if (tick % 6 === 0 || (excel && excel.state === '依頼中' && !isLate())) again(); }, 10000);
   // 電波が無くても、開き直せるようにする
   if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => {});
-  if (TRIAL) document.querySelector('header h1').textContent += '（試作）';
   start();
 })();

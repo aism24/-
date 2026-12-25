@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
 <title>鳥取 塗装管理</title>
-<link rel="stylesheet" href="style.css?v=20261225r1">
+<link rel="stylesheet" href="style.css?v=20261225s">
 </head>
 <body>
 <header>
@@ -94,8 +94,6 @@
 <div id="toast" role="status"></div>
 
 <script>
-// 試作の印。true の間は、図面に「寸法を測る」「文字を書く」が出て、塗装の記録・Excel保存・担当者の変更はスプレッドシートへ送らない
-window.PAINT_TRIAL = true;
 // 管理用スプレッドシートのGAS(ウェブアプリ)のURL
 window.PAINT_GAS_URL = 'https://script.google.com/macros/s/AKfycbwHplg4OOAJGgV0RQrK6L5wF3pJPFsvL8yyj6FBKluOZI4JMrGWJMo58DgRq5daX8mu/exec';
 // 塗装の一覧に出す列と順番。使える名前は app.js の COLUMNS を参照
@@ -103,9 +101,9 @@ window.PAINT_COLUMNS = ['plant', 'zu', 'mark', 'size', 'note1', 'note2', 'len', 
 // 加工先がここにある製品は、未塗装のうちは出さない(一覧・件数・進捗確認とも)
 window.PAINT_HIDE_PLANTS = ['本社', '夢前', '坂元', '三光'];
 </script>
-<script src="chart.js?v=20261224p"></script>
-<script src="zumen.js?v=20261225q4"></script>
-<script src="zumen-tools.js?v=20261225q3"></script>
-<script src="app.js?v=20261225r1"></script>
+<script src="chart.js?v=20261225s"></script>
+<script src="zumen.js?v=20261225s"></script>
+<script src="zumen-tools.js?v=20261225s"></script>
+<script src="app.js?v=20261225s"></script>
 </body>
 </html>
