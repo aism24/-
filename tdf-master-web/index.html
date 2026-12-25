@@ -3195,15 +3195,29 @@ def _flange_member(tdf, x_min, x_max, y_ref, y_max, tf, depth=None, with_others=
         # 軸方向の位置がpの側の端点
         return (ln.x1, ln.y1) if abs(ln.x1 * ux + ln.y1 * uy - p) <= abs(ln.x2 * ux + ln.y2 * uy - p) else (ln.x2, ln.y2)
 
-    by_end = {}  # 端点(1mm単位に丸めた座標) → (向き, その端点, 反対側の端点)。bevel で初めて使うときに作る
+    by_end = {}  # 端点(1mm単位に丸めた座標) → (向き, その端点, 反対側の端点)。初めて使うときに作る
 
-    def bevel(a, b, pa_end, pb_end, ux, uy):
-        # 一方の線の端点から、もう一方の線の上で、その線の端から板厚以内の点へ
-        # 斜めの線が引かれているか
+    def index_ends():
         if not by_end:
             for t, s in near:
                 for p, o in (((s.x1, s.y1), (s.x2, s.y2)), ((s.x2, s.y2), (s.x1, s.y1))):
                     by_end.setdefault((round(p[0]), round(p[1])), []).append((t, p, o))
+
+    def closed_end(th, x, y):
+        # フランジの端の点(x, y)に、フランジと向きの違う線(端の切断線・開先の線)の端があるか
+        index_ends()
+        for gx in (round(x) - 1, round(x), round(x) + 1):
+            for gy in (round(y) - 1, round(y), round(y) + 1):
+                for t, (sx, sy), _o in by_end.get((gx, gy), ()):
+                    d = abs(t - th)
+                    if min(d, math.pi - d) >= math.radians(1) and math.hypot(sx - x, sy - y) <= 0.6:
+                        return True
+        return False
+
+    def bevel(a, b, pa_end, pb_end, ux, uy):
+        # 一方の線の端点から、もう一方の線の上で、その線の端から板厚以内の点へ
+        # 斜めの線が引かれているか
+        index_ends()
         th = math.atan2(uy, ux) % math.pi
         for outer, p_end, inner, q_end in ((a, pa_end, b, pb_end), (b, pb_end, a, pa_end)):
             ex_, ey_ = end_point(outer, p_end, ux, uy)
@@ -3268,6 +3282,7 @@ def _flange_member(tdf, x_min, x_max, y_ref, y_max, tf, depth=None, with_others=
         return sorted(js)
 
     flanges = []  # (向き, 直交方向の位置lo, hi, 軸方向の始点, 終点)
+    tips = {}  # フランジ → 両端の (軸方向の位置, 直交方向の位置)
     for i, (ta, a) in enumerate(long_segs):
         ux, uy = math.cos(ta), math.sin(ta)
         pa = sorted((a.x1 * ux + a.y1 * uy, a.x2 * ux + a.y2 * uy))
@@ -3284,6 +3299,35 @@ def _flange_member(tdf, x_min, x_max, y_ref, y_max, tf, depth=None, with_others=
                     or (abs(pa[1] - pb[1]) > tf + 0.6 and not bevel(a, b, pa[1], pb[1], ux, uy))):
                 continue
             flanges.append((ta, min(da, db), max(da, db), min(pa[0], pb[0]), max(pa[1], pb[1])))
+            tips[flanges[-1]] = (min((pa[0], da), (pb[0], db)), max((pa[1], da), (pb[1], db)))
+
+    # フランジの線と同じ高さに、通り芯などまで届く別の線が重なって描かれていると、その線との組が
+    # 板厚以内だけ長いフランジに見える。片方の端がそろい、もう片方の端だけが違う2つの組のうち、
+    # 短いほうの端が切断線・開先の線で閉じていて、長いほうの端に何も無いときは、長いほうを使わない
+    # (2026-12-25、26-12 の 4B-21 の 4CSb48M-1。梁は678で、7先の通り芯まで685の線が重なっていた。
+    # ユーザー確認: 678)。
+    def tip_closed(f, side):
+        p, o = tips[f][side]
+        ux, uy = math.cos(f[0]), math.sin(f[0])
+        return closed_end(f[0], p * ux - o * uy, p * uy + o * ux)
+
+    same_level = {}
+    for f in set(flanges):
+        same_level.setdefault((f[0], round(f[1]), round(f[2])), []).append(f)
+    overrun = set()
+    for group in same_level.values():
+        for f in group:
+            for g in group:
+                if g is f:
+                    continue
+                if (abs(f[3] - g[3]) <= 0.6 and 0.6 < f[4] - g[4] <= tf + 0.6
+                        and tip_closed(g, 1) and not tip_closed(f, 1)) or (
+                        abs(f[4] - g[4]) <= 0.6 and 0.6 < g[3] - f[3] <= tf + 0.6
+                        and tip_closed(g, 0) and not tip_closed(f, 0)):
+                    overrun.add(f)
+                    break
+    if overrun:
+        flanges = [f for f in flanges if f not in overrun]
 
     perp_cache = {}
 
