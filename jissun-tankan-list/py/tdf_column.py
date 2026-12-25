@@ -64,10 +64,10 @@ def find_rows(tdf: tb.TdfData) -> list[dict]:
     rows = []
     rest = []  # 製品の行にならなかった「N台」と、その左の文字
     for dai in tdf.texts:
-        if dai.rot != 0 or not tb.is_dai_cell(tdf.resolve_text(dai)):
+        if abs(dai.rot) >= ROT_TOL or not tb.is_dai_cell(tdf.resolve_text(dai)):
             continue
         left = sorted(
-            [r for r in tdf.texts if r.rot == 0 and tb.same_row(r, dai, SAME_ROW_Y_TOL)
+            [r for r in tdf.texts if abs(r.rot) < ROT_TOL and tb.same_row(r, dai, SAME_ROW_Y_TOL)
              and r.cx < dai.cx and tdf.resolve_text(r)],
             key=lambda r: r.cx,
         )
@@ -296,11 +296,11 @@ def _size_below_code(tdf: tb.TdfData, code: str) -> str | None:
     """図の中の設計符号のすぐ下(1行下)にあるサイズの文字(1種類のときだけ)。"""
     found = set()
     for r in tdf.texts:
-        if r.rot != 0 or _norm(tdf.resolve_text(r)) != code:
+        if abs(r.rot) >= ROT_TOL or _norm(tdf.resolve_text(r)) != code:
             continue
         for q in tdf.texts:
             dy = r.cy - q.cy  # _size_code_labels と同じ測り方(2026-12-22 から実際の文字の箱)
-            if q.rot == 0 and 0 < dy <= max(r.h, 1.0) * 2.0 and tb.same_col(q, r, r.h * 3.0):
+            if abs(q.rot) < ROT_TOL and 0 < dy <= max(r.h, 1.0) * 2.0 and tb.same_col(q, r, r.h * 3.0):
                 s = _norm(tdf.resolve_text(q))
                 if _is_size(s):
                     found.add(s)
@@ -316,7 +316,7 @@ def _leader_sizes(tdf: tb.TdfData):
     文字のすぐ下の水平線(下線)の端から斜めの線が出ていれば、その線のもう一方の端を先端とする。"""
     out = []
     for r in tdf.texts:
-        if r.rot != 0:
+        if abs(r.rot) >= ROT_TOL:
             continue
         s = _norm(tdf.resolve_text(r))
         if not (s and _is_size(s) and re.search(r"\d\s*[xX×]\s*\d", s)
@@ -421,6 +421,7 @@ def _vertical_lines(tdf: tb.TdfData):
 _JOINT_NAME = re.compile(r"^[A-Za-z][A-Za-z0-9\-□]+$")
 _PLATE_NAME = re.compile(r"PL-\d")
 AXIS_TOL = 1.0
+ROT_TOL = 1e-6  # 水平の文字とみなす角度(ラジアン)。水平でも -2e-16 のように記録されることがある
 
 
 def _capsule_text(tdf: tb.TdfData, cap) -> str | None:
@@ -1001,7 +1002,7 @@ def _vertical_dims(tdf: tb.TdfData):
     """縦の寸法の数字(回転した文字)の (値, 中心のY)。"""
     out = []
     for t in tdf.texts:
-        if t.rot != 0:
+        if abs(t.rot) >= ROT_TOL:
             s = _norm(tdf.resolve_text(t)).replace(",", "")
             if _NUMERIC.match(s):
                 out.append((float(s), t.cy))
@@ -1035,6 +1036,28 @@ def _extend_by_dims(tdf: tb.TdfData, body, got):
             return None
         y = max(up)
     return round(y - got[1], 1), got[1], y
+
+
+def _add_end_plates(tdf: tb.TdfData, body, got):
+    """角形の柱の長さが、上下の継手の板を除いた寸法だったときの、板を含む全長。
+
+    got の上端と下端の両方に、板の範囲(200)以内の端の候補があり、そこまでの寸法の数字が
+    それぞれ真ん中に書かれているとき(2026-12-25、26-14 の NPHP-01。116+3607.7+116=3839.7 で、
+    全長の寸法が無い。ほかの階の同じ形の間柱は、板を含む全長の寸法が書かれている)。
+    該当しなければ None。"""
+    labels = _vertical_dims(tdf)
+    if not _dim_at_mid(labels, got[1], got[2]):
+        return None
+    total, out = got[0], []
+    for y, d in ((got[1], -1), (got[2], +1)):
+        near = [e for e in body["ends"] if WIDTH_TOL < (e - y) * d <= END_PLATE_REACH
+                and _dim_at_mid(labels, min(e, y), max(e, y))]
+        if not near:
+            return None
+        e = max(near, key=lambda v: abs(v - y))
+        total += min((v for v, _ in labels if abs(v - abs(e - y)) < 0.6), key=lambda v: abs(v - abs(e - y)))
+        out.append(e)
+    return round(total, 1), out[0], out[1]
 
 
 def _misplaced_dim(tdf: tb.TdfData, body, got):
@@ -1274,7 +1297,7 @@ def _is_level_line(tdf: tb.TdfData, y: float, a: float, b: float, bottom: float)
     そのあいだの下継手 PD300W を、横に取り付く梁の継手と間違えていた。N4P-01 は 3500 の数字だけ
     線の下に書かれていて、上継手 PD300W が抜けていた)。"""
     for t in tdf.texts:
-        if t.rot == 0 and a <= t.cx <= b and abs(t.cy - y) <= LEVEL_TEXT_DY:
+        if abs(t.rot) < ROT_TOL and a <= t.cx <= b and abs(t.cy - y) <= LEVEL_TEXT_DY:
             s = _norm(tdf.resolve_text(t))
             if _NUMERIC.match(s) and abs(float(s) - (y - bottom)) < 1.0:
                 return True
@@ -1348,7 +1371,7 @@ def _size_by_cap(tdf: tb.TdfData, cap, own_sizes, above: bool = True) -> bool:
     cy = (ay + by) / 2
     lo_x, hi_x = min(ax, bx) - r, max(ax, bx) + r
     for t in tdf.texts:
-        if t.rot != 0 or not (0.0 < (abs(cy - t.cy) if above else cy - t.cy) <= SIZE_BELOW_CAP):
+        if abs(t.rot) >= ROT_TOL or not (0.0 < (abs(cy - t.cy) if above else cy - t.cy) <= SIZE_BELOW_CAP):
             continue
         s = _norm(tdf.resolve_text(t))
         if not s or not _is_size(s) or not re.search(r"\d\s*[xX×]\s*\d", s) or s.replace(" ", "") in own_sizes:
@@ -1356,6 +1379,29 @@ def _size_by_cap(tdf: tb.TdfData, cap, own_sizes, above: bool = True) -> bool:
         if t.left <= hi_x and t.right >= lo_x:
             return True
     return False
+
+
+OTHER_NAME_DY = 300.0  # 継手の長丸と、その部材の符号との上下の距離(あいだにサイズの1行が入る。NRP-03 で 251)
+_JOINT_OF_MEMBER = re.compile(r"^([A-Z]{2,})J(\d.*)$")
+
+
+def _names_other_member(tdf: tb.TdfData, cap, own_codes) -> bool:
+    """長丸の継手名から J を除いた名前の、別の部材の符号がすぐ上か下に書かれているか
+    (BRJ65K と BR65K。その部材の継手なので、柱の継手ではない)。2026-12-25、26-14 の NRP-02・03。
+    柱の上端に継手が無く、柱に付くブレースの継手 BRJ65K を上継手にしていた。
+    製品の設計符号(own_codes)の終わりと同じ名前は、柱自身の符号なので数えない。"""
+    m = _JOINT_OF_MEMBER.match(_norm(cap[5]) or "")
+    if not m:
+        return False
+    name = m.group(1) + m.group(2)
+    if any(code.endswith(name) for code in own_codes):
+        return False
+    ax, ay, bx, by, r = cap[:5]
+    cy = (ay + by) / 2
+    lo_x, hi_x = min(ax, bx) - r, max(ax, bx) + r
+    return any(abs(t.rot) < ROT_TOL and 0.0 < abs(cy - t.cy) <= OTHER_NAME_DY and t.left <= hi_x and t.right >= lo_x
+               and re.fullmatch(r"\d*" + re.escape(name), _norm(tdf.resolve_text(t)) or "")
+               for t in tdf.texts)
 
 
 def _joint_on_next_member(caps, by_x, x1: float, x2: float, y_end: float, direction: int) -> str | None:
@@ -1514,6 +1560,7 @@ def extract_column(tdf: tb.TdfData, filename: str | None = None, names_only: boo
         chains = _dim_chains(tdf)
         plates = _plate_thicknesses(tdf)
     own_sizes = {_norm(r["size"]).replace(" ", "") for r in rows if r.get("size")}
+    own_codes = {_norm(r["code"]) for r in rows if r.get("code")}
     other_caps = {}
 
     def is_other(c):
@@ -1529,7 +1576,8 @@ def extract_column(tdf: tb.TdfData, filename: str | None = None, names_only: boo
         # 本体の位置で覚える(id(b) は、測るたびに作り直す本体では別の本体と同じ番号になることがある)
         key = (b["x1"], b["x2"], got[1], got[2])
         if key not in joint_caps:
-            joint_caps[key] = [c for c in caps if not _in_side_member(tdf, c, b["x1"], b["x2"], got[1], got[2])
+            joint_caps[key] = [c for c in caps if not _names_other_member(tdf, c, own_codes)
+                               and not _in_side_member(tdf, c, b["x1"], b["x2"], got[1], got[2])
                                and not (got[1] < (c[1] + c[3]) / 2 < got[2] and _size_below_cap(tdf, c, own_sizes))]
         return joint_caps[key]
 
@@ -1598,6 +1646,8 @@ def extract_column(tdf: tb.TdfData, filename: str | None = None, names_only: boo
         gots = [(b, got and (_misplaced_dim(tdf, b, got) or got)) for b, got in gots]
         if tf is not None:
             gots = [(b, got and (_extend_by_dims(tdf, b, got) or got)) for b, got in gots]
+        else:
+            gots = [(b, got and (_add_end_plates(tdf, b, got) or got)) for b, got in gots]
         if h_in_drawing and tf is not None:
             # 図の中のH形の文字からサイズを取った柱は、上下の端のどちらかがH形の端の面の
             # 線のときだけ長さを使う。外形線が寸法の引き出し線や継手の先の部材まで一続きに
