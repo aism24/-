@@ -859,6 +859,26 @@ def _drop_minor(bodies):
     return [b for b in bodies if b["main_cover"] >= top_main * 0.5]
 
 
+def _top_plate_gap(tdf: tb.TdfData, body, top: float) -> float:
+    """柱の長さの上端 top が、柱の一番上の板(折れ線の四角)の厚さの途中にあるとき、板の天端までの
+    残りの高さ。無ければ 0。床の勾配などのため、寸法線が板の天端の数mm下で止まっていることが
+    ある(2026-12-25、26-14 の NT5C-1。寸法は 5111.2、ダイアフラムの天端はその3mm上。
+    ユーザー指示「ダイアフラム天端までの3mmが必要」)。"""
+    x1, x2 = body["x1"], body["x2"]
+    gap = 0.0
+    for _off, pts in getattr(tdf, "polylines", []):
+        ys = [(ay + by) / 2 for (ax, ay), (bx, by) in zip(pts, pts[1:])
+              if abs(ay - by) <= VERT_TOL and min(ax, bx) <= x1 + WIDTH_TOL and max(ax, bx) >= x2 - WIDTH_TOL]
+        if len(ys) < 2:
+            continue
+        under, face = min(ys), max(ys)
+        if (face - under <= END_PLATE_REACH and under < top - WIDTH_TOL and 0.6 <= face - top <= EXTEND_MISWRITE_MM
+                # 板の上へ柱が続いているとき(途中のダイアフラム)は使わない。吊りピース等の短い線は構わない
+                and not any(s[0] <= face + WIDTH_TOL and s[1] > face + END_PLATE_REACH for s in body["segs"])):
+            gap = max(gap, round(face - top, 1))
+    return gap
+
+
 def _share_view_ends(bodies):
     """同じ製品を2方向から見た立面図(幅が同じで、外形線の下端と上端の高さがどちらも同じ本体)
     のあいだで、端の候補を共有する。端の板や端の面の線は、片方の立面図にしか描かれない
@@ -1384,7 +1404,8 @@ def extract_column(tdf: tb.TdfData, filename: str | None = None, names_only: boo
     joint_caps = {}  # 本体ごとの継手の候補(横に取り付く梁の継手を除いた長丸)
 
     def jcaps(b, got):
-        key = (id(b), got[1], got[2])
+        # 本体の位置で覚える(id(b) は、測るたびに作り直す本体では別の本体と同じ番号になることがある)
+        key = (b["x1"], b["x2"], got[1], got[2])
         if key not in joint_caps:
             joint_caps[key] = [c for c in caps if not _in_side_member(tdf, c, b["x1"], b["x2"], got[1], got[2])
                                and not (got[1] < (c[1] + c[3]) / 2 < got[2] and _size_below_cap(tdf, c, own_sizes))]
@@ -1514,6 +1535,10 @@ def extract_column(tdf: tb.TdfData, filename: str | None = None, names_only: boo
             bottom = bottom or _joint_on_next_member(caps, by_x, b["x1"], b["x2"], got[1], -1)
             if id(b) not in stub:
                 top = top or _joint_on_next_member(caps, by_x, b["x1"], b["x2"], got[2], +1)
+        # 長さは一番上の板の天端まで(寸法線が天端の数mm下で止まっている図面)
+        if length is not None:
+            length = round(length + max([_top_plate_gap(tdf, b, got[2]) for b, got in gots
+                                         if got is not None and id(b) not in stub and abs(got[0] - length) <= 0.6] or [0.0]), 1)
         return length, bottom, top
 
     # 同じサイズの行は結果も同じなので1回だけ求める(1枚に78行ある図面: 26-14 の4階間柱)。
