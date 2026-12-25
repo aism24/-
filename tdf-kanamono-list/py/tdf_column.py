@@ -24,7 +24,7 @@ import tdf_master_extractor as ex
 import tdf_master_extractor_multi as exm
 
 SAME_ROW_Y_TOL = 10.0
-TABLE_GAP_RATIO = 2.5  # 製品の表の文字の間隔の上限(「N台」と左隣の間隔に対する倍率)
+TABLE_GAP_RATIO = 5.0  # 製品の表の文字の空き(右端〜次の左端)の上限(「N台」と左隣の空きに対する倍率)
 _BOX_SIZE = re.compile(r"^□\s*[\-‐]?\s*(\d+(?:\.\d+)?)\s*[xX×]\s*(\d+(?:\.\d+)?)(?:\s*[xX×]\s*(\d+(?:\.\d+)?))?")
 _DIMS = re.compile(r"[\-‐]\s*(\d+(?:\.\d+)?)\s*[xX×]\s*(\d+(?:\.\d+)?)")
 _NUMERIC = re.compile(r"^[0-9]+(?:\.[0-9]+)?$")
@@ -77,14 +77,16 @@ def find_rows(tdf: tb.TdfData) -> list[dict]:
         prev = [i for i, r in enumerate(left) if tb.is_dai_cell(tdf.resolve_text(r))]
         if prev:
             left = left[prev[-1] + 1:]
-        # 表の外の文字が同じ高さにあるときは除く(2026-12-07、26-19 の K3Ab-1C-19・05。
-        # 「1CA1Y23 | C1 | 1台」の左に部材の GPL-12 があり、製品マークになっていた)。
-        # 右から左へ見て、文字の間隔が「N台」と左隣の文字の間隔の2.5倍を超えたら、そこより左は使わない
+        # 表の外の文字が同じ高さにあるときは除く(2026-12-07、26-19 の K3Ab-1C-05。部材の行
+        # 「1CX27Y20-A | 1台」の左に離れて GPL-9 があり、製品として出ていた)。
+        # 表の中では文字の空きがほぼそろうので、右から左へ見て、空きが「N台」と左隣の空きの5倍を超えたら、
+        # そこより左は使わない。空きは右端〜次の左端で測る(2026-12-25。以前は左端どうしの間隔の2.5倍で、
+        # 製品マークが長いだけで表の外になっていた: 26-14 の NT5C-1・2 の 5C21-N4ANA1)。柱・間柱の図面では
+        # 表の中が最大2.0倍、表の外が最小7.3倍(サーバーの5,621図面で実測)
         if left:
-            # 間隔は文字の箱の左端どうし(2026-12-22 から実際の文字の箱。表の文字はほとんど左上の基準で、以前の記録の座標と同じ)
-            first = dai.left - left[-1].left
+            first = dai.left - left[-1].right
             for i in range(len(left) - 1, 0, -1):
-                if left[i].left - left[i - 1].left > TABLE_GAP_RATIO * first:
+                if left[i].left - left[i - 1].right > TABLE_GAP_RATIO * first:
                     left = left[i:]
                     break
         cells = left[-3:]
