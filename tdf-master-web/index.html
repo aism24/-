@@ -2543,10 +2543,19 @@ def _find_reference_line_endpoints(tdf: tb.TdfData, x_min: float, x_max: float, 
 # "B"が"TB441"に部分一致してしまい、小梁47ファイル基準で6行の誤爆が
 # 発生したことで判明)。
 NEARBY_DUP_RANGE = 1000.0
+# 断面図の継手の長丸の中心から、その下に書かれたサイズの文字までの高さの上限(26-12 の 3B-19 で 344)
+SECTION_JOINT_SIZE_DROP = 400.0
+
+
+def _is_design_code(text: str | None) -> bool:
+    """英字と数字の両方を含む設計符号らしい文字か(寸法値・サイズ・板の表記は除く)。"""
+    s = (text or "").strip()
+    return bool(re.fullmatch(r"[A-Za-z0-9]+(?:-[0-9]+)?", s) and re.search(r"[A-Za-z]", s) and re.search(r"[0-9]", s))
 
 
 def _has_nearby_duplicate(tdf: tb.TdfData, mx: float, my: float, text: str,
-                           own_marks: frozenset[str] = frozenset()) -> bool:
+                           own_marks: frozenset[str] = frozenset(),
+                           section_joints: tuple | list = ()) -> bool:
     # 文字の位置は箱の中央(2026-12-22 から実際の文字の箱。以前は記録の座標)
     for rec in tdf.texts:
         if abs(rec.cx - mx) < 3 and abs(rec.cy - my) < 3:
@@ -2574,6 +2583,11 @@ def _has_nearby_duplicate(tdf: tb.TdfData, mx: float, my: float, text: str,
             # 製品マークを含む注記(例: "（EB32-RTB441-4梁取付）")も同じ理由で
             # 比較対象外(2026-10-30、26-16 EB3-RB-11・RB-04で確認: 継手の長丸の
             # 近くにこの注記があり、柱マークと誤認して継手が空欄になっていた)。
+            continue
+        if other == text and any(abs(rec.cx - jx) < 3 and abs(rec.cy - jy) < 3 for jx, jy in section_joints):
+            # 同じ名前でも、断面図の継手の記号(長丸の下に設計符号・サイズ)は、
+            # 柱マークではない(2026-12-25、26-12 の 3B-19 の 3Sb596-21。右継手 BJ596 が、隣の断面図の
+            # BJ596 と近いために消えていた。ユーザー確認: 右継手は BJ596)。
             continue
         if other == text or text in other or other in text:
             return True
@@ -2677,18 +2691,8 @@ def assign_joints_batch(tdf: tb.TdfData, rows: list, tier_info: dict, lengths: d
         t = tdf.resolve_text(rec)
         if t in sizes:
             size_angles.setdefault(t, []).append(math.degrees(rec.rot or 0.0) % 180.0)
-    # 柱マーク除外(_has_nearby_duplicate)は製品長さがSHORT_PRODUCT_THRESHOLD
-    # 以上の場合にのみ適用する。製品が短いと、自己参照する左右の継手候補
-    # (同じテキストが左右の長丸に描かれるケース)同士が1000mm以内に収まり、
-    # お互いを「近傍重複」とみなして両方消えてしまう恐れがあるため
-    # (2026-09-15、ユーザー指摘)。事前に候補ごとの判定結果をキャッシュし、
-    # 短い製品の場合はこのキャッシュを参照しない(=除外条件を適用しない)。
     own_marks = frozenset(r.mark for r in rows)
     bolt_marks = _bolt_marks(tdf) if member_depths else []
-    dup_flags = {
-        (mx, my, t): _has_nearby_duplicate(tdf, *cand_text_pos.get((mx, my, t), (mx, my)), t, own_marks)
-        for mx, my, t in candidates_raw
-    }
 
     # 長丸のすぐ下(長丸の高さ程度の範囲)に部材のサイズの文字があるものは、そのサイズの
     # 部材の継手。行のサイズと違えば、梁に取り付く別の部材の継手として使わない
@@ -2696,15 +2700,43 @@ def assign_joints_batch(tdf: tb.TdfData, rows: list, tier_info: dict, lengths: d
     # HSb19M の H-194x150x6x9 が書かれている。ユーザー確認: 右継手は無し)。
     other_size_caps: dict[tuple, str] = {}
     size_texts = []
+    size_recs = []
     for rec in tdf.texts:
         st = tdf.resolve_text(rec)
         if st and ex.SIZE_PATTERN.match(st):
+            size_recs.append(rec)
             size_texts.append((rec.left, rec.cy, st))  # 書き出し(箱の左端)・縦の中央(2026-12-22 から)
     for mx, my, t in candidates_raw:
         below = [(my - sy, st) for sx, sy, st in size_texts
                  if 0 < my - sy <= 250 and abs(sx - mx) <= 250]
         if below:
             other_size_caps[(mx, my, t)] = min(below)[1]
+    # 梁の端には、取り付く親梁の断面図が貼ってあることがある(端部が合っているかの確認用。ユーザー説明)。
+    # その継手の記号は、長丸の下に設計符号・サイズの順に3段で書かれる。梁自身の継手は長丸だけか、
+    # 長丸とサイズ(BWSJ496 の下の引出線など)なので、設計符号の段があるものだけを断面図の継手とみなし、
+    # 継手の候補にしない(2026-12-25、26-12 の 3B-19・4B-16・5B-17)。
+    section_joints = set()
+    for mx, my, t in candidates_raw:
+        for sz in size_recs:
+            drop = my - sz.cy
+            if 0 < drop <= SECTION_JOINT_SIZE_DROP and sz.left <= mx <= sz.right and any(
+                    sz.cy < rec.cy < my and my - rec.cy > drop * 0.15 and rec.cy - sz.cy > drop * 0.15
+                    and rec.left <= mx <= rec.right and abs(rec.cx - mx) <= (rec.right - rec.left) / 2
+                    and _is_design_code(tdf.resolve_text(rec)) for rec in tdf.texts):
+                section_joints.add((mx, my, t))
+                break
+    section_joint_pos = [cand_text_pos.get(c, c[:2]) for c in section_joints]
+    # 柱マーク除外(_has_nearby_duplicate)は製品長さがSHORT_PRODUCT_THRESHOLD
+    # 以上の場合にのみ適用する。製品が短いと、自己参照する左右の継手候補
+    # (同じテキストが左右の長丸に描かれるケース)同士が1000mm以内に収まり、
+    # お互いを「近傍重複」とみなして両方消えてしまう恐れがあるため
+    # (2026-09-15、ユーザー指摘)。事前に候補ごとの判定結果をキャッシュし、
+    # 短い製品の場合はこのキャッシュを参照しない(=除外条件を適用しない)。
+    dup_flags = {
+        (mx, my, t): _has_nearby_duplicate(tdf, *cand_text_pos.get((mx, my, t), (mx, my)), t, own_marks,
+                                           section_joint_pos)
+        for mx, my, t in candidates_raw
+    }
 
     # (候補位置, テキスト, 側) ごとに、最も近いグループ(と距離)を記録する
     claims: dict[tuple, tuple] = {}
@@ -2791,6 +2823,8 @@ def assign_joints_batch(tdf: tb.TdfData, rows: list, tier_info: dict, lengths: d
                 found = False
                 for mx, my, t in candidates_raw:
                     if my <= r.y or (y_max is not None and my >= y_max):
+                        continue
+                    if (mx, my, t) in section_joints:
                         continue
                     if (mx, my, t) in other_size_caps and other_size_caps[(mx, my, t)] != r.size:
                         continue
