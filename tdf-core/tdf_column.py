@@ -859,6 +859,27 @@ def _drop_minor(bodies):
     return [b for b in bodies if b["main_cover"] >= top_main * 0.5]
 
 
+def _share_view_ends(bodies):
+    """同じ製品を2方向から見た立面図(幅が同じで、外形線の下端と上端の高さがどちらも同じ本体)
+    のあいだで、端の候補を共有する。端の板や端の面の線は、片方の立面図にしか描かれない
+    ことがある(2026-12-25、26-14 の NT5C-1〜4。下端の面の線は右の立面図、上端の板の面の線は
+    左の立面図にだけあり、全長 5111.2 が使えずに途中のダイアフラムまでの 4455 になっていた)。"""
+    def span(b):
+        return min(s[0] for s in b["segs"]), max(s[1] for s in b["segs"])
+
+    out = []
+    for b in bodies:
+        lo, hi = span(b)
+        w = b["x2"] - b["x1"]
+        ends = set(b["ends"])
+        for o in bodies:
+            olo, ohi = span(o)
+            if o is not b and abs(o["x2"] - o["x1"] - w) <= WIDTH_TOL and abs(olo - lo) <= WIDTH_TOL and abs(ohi - hi) <= WIDTH_TOL:
+                ends.update(o["ends"])
+        out.append(dict(b, ends=sorted(ends)))
+    return out
+
+
 def _owner_row(body, rows):
     """1図面に製品が複数あるとき、本体を割り当てる製品の行: 本体の上端より下にある行の
     うち、本体の上端の中央から行(左端〜右端)までの横と縦の距離の和が一番小さいもの。
@@ -1415,6 +1436,8 @@ def extract_column(tdf: tb.TdfData, filename: str | None = None, names_only: boo
             bodies = [b for b in bodies
                       if determine_length(b, vals, chains) or determine_length_by_chain(tdf, b, chains, size)]
         bodies = _drop_minor(bodies)
+        if tf is not None:
+            bodies = _share_view_ends(bodies)
         # 長さ1000未満の短い部材は、外形線の端より外の端の候補を、間の距離が図面の板の厚さ
         # (PL-t の t)と同じものだけにする(2026-11-16、26-17 の D1M1P-03 の D1M1T2-1。上下の梁の
         # 線どうしの 540 を選んでいた。正しくは下の板 PL-12 を含めた 425.5)
