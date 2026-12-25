@@ -914,7 +914,7 @@ async function applyMasterLengths(buf, name, res, step, pre) {
     res.warnings.push(`${p.name}: 長さ ${p.length || '(空欄)'} は「${mark}」です\n(${!m[1] ? '長さの範囲を図面から決められませんでした' : mark === '推測' ? '寸法の合計から求めた長さ' : '合う寸法が無く、確かめられなかった長さ'})`);
   });
 }
-const PY_VER = '3ec24f8526';   // tdf-core の中身から決まる版。sync.js が書く
+const PY_VER = '2d3833a0c1';   // tdf-core の中身から決まる版。sync.js が書く
 // 長さを読む Python の部品(約5MB。初回の準備に数秒)を裏で読み始める。ページを開いたときに1回だけ呼ぶ(2026-11-25。最初のTDFを取り込むときの待ちを短くするため)。
 // 失敗しても何も出さない(取り込むときに読み直す)
 function preloadPy() { setTimeout(() => { loadPy().catch(() => {}); }, 300); }
