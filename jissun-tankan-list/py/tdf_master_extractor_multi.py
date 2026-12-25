@@ -405,12 +405,44 @@ def _find_reference_line_endpoints(tdf: tb.TdfData, x_min: float, x_max: float, 
 NEARBY_DUP_RANGE = 1000.0
 # 断面図の継手の長丸の中心から、その下に書かれたサイズの文字までの高さの上限(26-12 の 3B-19 で 344)
 SECTION_JOINT_SIZE_DROP = 400.0
+# 寸法の行の見出しに書かれた板(GPL-9 等)の文字と、その上の継手の長丸の中心との高さの上限(26-12 の 6B-80 で 125)
+PLATE_ROW_JOINT_DROP = 250.0
+PLATE_LABEL = re.compile(r"[0-9]*G?PL-[0-9]")
 
 
 def _is_design_code(text: str | None) -> bool:
     """英字と数字の両方を含む設計符号らしい文字か(寸法値・サイズ・板の表記は除く)。"""
     s = (text or "").strip()
     return bool(re.fullmatch(r"[A-Za-z0-9]+(?:-[0-9]+)?", s) and re.search(r"[A-Za-z]", s) and re.search(r"[0-9]", s))
+
+
+def _plate_row_span(tdf: tb.TdfData, mx: float, my: float) -> tuple | None:
+    """継手の長丸のすぐ下に板の文字(GPL-9 等)があり、その文字の下線が寸法の行につながって
+    いれば、その寸法の行の (左端, 右端)。無ければ None。
+
+    梁の途中に付く板の位置を示す寸法の行の端に、板の名前とその板の継手の記号を
+    見出しとして書くことがある(2026-12-25、26-12 の 6B-80 の 6HSb19M-1)。
+    """
+    for rec in tdf.texts:
+        if not (0 < my - rec.cy <= PLATE_ROW_JOINT_DROP and rec.left <= mx <= rec.right):
+            continue
+        if not PLATE_LABEL.match((tdf.resolve_text(rec) or "").strip()):
+            continue
+        height = my - rec.cy  # 下線は、文字から見て長丸と反対の側の、長丸までの高さより近い所にある
+        flat = [(min(ln.x1, ln.x2), max(ln.x1, ln.x2), ln.y1) for ln in tdf.lines
+                if abs(ln.y1 - ln.y2) <= 0.5 and 0 < rec.cy - ln.y1 < height]
+        for a, b, y in flat:
+            if not a - 0.6 <= rec.cx <= b + 0.6:
+                continue
+            row = [(s, e) for s, e, y2 in flat if abs(y2 - y) <= 0.5]
+            grown = True
+            while grown:
+                grown = False
+                for s, e in row:
+                    if s <= b + 0.6 and e >= a - 0.6 and (s < a - 0.01 or e > b + 0.01):
+                        a, b, grown = min(a, s), max(b, e), True
+            return a, b
+    return None
 
 
 def _has_nearby_duplicate(tdf: tb.TdfData, mx: float, my: float, text: str,
@@ -585,6 +617,9 @@ def assign_joints_batch(tdf: tb.TdfData, rows: list, tier_info: dict, lengths: d
                     and _is_design_code(tdf.resolve_text(rec)) for rec in tdf.texts):
                 section_joints.add((mx, my, t))
                 break
+    # 梁の端から端までの寸法の行の見出しに、板の名前と一緒に書かれた継手は、梁の途中に付く板の
+    # 継手で、梁の端の継手ではない(下の scan で、行が梁の全長にわたるときだけ除く)。
+    plate_rows = {c: span for c in candidates_raw if (span := _plate_row_span(tdf, c[0], c[1]))}
     section_joint_pos = [cand_text_pos.get(c, c[:2]) for c in section_joints]
     # 柱マーク除外(_has_nearby_duplicate)は製品長さがSHORT_PRODUCT_THRESHOLD
     # 以上の場合にのみ適用する。製品が短いと、自己参照する左右の継手候補
@@ -685,6 +720,10 @@ def assign_joints_batch(tdf: tb.TdfData, rows: list, tier_info: dict, lengths: d
                     if my <= r.y or (y_max is not None and my >= y_max):
                         continue
                     if (mx, my, t) in section_joints:
+                        continue
+                    row = plate_rows.get((mx, my, t))
+                    if (row and use_2d and row[0] <= min(left_ref[0], right_ref[0]) + 1.0
+                            and row[1] >= max(left_ref[0], right_ref[0]) - 1.0):
                         continue
                     if (mx, my, t) in other_size_caps and other_size_caps[(mx, my, t)] != r.size:
                         continue
