@@ -96,6 +96,8 @@ def _angle_diff(a: float, b: float) -> float:
 # 継手のある梁の端には、継手のボルトが梁せいの範囲内に描かれる。端からこの距離
 # 以内(梁の内側・外側とも)にボルトの記号があるかを見る(2026-10-30、S4B-26)。
 BOLT_REACH = 800.0
+# 間柱の継手の長丸と、その間柱の縦書きの名前の距離の上限(2CG102-S1 は623)
+POST_NAME_REACH = 1000.0
 
 
 def _bolt_marks(tdf: tb.TdfData) -> list[tuple[float, float]]:
@@ -617,6 +619,24 @@ def assign_joints_batch(tdf: tb.TdfData, rows: list, tier_info: dict, lengths: d
                     and _is_design_code(tdf.resolve_text(rec)) for rec in tdf.texts):
                 section_joints.add((mx, my, t))
                 break
+    # 長丸の下に山形鋼(2L-65x65x6 等)のサイズが書かれた継手は、梁に取り付く筋かいの継手。同じ名前の長丸が
+    # サイズ無しで別の場所にも描かれるため、名前で覚えて、山形鋼でない行には使わない(同じ 2CG102-S1 の VJ65w)。
+    angle_recs = [rec for rec in tdf.texts if re.match(r"^[0-9]*L-[0-9]", tdf.resolve_text(rec) or "")]
+    angle_joints = {t for mx, my, t in candidates_raw for a in angle_recs
+                    if 0 < my - a.cy <= SECTION_JOINT_SIZE_DROP and a.left <= mx <= a.right}
+    # 梁の端の上に立つ間柱の継手も、梁の端のすぐ上に描かれる(2026-12-25、S2G-13 の 2CG102-S1。左端に立つ
+    # SP175WAX の継手 PD175WA が左継手になっていた。3階の同じ梁の正解は左継手無し)。間柱の名前は縦書きで
+    # 柱のそばに書かれ、継手と同じ番号(175WA)を持つ。番号が行の設計符号に無く、長丸が梁の天端より
+    # 上にあるときだけ除く(下の scan)。梁自身の継手も天端より上に書かれることがあるため、位置だけでは決めない。
+    post_names = [(rec.cx, rec.cy, tdf.resolve_text(rec) or "") for rec in tdf.texts
+                  if abs(math.degrees(rec.rot or 0.0) % 180.0 - 90.0) <= JOINT_ANGLE_TOL_DEG]
+    post_joints = set()
+    for mx, my, t in candidates_raw:
+        m = re.search(r"[0-9]{2,}[A-Za-z0-9]*$", t.strip())
+        if m and not any(m.group(0) in (r.design_code or "") for r in rows) and any(
+                m.group(0) in name and "-" not in name and abs(x - mx) <= POST_NAME_REACH
+                and abs(y - my) <= POST_NAME_REACH for x, y, name in post_names):
+            post_joints.add((mx, my, t))
     # 梁の端から端までの寸法の行の見出しに、板の名前と一緒に書かれた継手は、梁の途中に付く板の
     # 継手で、梁の端の継手ではない(下の scan で、行が梁の全長にわたるときだけ除く)。
     plate_rows = {c: span for c in candidates_raw if (span := _plate_row_span(tdf, c[0], c[1]))}
@@ -695,6 +715,15 @@ def assign_joints_batch(tdf: tb.TdfData, rows: list, tier_info: dict, lengths: d
             # 描いた詳細図の上の継手(N2G-22等のNGW80)は、ボルトも詳細図の側に描かれる
             # ため、この判定は梁と向きが違う長丸にはかけない。梁の端はフランジから求めたもの
             # (member_ends)で、梁せいが分かるときだけ判定する。
+            def above_beam(x, y, r=r):
+                """梁の天端より上か(梁の両端と梁せいが分かる、縦でない梁だけ)。"""
+                d, e = (member_depths or {}).get(id(r)), (member_ends or {}).get(id(r))
+                if not d or e is None:
+                    return False
+                (x0, y0), (x1, y1) = sorted(e)
+                n = math.hypot(x1 - x0, y1 - y0)
+                return n > 0 and x1 - x0 > n * 0.7 and (-(x - x0) * (y1 - y0) + (y - y0) * (x1 - x0)) / n > d / 2
+
             bolt_ok = {"left": True, "right": True}
             r_depth = (member_depths or {}).get(id(r))
             r_ends = (member_ends or {}).get(id(r))
@@ -725,6 +754,8 @@ def assign_joints_batch(tdf: tb.TdfData, rows: list, tier_info: dict, lengths: d
                     if (row and use_2d and row[0] <= min(left_ref[0], right_ref[0]) + 1.0
                             and row[1] >= max(left_ref[0], right_ref[0]) - 1.0):
                         continue
+                    if t in angle_joints and not re.match(r"^[0-9]*L-", r.size or ""):
+                        continue
                     if (mx, my, t) in other_size_caps and other_size_caps[(mx, my, t)] != r.size:
                         continue
                     if all(_angle_diff(cand_angle[(mx, my, t)], a) > JOINT_ANGLE_TOL_DEG
@@ -736,6 +767,8 @@ def assign_joints_batch(tdf: tb.TdfData, rows: list, tier_info: dict, lengths: d
                     parallel = any(_angle_diff(cand_angle[(mx, my, t)], a) <= JOINT_ANGLE_TOL_DEG for a in r_axes)
                     for side, ref in (("left", left_ref), ("right", right_ref)):
                         if parallel and not bolt_ok[side]:
+                            continue
+                        if (mx, my, t) in post_joints and above_beam(mx, my):
                             continue
                         if two_d:
                             dist = math.hypot(mx - ref[0], my - ref[1])
