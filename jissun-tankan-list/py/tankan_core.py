@@ -49,6 +49,7 @@ _TDF_CACHE = {}   # {ファイル名: (中身のバイト列, 読んだ図面, �
 class _Loader:
     def __init__(self, files):
         self.files, self.mem = files, {}
+        self.far_marks = {}   # {図番: 断面図と結び付かなかった、板マークの形の文字}
         self.name_ng = []   # 製品名・図番の食い違い(読み込み後の案内に出す)
         # 今回選ばれていない図面は捨てる(覚えておくのは今の取り込みの図面だけ)
         for k in [k for k in _TDF_CACHE if k not in files]:
@@ -1137,8 +1138,11 @@ def extract(L, Z, full, sec, order_rows, progress=None):
             # 断面図はあるのに板マークが1つも書かれていない図面(26-16 WA2-1C-03 261124版)。読み込み後の案内で知らせる(2026-11-26 ユーザー指示)
             log.append(f"{dwg}: 板マークが無い")
             continue
-        if not secmark and secs:   # 板マークの形の文字はあるが、どの断面図とも結び付かない(26-19 KN1-3C-01)。0件のまま黙って終わらせない(2026-12-25)
-            log.append(f"{dwg}: 板マークの形の文字({'・'.join(sorted({_dymark(a[0]) for a in TA if _dymark(a[0])}))})はあるが、断面図と結び付かないため短管を作れない")
+        if not secmark and secs:   # 板マークの形の文字はあるが、どの断面図とも結び付かない(26-19 KN1-3C-01、26-16 WA2-1C-03 の胴縁の板 MCDD1)。
+            # ダイアの板マークが無い図面と同じ案内に、その文字を添えて出す(2026-12-25)
+            L.far_marks[dwg] = sorted({_dymark(a[0]) for a in TA if _dymark(a[0])})
+            log.append(f"{dwg}: 板マークが無い")
+            continue
         [TMAP.setdefault(m, t_) for m, t_ in secmark.values() if t_]
         view = [a for a in T if fx - 2000 < a[1] < fx + 12000]
         # 立面図のめっき抜き孔の高さ(部分めっきの柱。26-14 心斎橋 N棟4節 N4C-2・3・4・7: RFL より上の □-350 はめっき、下の □-700 はめっきでない)
@@ -1924,8 +1928,9 @@ def run(files, orders_csv, setsu=None, progress=None):
     nomark = [s.split(":")[0] for s in log if s.endswith(": 板マークが無い")]
     if nomark:   # 板マークが書かれていない図面は短管を作れない(2026-11-26 ユーザー指示: その旨を記載する)
         caution.insert(0, ("板マークが書かれていない図面", "\n".join(
-            [f"{d}: 断面図に板マーク(切板の符号)が見つかりません。この図面の短管は Excel に入っていません。" for d in nomark] +
-            ["  (ダイアフラムの無い部材(柱脚だけの柱など)なら問題ありません。最新の図面で板マークが外されていることがあるので、「旧」「旧図」フォルダの同じ図面も確かめてください。書き漏れなら、記入してから読み込み直してください)"])))
+            [f"{d}: 断面図に板マーク(切板の符号)が見つかりません。この図面の短管は Excel に入っていません。" +
+             (f"\n  (「{'・'.join(L.far_marks[d])}」は板マークに似た文字ですが、断面図と結び付かないため使っていません)" if d in L.far_marks else "") for d in nomark] +
+            ["  (ダイアフラムの無い部材(柱脚だけの柱など)なら問題ありません。\n   最新の図面で板マークが外されていることがあるので、「旧」「旧図」フォルダの同じ図面も確かめてください。\n   書き漏れなら、記入してから読み込み直してください)"])))
     if L.name_ng:
         caution.insert(0, ("図番・柱符号の確認", "\n".join(L.name_ng + ["  図面の表の製品名とファイル名を確かめてください"])))
     if skipped:   # 選んだのに読まなかったTDF(別の節の図面・大組図のファイル名の形でないもの)。黙って外さない(2026-11-26 ユーザー指示)
