@@ -679,11 +679,22 @@ def _cut_splice_plates(tdf: tb.TdfData, x1: float, x2: float, segs):
 SEPARATE_GAP = 3000.0  # 外形線の組の切れ目がこれより長ければ別の図とみなす
 
 
-def _split_far(segs):
-    """区間の並びを、SEPARATE_GAP より長い切れ目で分ける。"""
+def _split_far(segs, x1: float, x2: float, rows=()):
+    """区間の並びを、SEPARATE_GAP より長い切れ目と、上の区間の製品の行(_owner_row)が入る切れ目で分ける。
+
+    製品の行は、その製品の図の下に書かれるので、行より下は別の製品の図(2026-12-25、26-14 の
+    S2P-05。上下に並ぶ2製品の図の切れ目が 2960 で1本の本体になり、下の製品は断面図の幅 150 を
+    長さにしていた。正しくは 1220)。"""
+    pos = {id(r): r["pos"][2] for r in rows}
+
+    def row_between(lo, s):
+        y = pos.get(_owner_row({"x1": x1, "x2": x2, "segs": [s]}, rows)) if rows else None
+        return y is not None and lo < y < s[0]
+
     out = []
     for s in sorted(segs):
-        if out and s[0] - out[-1][-1][1] <= SEPARATE_GAP:
+        if (out and s[0] - out[-1][-1][1] <= SEPARATE_GAP
+                and not row_between(out[-1][-1][1], s)):
             out[-1].append(s)
         else:
             out.append([s])
@@ -691,7 +702,7 @@ def _split_far(segs):
 
 
 def _bodies(tdf: tb.TdfData, widths: list[float], by_x, caps, tf: float | None = None,
-            min_body: float = MIN_BODY, split_main: bool = False, drop_dims: bool = False):
+            min_body: float = MIN_BODY, split_main: bool = False, drop_dims: bool = False, rows=()):
     """柱本体の候補(立面図が2つあれば2つ以上)と、その上下の端の候補のY。
 
     split_main: 外形線の組の線が長丸をまたぐときも、長丸の位置で切って使う
@@ -723,7 +734,7 @@ def _bodies(tdf: tb.TdfData, widths: list[float], by_x, caps, tf: float | None =
         # 同じ横位置に別の図(別の製品)が上下に描かれているときは、外形線の組の大きな切れ目
         # (SEPARATE_GAP より長い)で分けて、それぞれを本体の候補にする(2026-11-16、26-17 の
         # 間柱 D1M1P-06。D1M1P1-1 と D1M1P1-2 の図が上下に並び、1本の本体になっていた)
-        for segs in _split_far(segs):
+        for segs in _split_far(segs, x1, x2, rows):
             if drop_dims:
                 segs = _drop_width_dim_segs(tdf, x1, x2, segs)
             bounds = [-1e18] + cuts + [1e18]
@@ -1058,6 +1069,37 @@ def _add_end_plates(tdf: tb.TdfData, body, got):
         total += min((v for v, _ in labels if abs(v - abs(e - y)) < 0.6), key=lambda v: abs(v - abs(e - y)))
         out.append(e)
     return round(total, 1), out[0], out[1]
+
+
+DIM_START_GAP = 120.0  # 本体の端の板の面とみなす、外形線の端からの距離の上限
+
+
+def _without_width_dims(tdf: tb.TdfData, body, got, vals, chains):
+    """長さの端が、外形線と同じ位置に引かれた幅の寸法の引き出し線の途中にあるとき、引き出し線を
+    本体から除いて求め直した長さ。
+
+    引き出し線の分だけ外形線が多く入るため、本体の寸法より、床の線までの寸法を先に使っていた
+    (2026-12-25、26-14 の S2P-02。本体は 4110、下の 2FL の線からの寸法は 4280)。
+    引き出し線が床の線のあたりから始まるときも同じ(S3P-01。本体は 2851、3FL の線からは 3021)。本体の
+    すぐ先から始まるときは、本体の端の板の面のことがあるので除かない。該当しなければ None。"""
+    segs = [tuple(s) for s in body["segs"]]
+    kept = [tuple(s) for s in _drop_width_dim_segs(tdf, body["x1"], body["x2"], segs)]
+    dims = [s for s in segs if s not in kept]
+    # 引き出し線が本体の外形線と一続きの区間(一番長い区間)は除かない(26-17 の D1M1P-07)
+    if not dims or max(segs, key=lambda s: s[1] - s[0]) in dims:
+        return None
+    lo_k, hi_k = kept[0][0], max(hi for _, hi in kept)
+    below, above = any(hi < lo_k for _, hi in dims), any(lo > hi_k for lo, _ in dims)
+
+    def far(y):
+        # 本体の端から離れていて、引き出し線のある側の高さ
+        return (below and lo_k - y > DIM_START_GAP) or (above and y - hi_k > DIM_START_GAP)
+
+    if not (any(lo + WIDTH_TOL < y < hi - WIDTH_TOL for lo, hi in dims for y in got[1:])
+            or far(got[1]) or far(got[2])):
+        return None
+    ends = [y for y in body["ends"] if not far(y) and not any(lo - WIDTH_TOL <= y <= hi + WIDTH_TOL for lo, hi in dims)]
+    return determine_length(dict(body, segs=kept, ends=ends, cover=sum(hi - lo for lo, hi in kept)), vals, chains)
 
 
 def _misplaced_dim(tdf: tb.TdfData, body, got):
@@ -1610,11 +1652,11 @@ def extract_column(tdf: tb.TdfData, filename: str | None = None, names_only: boo
         key = (tuple(widths), tf, split_main, short, drop_dims)
         if key not in found:
             kw = {"min_body": widths[0], "drop_dims": drop_dims} if short else {}
-            got = _bodies(tdf, widths, by_x, body_caps, tf, split_main=split_main, **kw) if widths else []
+            got = _bodies(tdf, widths, by_x, body_caps, tf, rows=split_rows, split_main=split_main, **kw) if widths else []
             if widths and not got:
                 # 柱本体が1つも無いときだけ、外形の幅以上・長さ1000未満の外形線の組も
                 # 本体の候補にする(長さ470の間柱: 26-12 の 1P-08)
-                got = _bodies(tdf, widths, by_x, body_caps, tf, min_body=widths[0], split_main=split_main)
+                got = _bodies(tdf, widths, by_x, body_caps, tf, rows=split_rows, min_body=widths[0], split_main=split_main)
             found[key] = got
         bodies = found[key]
         if owner is not None:
@@ -1625,7 +1667,7 @@ def extract_column(tdf: tb.TdfData, filename: str | None = None, names_only: boo
                 # (26-16 の EB3-0P-02 の EB32-0P300B-2 は 685。同じ図面の -1・-3 は1000以上)
                 skey = key + ("short",)
                 if skey not in found:
-                    found[skey] = _bodies(tdf, widths, by_x, body_caps, tf, min_body=widths[0], split_main=split_main)
+                    found[skey] = _bodies(tdf, widths, by_x, body_caps, tf, rows=split_rows, min_body=widths[0], split_main=split_main)
                 bodies = [b for b in found[skey] if unit.get(_owner_row(b, rows)) == owner]
         if short:
             # 短い組も入れた測り直しでは、長さの求まらない本体(断面図など)と比べて除かない
@@ -1643,6 +1685,7 @@ def extract_column(tdf: tb.TdfData, filename: str | None = None, names_only: boo
         # 長さは外形線の一番長い立面図で求める。継手の長丸は立面図の片方にだけ
         # 描かれることがある(N1P-1のPJ200W)ので、同じ長さになる立面図から順に探す
         gots = [(b, determine_length(b, vals, chains) or determine_length_by_chain(tdf, b, chains, size)) for b in bodies]
+        gots = [(b, got and (_without_width_dims(tdf, b, got, vals, chains) or got)) for b, got in gots]
         gots = [(b, got and (_misplaced_dim(tdf, b, got) or got)) for b, got in gots]
         if tf is not None:
             gots = [(b, got and (_extend_by_dims(tdf, b, got) or got)) for b, got in gots]
@@ -1733,6 +1776,7 @@ def extract_column(tdf: tb.TdfData, filename: str | None = None, names_only: boo
     # 本体を割り当てる単位: 共有する表の行はまとめて1つ(同じ図の製品)
     unit = {id(r): r.get("group", id(r)) for r in rows}
     multi = len(set(unit.values())) >= 2
+    split_rows = rows if multi else []  # 上下に並ぶ製品の図を分けるのに使う行
     measured = {}
     out = []
     leaders = None
@@ -1760,7 +1804,7 @@ def extract_column(tdf: tb.TdfData, filename: str | None = None, names_only: boo
                     continue
                 if (sz, short) not in leader_bodies:
                     kw = {"min_body": widths[0]} if short else {}
-                    leader_bodies[(sz, short)] = _bodies(tdf, widths, by_x, body_caps, _flange_thickness(sz), **kw)
+                    leader_bodies[(sz, short)] = _bodies(tdf, widths, by_x, body_caps, _flange_thickness(sz), rows=split_rows, **kw)
                 for b in leader_bodies[(sz, short)]:
                     if multi and unit.get(_owner_row(b, rows)) != unit[id(row)]:
                         continue
