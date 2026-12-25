@@ -19,7 +19,7 @@ async function init({ url, files, ver }) {
 function run({ buffer, name }) {
   py.FS.writeFile('/input.tdf', new Uint8Array(buffer));
   py.globals.set('tdf_name', name);
-  return JSON.parse(py.runPython("json.dumps(tdf_column.extract_file('/input.tdf', tdf_name), ensure_ascii=False)"));
+  return JSON.parse(py.runPython("json.dumps(tdf_column.extract_file('/input.tdf', tdf_name, names_only=True), ensure_ascii=False)"));
 }
 
 self.onmessage = async ({ data }) => {

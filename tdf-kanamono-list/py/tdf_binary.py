@@ -37,7 +37,6 @@ import unicodedata
 from dataclasses import dataclass, field
 
 HEADER_LEN = 52
-MAX_N = 63
 
 _SIZE_LINE = -2147483592       # 0x80000038 = 56
 _SIZE_ARC_CENTER = -2147483600  # 0x80000030 = 48
@@ -122,7 +121,7 @@ def _occurrences(data: bytes, pat: bytes, end: int):
 
 
 def _find_all_text_markers(data: bytes) -> list[int]:
-    """「00 N (2*N) 00」(N は 1〜MAX_N)の位置を小さい順に返す。
+    """「00 N (2*N) 00」(N は 1〜63)の位置を小さい順に返す。
     以前は N ごとにファイル全体を探していた(63回)。1回の正規表現の走査で、重なりも含めて
     同じ位置を同じ順番で返す(2026-11-16)。"""
     return _markers(_TEXT_MARKER_RE, data)

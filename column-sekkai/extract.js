@@ -990,16 +990,6 @@ function hasBrace(piece, views, lines) {
   }));
 }
 
-// 部材の外側の面に切板(ブレースの取付板など)が付いているか。小さい受けや吊りピースは取合いに数えないので、
-// 面に沿う縦線が部材の高さの4分の1以上あるものだけを見る
-function hasGusset(piece, pairs, lines) {
-  const views = [piece, ...pairs.filter(q => q.width === piece.width && near(q.y1, piece.y1) && near(q.y2, piece.y2))];
-  return lines.some(l => !WALL[l.layer.toUpperCase()] && near(l.x1, l.x2, 1)
-    && Math.abs(l.y2 - l.y1) >= (piece.y2 - piece.y1) / 4
-    && Math.min(l.y1, l.y2) > piece.y1 - 5 && Math.max(l.y1, l.y2) < piece.y2 + 5
-    && views.some(v => near(l.x1, v.x1, 3) || near(l.x1, v.x2, 3)));
-}
-
 // 引き出し線が無い部材(図面NG)
 //  1. 上下のコラムの大きさが同じ → 直下の板厚
 //  2. 上下のコラムの大きさが違う → 形状を見て同じ幅のもの
