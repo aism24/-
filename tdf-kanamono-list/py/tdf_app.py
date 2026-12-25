@@ -59,6 +59,14 @@ def _get_rows_small(tdf: tb.TdfData) -> list:
     return rows
 
 
+def _has_deleted_product(tdf: tb.TdfData) -> bool:
+    """×印で消された製品(×印の範囲の中に「N台」がある)が図面にあるか。"""
+    boxes = exm.find_x_marks(tdf)
+    return bool(boxes) and any(
+        re.match(r"^\s*\d+\s*台\s*$", tdf.resolve_text(rec) or "") and exm._point_in_any_box(rec.cx, rec.cy, boxes)
+        for rec in tdf.texts)
+
+
 def _sort_rows_small(rows: list) -> None:
     prefix_max_y: dict[str, float] = {}
     prefix_min_x: dict[str, float] = {}
@@ -1364,6 +1372,9 @@ def _extract_small_beam(tdf: tb.TdfData, filename: str | None = None) -> list[di
 
     _sort_rows_small(rows)
     tier_info = _compute_tier_info_small(rows)
+    # 製品が1つだけの図面は、左右に範囲を広げて梁を探す。×印で消された製品が横にあるときは、その梁が
+    # 範囲に入るので広げない(2026-12-26、26-14 の S5B-10。中止の S3 の 4305 が、残る S4 の長さになっていた。正しくは 3160)
+    alone = len(rows) == 1 and not _has_deleted_product(tdf)
 
     lengths: dict[int, float | None] = {}
     beam_types: dict[int, str | None] = {}
@@ -1408,7 +1419,7 @@ def _extract_small_beam(tdf: tb.TdfData, filename: str | None = None) -> list[di
             widened = None
             length_value, debug = _determine_length_counted(tdf, row.x_mark, row.x_next, row.y, y_max=tier_y_max)
             own_a = max([c[1] for c in (debug.get("candidates") or [])] or [0])
-            if len(rows) == 1:
+            if alone:
                 # 製品が1つだけの図面は、梁が製品の範囲の外まで描かれるので、左右に広げて探す
                 # (2026-11-11、26-17 D1M2G-09。範囲内の 1775.1 でなく、全長 9981.1 が正しい)。
                 # 広げた結果の方が一致する直線が多いときだけ使う。
@@ -1503,7 +1514,7 @@ def _extract_small_beam(tdf: tb.TdfData, filename: str | None = None) -> list[di
             lengths[id(row)] = length_value
             size_missing_debug[id(row)] = debug
             continue
-        if len(rows) == 1:
+        if alone:
             x_min = row.x_mark - ex.RELAX_MARGIN
             x_max = row.x_next + ex.RELAX_MARGIN
         else:
@@ -1513,7 +1524,7 @@ def _extract_small_beam(tdf: tb.TdfData, filename: str | None = None) -> list[di
         found = _flange_member(tdf, x_min, x_max, row.y, tier_y_max, _flange_thickness(row.size),
                                depth=_beam_depth(row.size), with_others=True)
         member, others = found if found is not None else (None, [])
-        if member is None and len(rows) > 1:
+        if member is None and not alone:
             # 製品の範囲に梁の中点が無いとき、右の範囲を次の製品マークまで(同じ段に
             # 無ければ範囲の幅1つ分)広げて探す。寸法の文字に合う長さが見つかった
             # ときだけ使う(2026-11-09、26-12 の 2B-03 の 2Sb70M-5。左の 2Sb70M-5A と
@@ -1525,7 +1536,7 @@ def _extract_small_beam(tdf: tb.TdfData, filename: str | None = None) -> list[di
                                   depth=_beam_depth(row.size), with_others=True)
             if wide is not None and _drawn_value(dim_values, wide[0][0]) is not None:
                 member, others = wide
-        if member is None and len(rows) > 1:
+        if member is None and not alone:
             # 同じ梁に製品の表が2つ以上並び、梁の中点が左の表の範囲(右へ広げた範囲)に入るとき、
             # 右の表の行は左へ広げて探す。寸法の文字に合う長さが見つかったときだけ使う
             # (2026-11-11、26-16 の WA2-PHB-06 の -14〜-21。梁の中点が -5〜-13 の表の右端と

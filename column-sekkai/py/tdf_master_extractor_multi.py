@@ -616,6 +616,11 @@ def assign_joints_batch(tdf: tb.TdfData, rows: list, tier_info: dict, lengths: d
     for mx, my, t in candidates_raw:
         for sz in size_recs:
             drop = my - sz.cy
+            # 設計符号・サイズは、長丸の上に書かれることもある。サイズのすぐ下に、もっと近い別の長丸があれば、
+            # そちらの継手の文字なので使わない(2026-12-26、26-14 の S5B-01 の 5SB150W-S2。梁の下に付く柱の継手
+            # ESPJ1 の ESP1・□-150x150x9 が、梁の継手 BJ150W のものとみなされていた)
+            if any(0 < sz.cy - y2 < drop and sz.left <= x2 <= sz.right for x2, y2, _t2 in candidates_raw):
+                continue
             if 0 < drop <= SECTION_JOINT_SIZE_DROP and sz.left <= mx <= sz.right and any(
                     sz.cy < rec.cy < my and my - rec.cy > drop * 0.15 and rec.cy - sz.cy > drop * 0.15
                     and rec.left <= mx <= rec.right and abs(rec.cx - mx) <= (rec.right - rec.left) / 2
