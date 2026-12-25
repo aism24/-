@@ -5674,6 +5674,47 @@ def determine_length(body, vals, chains=None):
     return best[1]
 
 
+DIM_MID_TOL = 5.0        # 寸法の数字が範囲の真ん中にあるとみなす差
+MISPLACED_COVER = 0.8    # 代わりの長さの範囲に入る外形線の、もとの長さに対する割合の下限
+
+
+def _misplaced_dim(tdf: tb.TdfData, body, got):
+    """長さの数字が別の範囲の寸法で、たまたま端どうしの差と同じだったときの正しい長さ。
+
+    縦の寸法の数字は、測る範囲の真ん中の高さに書かれる。got の数字がどれも別の範囲の寸法で
+    (数字の位置から値の半分だけ上と下の両方に水平線がある。数字をずらして書いただけの
+    ものは線が無いので当たらない)、真ん中に数字のある別の端の組があれば、そちらを使う(2026-12-25、26-14 の
+    N5P-18。下の寸法の補助線の端から上端の板までが、たまたま階高と同じ 5500 で、本当の長さ
+    5150 より先に使っていた)。該当しなければ None。"""
+    labels = []
+    for t in tdf.texts:
+        if t.rot != 0:
+            s = _norm(tdf.resolve_text(t)).replace(",", "")
+            if _NUMERIC.match(s):
+                labels.append((float(s), t.cy))
+
+    def mid(l, h):
+        return any(abs(v - (h - l)) < 0.6 and abs(y - (l + h) / 2) <= DIM_MID_TOL for v, y in labels)
+
+    def cover(l, h):
+        return sum(max(0.0, min(hi, h) - max(lo, l)) for lo, hi in body["segs"])
+
+    def line_at(y):
+        return bool(_hlines(tdf, y - 1.0, y + 1.0))
+
+    own = [(v, y) for v, y in labels if abs(v - got[0]) < 0.6]
+    if mid(got[1], got[2]) or not own or not all(line_at(y - v / 2) and line_at(y + v / 2) for v, y in own):
+        return None
+    need = cover(got[1], got[2]) * MISPLACED_COVER
+    ends = body["ends"]
+    found = [(cover(l, h), h - l, l, h) for i, l in enumerate(ends) for h in ends[i + 1:]
+             if h - l >= MIN_BODY and cover(l, h) >= need and mid(l, h)]
+    if not found:
+        return None
+    _, length, l, h = max(found)
+    return round(length, 1), l, h
+
+
 EXTEND_COVER_SHARE = 0.8  # 延ばす区間に外形線がこの割合以上あること
 EXTEND_MISWRITE_MM = 5.0  # 書き違えた全長の寸法とみなす差の上限
 
@@ -6194,6 +6235,7 @@ def extract_column(tdf: tb.TdfData, filename: str | None = None, names_only: boo
         # 長さは外形線の一番長い立面図で求める。継手の長丸は立面図の片方にだけ
         # 描かれることがある(N1P-1のPJ200W)ので、同じ長さになる立面図から順に探す
         gots = [(b, determine_length(b, vals, chains) or determine_length_by_chain(tdf, b, chains, size)) for b in bodies]
+        gots = [(b, got and (_misplaced_dim(tdf, b, got) or got)) for b, got in gots]
         if h_in_drawing and tf is not None:
             # 図の中のH形の文字からサイズを取った柱は、上下の端のどちらかがH形の端の面の
             # 線のときだけ長さを使う。外形線が寸法の引き出し線や継手の先の部材まで一続きに
