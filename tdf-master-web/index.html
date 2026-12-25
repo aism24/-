@@ -2227,6 +2227,9 @@ SHORT_PRODUCT_THRESHOLD = 2000.0
 JOINT_ANGLE_TOL_DEG = 1.0
 
 
+SHARED_JOINT_GAP = 1000.0  # 1つの継手の記号を左右の梁で共用するとみなす、端どうしの距離の上限
+
+
 def _angle_diff(a: float, b: float) -> float:
     """向き(0〜180°)どうしの差。"""
     d = abs(a - b) % 180.0
@@ -2796,6 +2799,7 @@ def assign_joints_batch(tdf: tb.TdfData, rows: list, tier_info: dict, lengths: d
 
     # (候補位置, テキスト, 側) ごとに、最も近いグループ(と距離)を記録する
     claims: dict[tuple, tuple] = {}
+    group_ends: dict[tuple, tuple] = {}  # グループ → 梁の線から求めた両端の位置
     for key, members in groups.items():
         member_lengths = [lengths[id(r)] for r in members if lengths.get(id(r)) is not None]
         if not member_lengths:
@@ -2868,6 +2872,8 @@ def assign_joints_batch(tdf: tb.TdfData, rows: list, tier_info: dict, lengths: d
             bolt_ok = {"left": True, "right": True}
             r_depth = (member_depths or {}).get(id(r))
             r_ends = (member_ends or {}).get(id(r))
+            if r_ends is not None:
+                group_ends.setdefault(key, r_ends)
             if r_depth and r_ends is not None:
                 (lx, ly), (rx, ry) = r_ends
                 span = math.hypot(rx - lx, ry - ly)
@@ -2947,6 +2953,7 @@ def assign_joints_batch(tdf: tb.TdfData, rows: list, tier_info: dict, lengths: d
         lst.sort(key=lambda c: c[0])
 
     group_result: dict[tuple, list] = {}
+    chosen: dict[tuple, tuple] = {}  # (グループ, 側) → 採用した (距離, 継手名, 長丸の位置)
     for key in {k for (k, _s) in per_group_side}:
         left_list = per_group_side.get((key, "left"), [])
         right_list = per_group_side.get((key, "right"), [])
@@ -2958,6 +2965,27 @@ def assign_joints_batch(tdf: tb.TdfData, rows: list, tier_info: dict, lengths: d
             else:
                 left = next((c for c in left_list if c[2] != right[2]), None)
         group_result[key] = [left[1] if left else None, right[1] if right else None]
+        for side, c in (("left", left), ("right", right)):
+            if c is not None:
+                chosen[(key, side)] = c
+
+    # 隣の製品の端の継手を、反対側の端の継手として拾わない(2026-12-26、26-14 の NM3B-08。
+    # 3HB150WK-N1 の右端には継手の記号が無く、約2,400離れた隣の N2 の左継手を拾っていた)。
+    # 同じ長丸を2つの製品が使い、その2つの端どうしが離れているときは、近いほうだけのものとする。
+    # 端どうしが近いとき(1つの記号を左右の梁で共用して書く図面)は両方で使う。
+    for (ka, side_a), ca in chosen.items():
+        kb_side = "right" if side_a == "left" else "left"
+        for (kb, side_b), cb in chosen.items():
+            if side_b != kb_side or kb == ka or ca[2] != cb[2] or ca[0] <= cb[0]:
+                continue
+            # 同じ1本の部材を2つの製品が拾っているときは、隣の製品とは言えないので判定しない
+            if (ka not in group_ends or kb not in group_ends
+                    or group_ends[ka] == group_ends[kb]):
+                continue
+            pa = group_ends[ka][0 if side_a == "left" else 1]
+            pb = group_ends[kb][0 if side_b == "left" else 1]
+            if math.hypot(pa[0] - pb[0], pa[1] - pb[1]) > SHARED_JOINT_GAP:
+                group_result[ka][0 if side_a == "left" else 1] = None
 
     row_result = {}
     for key, members in groups.items():
