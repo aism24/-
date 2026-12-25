@@ -129,6 +129,11 @@ def find_product_rows(tdf: tb.TdfData) -> list[ProductRow]:
         before = [r for r in same_row[:-1] if len(tdf.resolve_text(r).strip()) > 1]
         if len(before) >= 2 and len(before) < len(same_row) - 1:
             code_rec, mark_rec = before[-1], before[-2]
+        elif all(len(tdf.resolve_text(r).strip()) == 1 for r in (code_rec, mark_rec)):
+            # 1文字の書き込み(材質の印「N」「B」)だけが残るのは、製品マークの欄が空の表(2026-12-26、
+            # 26-14 の NRB-02A。「RSB1500AP | N B | BH-… | 1台」で、製品「N」・設計符号「B」になっていた)。
+            # 製品マークが分からないので行にしない。
+            continue
         size_text = tdf.resolve_text(size_rec)
         if not _looks_like_size(size_text):
             continue
@@ -689,6 +694,33 @@ def determine_length(tdf: tb.TdfData, x_min: float, x_max: float, y_ref: float,
                     scored.remove(cand)
                     scored.insert(0, cand)
                     break
+
+    # 長さが min_value 以下の短い梁は候補に入らず、梁の両側の控えまで含めた寸法(芯から芯)が選ばれる。
+    # 一直線に端がつながる3本の寸法線(3つとも寸法の文字がある)の合計が選んだ値で、真ん中の値
+    # (min_value 以下)に一致する直線が4本以上、かつ選んだ値の2倍以上あるときは、真ん中の値が梁の長さ
+    # なので差し替える(2026-12-26、26-14 の NMRB-04 の RHB250W-N1。寸法は「149.9 | 252 | 136.1」で
+    # 合計 538。538 の直線は3本、梁の 252 は10本)。文字は手で動かされて高さが数mmずれることがあるので、
+    # 文字の並びではなく寸法線の端で見る。
+    def _axis_ends(ln):
+        ca, sa = math.cos(math.radians(main_axis_deg)), math.sin(math.radians(main_axis_deg))
+        a, b = ln.x1 * ca + ln.y1 * sa, ln.x2 * ca + ln.y2 * sa
+        off1, off2 = -ln.x1 * sa + ln.y1 * ca, -ln.x2 * sa + ln.y2 * ca
+        return (min(a, b), max(a, b), off1) if abs(off1 - off2) <= 1.0 else None
+
+    def _middle_of_three(mid, total):
+        sides = [e for v in occurrence for e in map(_axis_ends, lines_of_length(v)) if e is not None]
+        for m in filter(None, map(_axis_ends, lines_of_length(mid))):
+            left = [e[0] for e in sides if abs(e[1] - m[0]) <= 0.5 and abs(e[2] - m[2]) <= 0.5]
+            right = [e[1] for e in sides if abs(e[0] - m[1]) <= 0.5 and abs(e[2] - m[2]) <= 0.5]
+            if any(abs(r - l - total) < 0.5 for l in left for r in right):
+                return True
+        return False
+
+    for mid in sorted((round(v, 2) for v in occurrence if v <= min_value), reverse=True):
+        a, primary_cnt = count_matching_lines(mid)
+        if a >= 4 and a >= 2 * scored[0][1] and _middle_of_three(mid, scored[0][0]):
+            scored.insert(0, (mid, a, 0, primary_cnt))
+            break
 
     best = scored[0]
     debug = {"main_axis_deg": main_axis_deg, "candidates": scored,
