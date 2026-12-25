@@ -20,7 +20,9 @@
 tdf-master-web/
   index.html   … フロントエンドのHTML(画面構造 + 埋め込みPythonソース)
   style.css    … スタイル
-  app.js       … 画面ロジック + Pyodide制御 + Excel出力(SheetJS) + GAS APIとの通信処理
+  extractor.js … 抽出(Pyodide)を、画面の裏の処理 py-worker.js 2〜3本で同時に動かす。使えないときは画面の処理で1枚ずつ
+  py-worker.js … 図面1枚の抽出(Web Worker)。Python は index.html の埋め込みを受け取って使う
+  app.js       … 画面ロジック + Excel出力(SheetJS) + GAS APIとの通信処理
                  (fetchでGET/POST)
   gas/Code.gs  … GAS側に貼り付けるバックエンドコード(記録・重量表/工事番号一覧・
                  利用ログのJSON API)
@@ -145,6 +147,7 @@ tdf-master-web/
   する方式を採用。ユーザーが選んだ.tdfファイルはブラウザ内で`Uint8Array`として読み込み、
   Pyodideの仮想ファイルシステムに書き込んでから、埋め込み済みのPythonコードの
   `extract_file(path)`を呼び出す(梁モードは tdf_app、柱モードは tdf_column)。
+  2026-12-25から、画面の裏の処理(Web Worker)2〜3本で同時に動かす(`extractor.js`・`py-worker.js`)。
 - この方式により、`tdf-master-extract`の検証済みPythonコードを**1行も変更せずに**ブラウザで
   動かせる(移植によるバグ混入のリスクがない)。
 

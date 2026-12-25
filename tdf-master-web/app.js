@@ -1,7 +1,7 @@
 // デプロイ済みGAS WebアプリのURL(/exec で終わるURL)。デプロイ後にここへ差し替えてください。
 const GAS_API_URL = "https://script.google.com/macros/s/AKfycbxyGKGdIUONX9-kvs-mTayA3UXp6Rztc9VjP4jloTMRDctTQqrWeIC5CWQDSz4rfXs/exec";
 
-let pyodide = null;
+let extractor = null;   // 図面の抽出(extractor.js)。準備ができるまで null
 let weightMap = {};
 let kojiNo = '';
 let selectedFactory = null;
@@ -269,7 +269,7 @@ async function startAppInner(mode) {
     if (mergeMode) { mergeMode = false; document.getElementById('merge-area').classList.remove('open'); }
     if (!checkMode) openCheck();
     else loadCheckRoot(); // サーバー・工事を選び直したときは、そのフォルダを表示し直す(結果のリンクは照合したときのサーバーで付ける)
-    if (!pyodide) await initPyodide();
+    if (!extractor) await initExtractor();
     return;
   }
   if (mode === 'merge') {
@@ -281,8 +281,8 @@ async function startAppInner(mode) {
   if (extractedResults.length > 0) renderTable(extractedResults);
   if (mergeMode) closeMerge();
   else showExtractView();
-  // Pyodideは起動画面で先読みしている(preparePyodide)。ここではその完了を待つ(結合モードでは使わない)。
-  if (!pyodide) await initPyodide();
+  // 抽出の準備は起動画面で先に始めている(prepareExtractor)。ここではその完了を待つ(結合モードでは使わない)。
+  if (!extractor) await initExtractor();
 }
 
 // 「入力データの取り込み」を選んだとき、ヘッダーに取り込んだファイル名と追記する位置を出す
@@ -582,38 +582,22 @@ function moveManualButtonToHeader() {
   });
 }
 
-// Pyodideの読み込み(1回だけ)。起動画面を出した時点で裏で始め(先読み)、
-// モードを押したときは initPyodide がその完了を待つ。失敗したら次に呼ばれたとき読み直す。
-let pyodidePromise = null;
-let pyodideLoaded = false;
-function preparePyodide() {
-  if (!pyodidePromise) {
-    pyodidePromise = (async () => {
-      const py = await loadPyodide();
-      py.FS.mkdir('/scripts');
-      const files = {
-        '/scripts/tdf_binary.py': 'py-tdf-binary',
-        '/scripts/tdf_master_extractor.py': 'py-tdf-master-extractor',
-        '/scripts/tdf_master_extractor_multi.py': 'py-tdf-master-extractor-multi',
-        '/scripts/tdf_app.py': 'py-tdf-app',
-        '/scripts/tdf_column.py': 'py-tdf-column',
-      };
-      for (const [path, elId] of Object.entries(files)) {
-        py.FS.writeFile(path, document.getElementById(elId).textContent);
-      }
-      await py.runPythonAsync("import sys\nsys.path.insert(0, '/scripts')\nimport tdf_app\nimport tdf_column");
-      pyodideLoaded = true;
-      return py;
-    })().catch(e => { pyodidePromise = null; throw e; });
-  }
-  return pyodidePromise;
+// 抽出の準備(extractor.js。1回だけ)。起動画面を出した時点で裏で始め(先読み)、
+// モードを押したときは initExtractor がその完了を待つ。失敗したら次に呼ばれたとき準備し直す。
+let extractorPromise = null;
+let extractorLoaded = false;
+function prepareExtractor() {
+  extractorPromise ??= createExtractor()
+    .then(ex => { extractorLoaded = true; return ex; })
+    .catch(e => { extractorPromise = null; throw e; });
+  return extractorPromise;
 }
 
-async function initPyodide() {
+async function initExtractor() {
   // 先読みが終わっていれば「準備中」は出さない
-  if (!pyodideLoaded) showStatus('準備中', '初回は30秒ほどかかる場合があります');
+  if (!extractorLoaded) showStatus('準備中', '初回は30秒ほどかかる場合があります');
   try {
-    pyodide = await preparePyodide();
+    extractor = await prepareExtractor();
 
     hideStatus();
     showToast('準備完了 — ' + (currentMode === 'check' ? 'チェックするExcel' : 'TDFファイルまたはフォルダ') + 'を選択してください', 'success');
@@ -754,7 +738,7 @@ async function rememberExtractPick(handle) {
 async function pickTdfFiles() {
   if (busy) { showToast('処理中です。終わってからもう一度押してください', 'error'); return; }
   if (!extractRoot || !window.showOpenFilePicker) { document.getElementById('file-input').click(); return; }
-  if (!pyodide) { showToast('準備中です。しばらくお待ちください', 'error'); return; }
+  if (!extractor) { showToast('準備中です。しばらくお待ちください', 'error'); return; }
   if (!(await ensureExtractRoot())) return;
   let handles;
   try {
@@ -796,7 +780,7 @@ function fileLabel(names) {
 // groups: [{ label, pick, entries:[{ file | handle, rel, dir }] }]。groups 1つが取り込みの単位1つになる
 //   dir: TDFのあるフォルダの絶対パス(サーバーの①進行中工事の中のとき。分からなければ null)
 async function processFilesInner(groups) {
-  if (!pyodide) { showToast('準備中です。しばらくお待ちください', 'error'); return; }
+  if (!extractor) { showToast('準備中です。しばらくお待ちください', 'error'); return; }
   const total = groups.reduce((s, g) => s + g.entries.length, 0);
   if (total === 0) { showToast('TDFファイルがありません', 'error'); return; }
 
@@ -808,6 +792,12 @@ async function processFilesInner(groups) {
   extractBatches.forEach(b => b.files.forEach(n => { if (!before.has(n)) before.set(n, b.label); }));
   const sameName = new Map(); // 前の取り込みの名前 → 同じ名前だった今回のファイル
   let done = 0;
+  const column = resultsMode === 'column'; // 柱モードは柱・間柱用の別のPython(tdf_column.py)で抽出する
+  const take = readAhead(groups.flatMap(g => g.entries), async ent => {
+    const file = ent.file || await ent.handle.getFile();
+    // 図番はファイル名の先頭と一致する図面の文字を優先するので、元のファイル名も渡す
+    return extractor.run(column, file.name, new Uint8Array(await file.arrayBuffer()));
+  });
 
   for (const g of groups) {
     const baseRows = [];
@@ -823,16 +813,7 @@ async function processFilesInner(groups) {
         sameName.get(k).push(ent.rel);
       }
       try {
-        const file = ent.file || await ent.handle.getFile();
-        const uint8 = new Uint8Array(await file.arrayBuffer());
-        pyodide.FS.writeFile('/input.tdf', uint8);
-        // 柱モードは柱・間柱用の別のPython(tdf_column.py)で抽出する
-        const pyModule = resultsMode === 'column' ? 'tdf_column' : 'tdf_app';
-        // 図番はファイル名の先頭と一致する図面の文字を優先するので、元のファイル名も渡す
-        pyodide.globals.set('tdf_filename', name);
-        const pyResult = await pyodide.runPythonAsync(`${pyModule}.extract_file('/input.tdf', tdf_filename)`);
-        const rows = pyResult.toJs({ dict_converter: Object.fromEntries });
-        pyResult.destroy();
+        const rows = await take(done - 1);
         if (rows.length === 0) {
           noTableFiles.push(ent.rel);
         } else {
@@ -964,7 +945,7 @@ const LATEST_SKIP_DIR = /旧|発行歴/;
 
 async function pickTdfFolder() {
   if (busy) { showToast('処理中です。終わってからもう一度押してください', 'error'); return; }
-  if (!pyodide) { showToast('準備中です。しばらくお待ちください', 'error'); return; }
+  if (!extractor) { showToast('準備中です。しばらくお待ちください', 'error'); return; }
   if (!window.showDirectoryPicker) {
     showErrorDialog('このブラウザではフォルダを選べません', ['Microsoft Edge または Google Chrome で開いてください(TDFファイルを選ぶ方法は使えます)']);
     return;
@@ -1931,7 +1912,7 @@ document.getElementById('file-input').addEventListener('change', e => {
 ['dragenter', 'dragover'].forEach(ev => {
   document.body.addEventListener(ev, e => {
     e.preventDefault();
-    if ((pyodide || mergeMode || checkMode) && !errorDialogOpen()) document.getElementById('drop-overlay').classList.add('active');
+    if ((extractor || mergeMode || checkMode) && !errorDialogOpen()) document.getElementById('drop-overlay').classList.add('active');
   });
 });
 ['dragleave', 'drop'].forEach(ev => {
@@ -1950,7 +1931,7 @@ document.body.addEventListener('drop', e => {
     if (e.dataTransfer.files.length) processMergeFiles(e.dataTransfer.files);
     return;
   }
-  if (!pyodide || !e.dataTransfer.files.length) return;
+  if (!extractor || !e.dataTransfer.files.length) return;
   // サーバーを選んでいれば、落としたTDFが①進行中工事の中か調べて場所を控える(2026-12-10)。
   // getAsFileSystemHandle はドロップの処理の中ですぐ呼ぶ(後からは読めない)
   if (!extractRoot) { processFiles(e.dataTransfer.files); return; }
@@ -1972,7 +1953,7 @@ document.body.addEventListener('drop', e => {
 (async () => {
   const showStart = () => document.getElementById('beam-modal').classList.remove('hidden');
   // 抽出用のPython(Pyodide)も裏で読み込み始める。失敗してもモードを押したときに読み直す
-  const prepare = () => { preparePyodide().catch(() => {}); };
+  const prepare = () => { prepareExtractor().catch(() => {}); };
   const cached = readMasterCache();
   if (cached) {
     applyWeights(cached.weight);
