@@ -4595,8 +4595,11 @@ def find_rows(tdf: tb.TdfData) -> list[dict]:
         two = [(dai, left) for dai, left in rest if len(left) == 2]
         for dai, left in two:
             a, b = (_norm(tdf.resolve_text(r)) for r in left)
-            rows.append({"mark": a, "code": b, "size": None, "zushi": True,
-                         "count": _norm(tdf.resolve_text(dai)), "pos": (left[0].left, dai.cx, dai.top)})
+            # 2つ目がサイズの文字(寸法が x で並ぶもの。設計符号の「C2V」等は除く)なら、無いのは設計符号の欄(製品マーク | サイズ | 本数)。設計符号は空にする
+            # (2026-12-25、26-12 の 2AP-05・06「2[125-1 | [-125x65x6x8 | 1台」。サイズが設計符号に入っていた)
+            is_size = _is_size(b) and re.search(r"\d\s*[xX×]\s*\d", b) is not None
+            rows.append({"mark": a, "code": None if is_size else b, "size": b if is_size else None,
+                         "zushi": not is_size, "count": _norm(tdf.resolve_text(dai)), "pos": (left[0].left, dai.cx, dai.top)})
         rest = [x for x in rest if x not in two]
     rows = rows + _zushi_followers(tdf, rows, rest)
     rows = rows + _shared_rows(tdf, rows)
