@@ -256,7 +256,7 @@ async function extract(buffer, name) {
 // 図番と製品名は、共通の抽出(py/ = tdf-core/ の写し)で読む。動かせないときは null を返し、画面の「確認が必要なこと」で知らせる
 const PYODIDE_URL = 'https://cdn.jsdelivr.net/pyodide/v0.26.4/full/';
 const PY_FILES = ['tdf_binary.py', 'tdf_master_extractor.py', 'tdf_master_extractor_multi.py', 'tdf_column.py'];
-const PY_VER = 'ddc592d9d2';   // tdf-core の中身から決まる版。sync.js が書く
+const PY_VER = 'd12de04f75';   // tdf-core の中身から決まる版。sync.js が書く
 const coreJobs = new Map();
 let corePromise = null, coreFailed = false, nextCore = 0;
 function loadCore() {
