@@ -2990,6 +2990,124 @@ def _beam_depth(size):
     return float(m.group(1)) if m else None
 
 
+def _healed_lines(near, tf, depth):
+    """梁に重なる板の縁で切れて描かれたフランジの線を、つないだ1本の線にして返す。
+
+    26-12 の 3EB-03・05・06、4EB-01 ほか: 梁の上にEVファスナーの板(PL-16)が載り、フランジの線が
+    板の縁で切れている(2405 が 1435・350・620)。板の縁の線も途中で細かく分かれていたり、斜めだったり
+    して、切れ目を一続きとみなせず、梁の一部を全長にしていた(2026-12-25 ユーザー確認)。
+    同じ直線の上で隙間なく接する2本のうち、接する点を通る別の向きの線(つながる線は合わせて1本とみなす)が
+    フランジの線の両側へ伸び、梁せいより長いものだけをつなぐ。縁がそこで止まるもの(梁の端の切断線)は
+    つながない。フランジは板厚(tf)だけ離れた2本の線なので、2本とも同じようにつながったものだけを使う
+    (片方だけつながるのは、梁の端に付く板の線など。26-12 の 2B-83)。near は _flange_member の (向き, 線) のリスト。"""
+    if depth is None:
+        return []
+    groups: dict[float, list] = {}
+    for t, ln in near:
+        if ln.length >= 5:
+            groups.setdefault(round(t % math.pi, 4), []).append(ln)
+    ends, vert, slant = {}, {}, []  # 端点→線、X座標→縦の線、斜めの線。初めて使うときに作る
+
+    def index_lines():
+        for _t, ln in near:
+            for q in ((ln.x1, ln.y1), (ln.x2, ln.y2)):
+                ends.setdefault((round(q[0]), round(q[1])), []).append(ln)
+            if abs(ln.x1 - ln.x2) <= 0.6:
+                vert.setdefault(round((ln.x1 + ln.x2) / 2), []).append(ln)
+            elif abs(ln.y1 - ln.y2) > 0.6:
+                slant.append(ln)
+
+    def edge_through(px, py, ux, uy):
+        if not ends:
+            index_lines()
+        # 点(px,py)を通り、(ux,uy)の向きの線をまたいで梁せいより長く続く線があるか
+        near_v = [ln for k in (-1, 0, 1) for ln in vert.get(round(px) + k, ())]
+        for ln in near_v + slant:
+            if not (min(ln.x1, ln.x2) - 0.6 <= px <= max(ln.x1, ln.x2) + 0.6
+                    and min(ln.y1, ln.y2) - 0.6 <= py <= max(ln.y1, ln.y2) + 0.6) or ln.length < 5:
+                continue
+            vx, vy = (ln.x2 - ln.x1) / ln.length, (ln.y2 - ln.y1) / ln.length
+            if (abs(ux * vy - uy * vx) < 0.17  # 梁とほぼ同じ向き(10度未満)
+                    or abs((px - ln.x1) * vy - (py - ln.y1) * vx) > 0.6):
+                continue
+            tips = []
+            for q, sg in (((ln.x1, ln.y1), -1), ((ln.x2, ln.y2), 1)):
+                moved = True
+                while moved:  # 同じ直線の上でつながる線をたどる
+                    moved = False
+                    for gx in (-1, 0, 1):
+                        for gy in (-1, 0, 1):
+                            for o in ends.get((round(q[0]) + gx, round(q[1]) + gy), ()):
+                                for r, f in (((o.x1, o.y1), (o.x2, o.y2)), ((o.x2, o.y2), (o.x1, o.y1))):
+                                    if (math.hypot(r[0] - q[0], r[1] - q[1]) <= 0.6
+                                            and ((f[0] - q[0]) * vx + (f[1] - q[1]) * vy) * sg > 1.0
+                                            and abs((f[0] - ln.x1) * vy - (f[1] - ln.y1) * vx) <= 0.6):
+                                        q, moved = f, True
+                tips.append(-(q[0] - px) * uy + (q[1] - py) * ux)
+            if min(tips) < -0.6 and max(tips) > 0.6 and max(tips) - min(tips) > depth + 1.2:
+                return True
+        return False
+
+    out = []
+    for t, lns in groups.items():
+        if len(lns) < 4:  # 2本の線がそれぞれ2つに切れているものが要る
+            continue
+        ux, uy = math.cos(t), math.sin(t)
+        rows: dict[int, list] = {}
+        for ln in lns:
+            p = sorted((ln.x1 * ux + ln.y1 * uy, ln.x2 * ux + ln.y2 * uy))
+            off = -ln.x1 * uy + ln.y1 * ux
+            rows.setdefault(round(off * 2), []).append((p[0], p[1], off))
+        # 接する位置(切れ目)を線の高さごとに集める。もう1本のフランジの線にも近く(板厚以内)に
+        # 切れ目があるものだけ、縁の線を探す
+        cuts: dict[int, list] = {}
+        for k, ivs in rows.items():
+            if len(ivs) >= 2:
+                begins = {round(iv[0]) for iv in ivs}
+                cut = sorted({iv[1] for iv in ivs if any(round(iv[1]) + d in begins for d in (-1, 0, 1))})
+                if cut:
+                    cuts[k] = cut
+
+        def partner_cut(o, pos):
+            for c in (o - tf, o + tf):
+                for k in range(round(c * 2) - 2, round(c * 2) + 3):
+                    v = cuts.get(k)
+                    if v:
+                        i = bisect.bisect_left(v, pos - tf - 0.6)
+                        if i < len(v) and v[i] <= pos + tf + 0.6:
+                            return True
+            return False
+
+        for k_row, ivs in rows.items():
+            if k_row not in cuts:
+                continue
+            ivs = sorted({(round(a, 1), round(b, 1)): (a, b, o) for a, b, o in ivs}.values())
+            starts: dict[int, list] = {}
+            for iv in ivs:
+                starts.setdefault(round(iv[0]), []).append(iv)
+            used = set()
+            for iv in ivs:
+                if iv in used:
+                    continue
+                a, b, o = iv
+                joined = False
+                while True:
+                    nx = [n for k in (-1, 0, 1) for n in starts.get(round(b) + k, ())
+                          if abs(n[0] - b) <= 0.6 and n[1] > b + 0.6]
+                    if not nx or not partner_cut(o, b) or not edge_through(b * ux - o * uy, b * uy + o * ux, ux, uy):
+                        break
+                    n = max(nx, key=lambda v: v[1])
+                    used.add(n)
+                    b, joined = n[1], True
+                if joined and b - a >= 100:
+                    out.append((t, o, a, b))
+    return [(t, tb.LineRecord(0, 0, a * math.cos(t) - o * math.sin(t), a * math.sin(t) + o * math.cos(t),
+                              b * math.cos(t) - o * math.sin(t), b * math.sin(t) + o * math.cos(t)))
+            for t, o, a, b in out
+            if any(t2 == t and abs(abs(o2 - o) - tf) < 0.6 and abs(a2 - a) <= tf + 0.6 and abs(b2 - b) <= tf + 0.6
+                   for t2, o2, a2, b2 in out)]
+
+
 def _flange_member(tdf, x_min, x_max, y_ref, y_max, tf, depth=None, with_others=False, angle_leg=False):
     """梁本体の端から端を、フランジの形から求める。
 
@@ -3037,6 +3155,7 @@ def _flange_member(tdf, x_min, x_max, y_ref, y_max, tf, depth=None, with_others=
         near.append((math.atan2(ln.y2 - ln.y1, ln.x2 - ln.x1) % math.pi, ln))
     segs = [(t, ln) for t, ln in near if ln.length >= 20]
     long_segs = [(t, ln) for t, ln in segs if ln.length >= 100]
+    long_segs += _healed_lines(near, tf, depth)
 
     def end_point(ln, p, ux, uy):
         # 軸方向の位置がpの側の端点
