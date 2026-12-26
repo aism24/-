@@ -1853,4 +1853,4 @@ def extract_file(path: str, filename: str | None = None) -> list[dict]:
     filename は元のファイル名(ブラウザでは /input.tdf に書き込むため別に渡す)。
     省略時は path のファイル名を使う。"""
     tdf = tb.load(path)
-    return _extract_small_beam(tdf, filename or path)
+    return tb.add_mark_doubts(tdf, _extract_small_beam(tdf, filename or path))

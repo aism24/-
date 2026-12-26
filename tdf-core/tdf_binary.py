@@ -376,3 +376,54 @@ def is_dai_cell(text: str | None) -> bool:
     # 先頭に空白付きで書かれていて、行ごと抜けていた)
     normalized = unicodedata.normalize("NFKC", text).strip()
     return bool(DAI_PATTERN.match(normalized))
+
+
+def _one_char_apart(a: str, b: str) -> bool:
+    """1文字の違い(1文字多い・少ない・別の文字)だけか。"""
+    if len(a) == len(b):
+        return sum(x != y for x, y in zip(a, b)) == 1
+    if len(a) < len(b):
+        a, b = b, a
+    return len(a) == len(b) + 1 and any(a[:i] + a[i + 1:] == b for i in range(len(a)))
+
+
+def mark_doubts(tdf: TdfData, marks: list[str], drawing_number: str | None) -> dict[str, str]:
+    """製品表の製品マークのうち、同じ図面の別の所(キープラン・断面図など)では違う書き方になっている
+    ものを {製品マーク: 別の書き方} で返す(図面の書き間違いの可能性。マークは書き換えない)。
+
+    製品表が「…-3BB29-61」、キープランと断面図が「…-3B29-61」の図面があった(2026-12-26)。
+    次のすべてに当てはまるものだけ。となりの番号の製品(-61 と -62)を間違いとしないため、
+    最後の「-」の後ろの番号は同じものに限る。
+      ・製品マークが製品表の1か所にしか書かれていない(ほかにも同じ書き方があれば疑わない)
+      ・1文字だけ違う文字があり、それはこの図面のほかの製品のマークでも、図番でもない"""
+    def norm(s):
+        return unicodedata.normalize("NFKC", s or "").replace(" ", "")
+
+    own = {norm(m) for m in marks} - {""}
+    count: dict[str, int] = {}
+    for rec in tdf.texts:
+        s = norm(tdf.resolve_text(rec))
+        count[s] = count.get(s, 0) + 1
+    by_tail: dict[str, list[str]] = {}
+    for s in count:
+        if "-" in s and s not in own and s != norm(drawing_number):
+            by_tail.setdefault(s.rsplit("-", 1)[1], []).append(s)
+    out: dict[str, str] = {}
+    for m in marks:
+        n = norm(m)
+        if "-" not in n or count.get(n, 0) > 1:
+            continue
+        found = [s for s in by_tail.get(n.rsplit("-", 1)[1], []) if _one_char_apart(n, s)]
+        if found:
+            out[m] = max(found, key=lambda s: (count[s], s))
+    return out
+
+
+def add_mark_doubts(tdf: TdfData, rows: list[dict]) -> list[dict]:
+    """mark_doubts に当たった行にだけ「マークの確認」(別の書き方)を付ける。"""
+    if rows:
+        doubts = mark_doubts(tdf, [r["製品マーク"] or "" for r in rows], rows[0]["図番"])
+        for r in rows:
+            if r["製品マーク"] in doubts:
+                r["マークの確認"] = doubts[r["製品マーク"]]
+    return rows
