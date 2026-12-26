@@ -213,7 +213,7 @@
   function state(p) { const v = p.key in marks ? marks[p.key][0] : p.excel; return v === '未' ? '' : v; }
   const whoOf = (p) => (p.key in marks && state(p) ? marks[p.key][1] : '');
   const savedAt = (p) => (p.key in marks && state(p) ? (marks[p.key][2] || '').slice(5, 16) : '');
-  // 一覧にも件数にも出さない未塗装の製品。ほかの工場で塗るもの(2026-12-24 ユーザー指示)と、塗装の無いメッキ(2026-12-26 ユーザー指示。印がちょうど同じものだけで、「メ※」などは出す)
+  // 一覧にも件数にも出さない未塗装の製品。ほかの工場で塗るもの(2026-12-24 ユーザー指示)と、塗装の無いメッキ(2026-12-26 ユーザー指示。見るのは塗装の列だけ。備考の「メ※」などは部分メッキなどで、本体の塗装が要るので出す)
   const plated = (p) => (window.PAINT_HIDE_KINDS || []).includes((p.kind || '').trim());
   const away = (p) => !state(p) && ((window.PAINT_HIDE_PLANTS || []).includes(p.plant) || plated(p));
   const group = (p) => { const s = state(p); return away(p) ? 'away' : !s ? 'todo' : s === '×' ? 'out' : 'done'; };
