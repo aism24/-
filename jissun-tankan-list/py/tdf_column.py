@@ -1290,6 +1290,16 @@ def _joint_near(caps, bolts, x1: float, x2: float, y_end: float, direction: int,
     return found[1] if found else None
 
 
+def _is_paired(cap, caps, x1: float, x2: float) -> bool:
+    """長丸が柱の外にあり、柱の反対側の対称の位置に同じ名前の長丸があるか。柱の左右の面に
+    付く板の継手で、柱の継手(1か所に1つ書かれる)ではない。"""
+    cx, cy = (cap[0] + cap[2]) / 2, (cap[1] + cap[3]) / 2
+    if x1 <= cx <= x2:
+        return False
+    return any(c[5] == cap[5] and abs((c[1] + c[3]) / 2 - cy) <= WIDTH_TOL
+               and abs((c[0] + c[2]) / 2 + cx - x1 - x2) <= cap[4] for c in caps if c is not cap)
+
+
 def _joint_near_found(caps, bolts, x1: float, x2: float, y_end: float, direction: int, is_other=None):
     """柱の端(direction=-1 下端、+1 上端)の近くにある継手の長丸。
     見つかったときは (端より内側の長丸か, 継手名) を返す。
@@ -1310,6 +1320,8 @@ def _joint_near_found(caps, bolts, x1: float, x2: float, y_end: float, direction
       継手なので、外側にあっても先にしない。内側の長丸と同じ扱いにして近い方を使う
       (2026-12-25、26-12 の間柱 2P-05。下端の296下・横775に、左へ出るブラケット CSb20W
       H-200x200x8x12 の継手 BJ20W、下端の107上・横386に間柱の継手 PJ25W)。
+      柱の左右に対で書かれた長丸(_is_paired)も同じ扱いにする(2026-12-26、26-16 の WA1-4CP-08。
+      下端の下に、左右の板の継手 zCP78 が2つと、柱の継手 zC700 がある)。
     """
     inward_ok = _bolts_on_member(bolts, x1, x2, y_end, direction)
     half = (x2 - x1) / 2
@@ -1323,7 +1335,7 @@ def _joint_near_found(caps, bolts, x1: float, x2: float, y_end: float, direction
         # (26-16 の EA1-4CP-03 の下継手 zC700A は下端の1219下・横27)
         reach_out = JOINT_FAR if dx <= half else JOINT_DY
         if -reach_out <= inward <= (exm.BOLT_REACH if inward_ok else 0.0) and dx <= JOINT_DX:
-            d = (inward > 0.0 or (is_other is not None and is_other(c)), math.hypot(dx, dy))  # 端の外側の長丸を先に
+            d = (inward > 0.0 or (is_other is not None and is_other(c)) or _is_paired(c, caps, x1, x2), math.hypot(dx, dy))  # 端の外側の長丸を先に
             if best is None or d < best[0]:
                 best = (d, c[5], (cx, cy))
     # 3つ目は (長丸の中心, 端からの距離)。上下の端で同じ長丸を選んだときに近い方へ付けるため
@@ -1446,14 +1458,20 @@ def _names_other_member(tdf: tb.TdfData, cap, own_codes) -> bool:
                for t in tdf.texts)
 
 
+def _plated_name(s: str) -> str:
+    """めっきの印の z を後ろにそろえた名前。継手は前(zP19)、部材の符号は後ろ(P19z)に付く。"""
+    return s[1:] + "z" if re.match(r"z[A-Z]", s) else s
+
+
 def _is_other_members_name(tdf: tb.TdfData, cap, caps, own_codes, own_sizes) -> bool:
     """長丸の継手名と同じ名前の別の部材が、図の中にサイズと並べて書かれているか(P441 と
     TH-441x199x6x9.5)。その部材の継手なので、柱の継手ではない(2026-12-26、26-16 の WB3-4C-04。
-    柱の上に立つ間柱 P441 の継手を、柱の上継手にしていた)。
+    柱の上に立つ間柱 P441 の継手を、柱の上継手にしていた)。めっきの印の z は前後どちらに付いても
+    同じ名前とする(26-16 の EA2-4CP-06 の継手 zP19 と、柱の上に立つ P19z)。
     製品の設計符号(own_codes)・サイズ(own_sizes)と同じものは、柱自身なので数えない。
     長丸の中の文字は継手の名前なので数えない(同じ継手がもう一方の立面図にも描かれる:
     26-14 の S3C-04 の CD122、26-12 の 1C-14 の JCc50-3)。"""
-    name = _norm(cap[5]) or ""
+    name = _plated_name(_norm(cap[5]) or "")
     if not name or any(code.endswith(name) for code in own_codes):
         return False
 
@@ -1464,7 +1482,7 @@ def _is_other_members_name(tdf: tb.TdfData, cap, caps, own_codes, own_sizes) -> 
     codes, sizes = [], []
     for t in tdf.texts:
         s = _norm(tdf.resolve_text(t)) or ""
-        if s == name:
+        if _plated_name(s) == name:
             if not in_cap(t):
                 codes.append(t)
         elif _is_size(s) and re.search(r"\d\s*[xX×]\s*\d", s) and s.replace(" ", "") not in own_sizes:
