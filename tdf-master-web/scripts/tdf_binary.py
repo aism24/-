@@ -135,6 +135,28 @@ _TEXT_MARKER_RE = re.compile(rb"\x00(?=[\x01-\x3f][\x02-\x7e]\x00)")
 _TEXT_MARKER_FLAG_RE = re.compile(rb"[\x01-\xff](?=[\x01-\x3f][\x02-\x7e]\x00)")
 
 
+def _anchor(data: bytes, rec_start: int) -> int:
+    """文字の基準の位置の種類(_set_box の説明の値)。読めないときは -1。
+
+    置き場所は2通りある。
+      1. 記録の11バイト前(その前の1バイトが 1〈ふつうの文字〉か 5〈寸法の文字〉)
+      2. 1の場所に番地が入っている記録(2026-12-26、26-16 EB3-1B-16)。番地 + 4 が、文字のすぐ後ろにある
+         20バイトの記録(14 00 00 80 / 00 00 54 00)の先頭で、その 8バイト目が 1 か 5、9バイト目が種類。
+         以前はこの記録を左下の基準とみなしていたので、文字が1行の高さぶん上にずれて、×印で消した行の
+         下の行まで消された行とみなし、製品マークを1つ落としていた"""
+    if rec_start < 12:
+        return -1
+    if data[rec_start - 12] in (1, 5):
+        a = data[rec_start - 11]
+    else:
+        a = -1
+    if rec_start >= 20 and data[rec_start - 20:rec_start - 12] == b"\x4c\x00\x00\x80\x08\x00\x00\x00":
+        p = struct.unpack_from("<I", data, rec_start - 12)[0] + 4
+        if data[p:p + 8] == b"\x14\x00\x00\x80\x00\x00\x54\x00" and data[p + 8:p + 9] in (b"\x01", b"\x05"):
+            return data[p + 9]
+    return a
+
+
 def _parse_texts(data: bytes, markers: list[int] | None = None) -> list[TextRecord]:
     records = []
     for idx in _find_all_text_markers(data) if markers is None else markers:
@@ -162,7 +184,7 @@ def _parse_texts(data: bytes, markers: list[int] | None = None) -> list[TextReco
                 except UnicodeDecodeError:
                     text = None
 
-        anchor = data[rec_start - 11] if rec_start >= 12 and data[rec_start - 12] in (1, 5) else -1
+        anchor = _anchor(data, rec_start)
         records.append(TextRecord(x, y, h, w, rot, id_field, text, anchor))
     return records
 
