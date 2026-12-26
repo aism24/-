@@ -278,7 +278,8 @@ def _healed_lines(near, tf, depth):
                    for t2, o2, a2, b2 in out)]
 
 
-def _flange_member(tdf, x_min, x_max, y_ref, y_max, tf, depth=None, with_others=False, angle_leg=False):
+def _flange_member(tdf, x_min, x_max, y_ref, y_max, tf, depth=None, with_others=False, angle_leg=False,
+                   short_line=False):
     """梁本体の端から端を、フランジの形から求める。
 
     フランジは「板厚tfだけ離れて向かい合う平行な2本の線」として描かれる
@@ -311,6 +312,9 @@ def _flange_member(tdf, x_min, x_max, y_ref, y_max, tf, depth=None, with_others=
     戻り値は (長さ, (左端, 右端), フランジの線の向き[度]) で、端は梁せいの中央の座標。
     見つからなければNone。with_others=True のときは (梁本体, [ほかの候補]) を返す
     (腰折れ梁の判定用。ほかの候補も同じ形)。
+
+    short_line=True のときは、2本の線の片方の端がそろい、もう片方の端だけ SHORT_LINE_MAX 以内で
+    ずれているフランジ(1本だけ短く描かれたもの)を、梁せいだけ離れた「もう1組」としてだけ認める。
     """
     if not tf:
         return None
@@ -418,6 +422,7 @@ def _flange_member(tdf, x_min, x_max, y_ref, y_max, tf, depth=None, with_others=
         return sorted(js)
 
     flanges = []  # (向き, 直交方向の位置lo, hi, 軸方向の始点, 終点)
+    short_flanges = []  # 1本だけ短く描かれたフランジ(short_line のときだけ集める)
     tips = {}  # フランジ → 両端の (軸方向の位置, 直交方向の位置)
     for i, (ta, a) in enumerate(long_segs):
         ux, uy = math.cos(ta), math.sin(ta)
@@ -433,6 +438,9 @@ def _flange_member(tdf, x_min, x_max, y_ref, y_max, tf, depth=None, with_others=
             pb = sorted((b.x1 * ux + b.y1 * uy, b.x2 * ux + b.y2 * uy))
             if ((abs(pa[0] - pb[0]) > tf + 0.6 and not bevel(a, b, pa[0], pb[0], ux, uy))
                     or (abs(pa[1] - pb[1]) > tf + 0.6 and not bevel(a, b, pa[1], pb[1], ux, uy))):
+                gaps = sorted((abs(pa[0] - pb[0]), abs(pa[1] - pb[1])))
+                if short_line and gaps[0] <= 0.6 and gaps[1] <= SHORT_LINE_MAX:
+                    short_flanges.append((ta, min(da, db), max(da, db), min(pa[0], pb[0]), max(pa[1], pb[1])))
                 continue
             flanges.append((ta, min(da, db), max(da, db), min(pa[0], pb[0]), max(pa[1], pb[1])))
             tips[flanges[-1]] = (min((pa[0], da), (pb[0], db)), max((pa[1], da), (pb[1], db)))
@@ -538,8 +546,9 @@ def _flange_member(tdf, x_min, x_max, y_ref, y_max, tf, depth=None, with_others=
 
     cands = []  # (長さ, 向き, その向きのフランジ, 高さ, 始点, 終点)
     by_theta = {}
-    for f in flanges:
+    for f in flanges + short_flanges:
         by_theta.setdefault(round(f[0], 4), []).append(f)
+    short_set = set(short_flanges) - set(flanges)
     for fs in by_theta.values():
         th = fs[0][0]
         ux, uy = math.cos(th), math.sin(th)
@@ -550,6 +559,8 @@ def _flange_member(tdf, x_min, x_max, y_ref, y_max, tf, depth=None, with_others=
 
         levels = {}
         for f in fs:
+            if f in short_set:
+                continue  # 梁本体には選ばない(もう1組のフランジとしてだけ使う)
             levels.setdefault((round(f[1]), round(f[2])), {})[(round(f[3], 1), round(f[4], 1))] = (f[3], f[4])
         for (lv_lo, lv_hi), ivs in levels.items():
             ivs = sorted(ivs.values())
@@ -681,6 +692,7 @@ def _finish_flange_member(c, joinable, depth):
     ends.sort()
     return (round(end - start, 1), (ends[0], ends[1]), math.degrees(th))
 
+SHORT_LINE_MAX = 50.0  # フランジの2本の線のうち1本だけが短く描かれたとみなす、端のずれの上限(EA2-PHB-13 は25)
 BENT_MIN_DEG = 0.05   # 腰折れ梁とみなす左右の梁の向きの差(下限。これ未満は同じ向き)
 BENT_MAX_DEG = 10.0   # 同(上限)
 BENT_MAX_GAP = 100.0  # 腰折れ梁の左右の梁の端(梁せいの中央)どうしの距離の上限(ダイアフラム等)
@@ -1567,6 +1579,14 @@ def _extract_small_beam(tdf: tb.TdfData, filename: str | None = None) -> list[di
         found = _flange_member(tdf, x_min, x_max, row.y, tier_y_max, _flange_thickness(row.size),
                                depth=_beam_depth(row.size), with_others=True)
         member, others = found if found is not None else (None, [])
+        if member is None:
+            # フランジの2本の線のうち1本だけが短く描かれていて梁が見つからないとき(2026-12-26、26-16 の
+            # EA2-PHB-13 の EA21-PHb1z-24・26。上フランジの外側の線だけ 1796.8 で、ほかの3本と寸法は 1821.9。
+            # 左右の隣の梁を使い、24 の長さと、隣の 25・27 の継手が間違っていた)。寸法の文字に合うときだけ使う
+            short = _flange_member(tdf, x_min, x_max, row.y, tier_y_max, _flange_thickness(row.size),
+                                   depth=_beam_depth(row.size), with_others=True, short_line=True)
+            if short is not None and _drawn_value(dim_values, short[0][0]) is not None:
+                member, others = short
         if member is None and not alone:
             # 製品の範囲に梁の中点が無いとき、右の範囲を次の製品マークまで(同じ段に
             # 無ければ範囲の幅1つ分)広げて探す。寸法の文字に合う長さが見つかった

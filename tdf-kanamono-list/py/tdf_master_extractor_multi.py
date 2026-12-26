@@ -66,6 +66,7 @@ def mark_prefix(mark_text: str | None) -> str:
 
 _AXIS_ALIGN_TOL_DEG = 5.0
 _XMARK_CORNER_TOL = 2.0
+_FLAT_XMARK_MIN_SIDE = 50.0  # 寝た×印とみなす範囲の、短いほうの辺の下限(表の1行の高さは240)
 _SHARED_CODE_Y_TOL = 2.0
 
 # 継手候補の探索閾値の最低保証値。実測データ(95ファイル)で、短い製品
@@ -137,6 +138,26 @@ def _forms_x_cross(a: tb.LineRecord, b: tb.LineRecord, tol: float = _XMARK_CORNE
     return None
 
 
+def _flat_x_marks(tdf: tb.TdfData) -> list[tuple[float, float, float, float]]:
+    """製品の表の1行全体(マークから台数まで)に、幅いっぱいに引かれた細長い×印の範囲。
+
+    高さ240・幅約4000の行では線の傾きが約3.4°しか無く、水平な線として find_x_marks の対象から
+    外れていた(2026-12-26、26-16 の EA1-PHB-13 の EA11-PHb1z-20。消した行と、書き直した行の両方が出ていた)。
+    緩い勾配の梁の線と取り違えないよう、範囲の中に「N台」の文字があるものだけを×印とする。"""
+    flat = [ln for ln in tdf.lines if _is_axis_aligned(ln)
+            and min(abs(ln.x1 - ln.x2), abs(ln.y1 - ln.y2)) >= _FLAT_XMARK_MIN_SIDE]
+    if len(flat) < 2:
+        return []
+    counts = [r for r in tdf.texts if tb.is_dai_cell(tdf.resolve_text(r) or "")]
+    boxes = []
+    for i, a in enumerate(flat):
+        for b in flat[i + 1:]:
+            box = _forms_x_cross(a, b)
+            if box is not None and any(_point_in_any_box(r.cx, r.cy, [box]) for r in counts):
+                boxes.append(box)
+    return boxes
+
+
 def find_x_marks(tdf: tb.TdfData) -> list[tuple[float, float, float, float]]:
     """ファイル内の全ての×印(削除マーク)の矩形範囲(x0,x1,y0,y1)を求める。
 
@@ -173,6 +194,7 @@ def find_x_marks(tdf: tb.TdfData) -> list[tuple[float, float, float, float]]:
             boxes.append(_forms_x_cross(a, diag[best]))
             used.add(a.offset)
             used.add(diag[best].offset)
+    boxes += _flat_x_marks(tdf)
     tdf._x_marks_cache = boxes
     return boxes
 
