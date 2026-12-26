@@ -845,12 +845,12 @@ def _bent_length(tdf, member, partner, cands, dim_values, tf, bridge=None):
     jx, jy = (j1[0] + j2[0]) / 2, (j1[1] + j2[1]) / 2
     reach = 2 * (_g + 2 * (tf or 0)) + 1000  # つなぎ目の近くにある端点だけを見る
 
-    def ends(seg):
+    def ends(seg, tol):
         # その組のフランジの線(長さが組の長さに一致する、同じ向きの線)のつなぎ目側の端点
         out = []
         th = math.radians(seg[2])
         for ln in tdf.lines:
-            if ln.length < 100 or abs(ln.length - seg[0]) > MEMBER_DIM_TOL:  # 組の長さは0.1単位
+            if ln.length < 100 or abs(ln.length - seg[0]) > tol:
                 continue
             t = math.atan2(ln.y2 - ln.y1, ln.x2 - ln.x1)
             d = abs((math.degrees(t - th) + 90.0) % 180.0 - 90.0)
@@ -862,16 +862,23 @@ def _bent_length(tdf, member, partner, cands, dim_values, tf, bridge=None):
         return out
 
     best = None
-    for cm, vm in group(member):
-        em = ends(cm)
-        for cp, vp in group(partner):
-            ep = ends(cp)
-            gaps = [math.hypot(a[0] - b[0], a[1] - b[1]) for a in em for b in ep]
-            if not gaps:
-                continue
-            gap = min(gaps)
-            if best is None or gap < best[0]:
-                best = (gap, cm[0] if vm is None else vm, cp[0] if vp is None else vp)
+    # 組の長さは0.1単位。平面図の寸法に合わせて長さが 6541.8 になった組は、立面図の
+    # フランジの線(6541.2)と合わず、つなぎ目の端点が見つからない(2026-12-26、26-16 の
+    # EA1-RG-06。隙間 45 を 26.8 とし、11727.2 が 11709 になった)。そのときだけ、
+    # 長さの差を板厚まで許して探し直す
+    for tol in (MEMBER_DIM_TOL, tf or 0):
+        for cm, vm in group(member):
+            em = ends(cm, tol)
+            for cp, vp in group(partner):
+                ep = ends(cp, tol)
+                gaps = [math.hypot(a[0] - b[0], a[1] - b[1]) for a in em for b in ep]
+                if not gaps:
+                    continue
+                gap = min(gaps)
+                if best is None or gap < best[0]:
+                    best = (gap, cm[0] if vm is None else vm, cp[0] if vp is None else vp)
+        if best is not None:
+            break
     if best is None:
         gap, seg_m, seg_p = _g, member[0], partner[0]
     else:
