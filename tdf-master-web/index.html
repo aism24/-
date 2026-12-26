@@ -2604,6 +2604,7 @@ def _find_reference_line_endpoints(tdf: tb.TdfData, x_min: float, x_max: float, 
 NEARBY_DUP_RANGE = 1000.0
 # 断面図の継手の長丸の中心から、その下に書かれたサイズの文字までの高さの上限(26-12 の 3B-19 で 344)
 SECTION_JOINT_SIZE_DROP = 400.0
+PLATE_LABEL_RISE = 300.0  # 板の寸法の文字から、その下の継手の長丸までの縦の距離
 # 寸法の行の見出しに書かれた板(GPL-9 等)の文字と、その上の継手の長丸の中心との高さの上限(26-12 の 6B-80 で 125)
 PLATE_ROW_JOINT_DROP = 250.0
 PLATE_LABEL = re.compile(r"[0-9]*G?PL-[0-9]")
@@ -2843,6 +2844,12 @@ def assign_joints_batch(tdf: tb.TdfData, rows: list, tier_info: dict, lengths: d
     # 梁の端から端までの寸法の行の見出しに、板の名前と一緒に書かれた継手は、梁の途中に付く板の
     # 継手で、梁の端の継手ではない(下の scan で、行が梁の全長にわたるときだけ除く)。
     plate_rows = {c: span for c in candidates_raw if (span := _plate_row_span(tdf, c[0], c[1]))}
+    # 長丸のすぐ上に板の寸法(PL-9x80x200 等)が引出線で書かれた継手は、その板(梁を上から吊る金具など)の
+    # 継手で、梁の端の継手ではない(2026-12-26、26-16 WA2-2B-15 の WA22-2B150-101。4か所の吊り金具の
+    # B150P が左右の継手になっていた。ユーザー確認: 左右とも空欄。3階・R階の吊り梁も同じ書き方)。
+    plate_recs = [rec for rec in tdf.texts if re.match(r"^PL-[0-9.]+x[0-9]", (tdf.resolve_text(rec) or "").strip())]
+    plate_joints = {(mx, my, t) for mx, my, t in candidates_raw for p in plate_recs
+                    if 0 < p.cy - my <= PLATE_LABEL_RISE and p.left <= mx <= p.right}
     section_joint_pos = [cand_text_pos.get(c, c[:2]) for c in section_joints]
     # 柱マーク除外(_has_nearby_duplicate)は製品長さがSHORT_PRODUCT_THRESHOLD
     # 以上の場合にのみ適用する。製品が短いと、自己参照する左右の継手候補
@@ -2954,7 +2961,7 @@ def assign_joints_batch(tdf: tb.TdfData, rows: list, tier_info: dict, lengths: d
                 for mx, my, t in candidates_raw:
                     if my <= r.y or (y_max is not None and my >= y_max):
                         continue
-                    if (mx, my, t) in section_joints:
+                    if (mx, my, t) in section_joints or (mx, my, t) in plate_joints:
                         continue
                     row = plate_rows.get((mx, my, t))
                     if (row and use_2d and row[0] <= min(left_ref[0], right_ref[0]) + 1.0
