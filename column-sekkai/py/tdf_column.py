@@ -1446,6 +1446,42 @@ def _names_other_member(tdf: tb.TdfData, cap, own_codes) -> bool:
                for t in tdf.texts)
 
 
+def _is_other_members_name(tdf: tb.TdfData, cap, caps, own_codes, own_sizes) -> bool:
+    """長丸の継手名と同じ名前の別の部材が、図の中にサイズと並べて書かれているか(P441 と
+    TH-441x199x6x9.5)。その部材の継手なので、柱の継手ではない(2026-12-26、26-16 の WB3-4C-04。
+    柱の上に立つ間柱 P441 の継手を、柱の上継手にしていた)。
+    製品の設計符号(own_codes)・サイズ(own_sizes)と同じものは、柱自身なので数えない。
+    長丸の中の文字は継手の名前なので数えない(同じ継手がもう一方の立面図にも描かれる:
+    26-14 の S3C-04 の CD122、26-12 の 1C-14 の JCc50-3)。"""
+    name = _norm(cap[5]) or ""
+    if not name or any(code.endswith(name) for code in own_codes):
+        return False
+
+    def in_cap(t):
+        return any(min(c[0], c[2]) - c[4] <= t.cx <= max(c[0], c[2]) + c[4]
+                   and min(c[1], c[3]) - c[4] <= t.cy <= max(c[1], c[3]) + c[4] for c in caps)
+
+    codes, sizes = [], []
+    for t in tdf.texts:
+        s = _norm(tdf.resolve_text(t)) or ""
+        if s == name:
+            if not in_cap(t):
+                codes.append(t)
+        elif _is_size(s) and re.search(r"\d\s*[xX×]\s*\d", s) and s.replace(" ", "") not in own_sizes:
+            sizes.append(t)
+    # 符号とサイズは同じ向きで、行の間が SIZE_BELOW_CAP 以内、行の向きにも近くに並ぶ
+    for c in codes:
+        ux, uy = math.cos(c.rot), math.sin(c.rot)
+        for z in sizes:
+            if abs(z.rot - c.rot) >= ROT_TOL:
+                continue
+            dx, dy = z.cx - c.cx, z.cy - c.cy
+            if (0.0 < abs(dy * ux - dx * uy) <= SIZE_BELOW_CAP
+                    and abs(dx * ux + dy * uy) <= len(_norm(tdf.resolve_text(z))) * z.h * 0.7 / 2 + SIZE_BELOW_CAP):
+                return True
+    return False
+
+
 def _joint_on_next_member(caps, by_x, x1: float, x2: float, y_end: float, direction: int) -> str | None:
     """端から700より遠い長丸のうち、端の先に描かれた隣の節の柱の外形線(端から700以内で
     始まる、同じ幅の縦線の組)の高さにあり、外形から横1000以内(_joint_near と同じ)に
@@ -1619,6 +1655,7 @@ def extract_column(tdf: tb.TdfData, filename: str | None = None, names_only: boo
         key = (b["x1"], b["x2"], got[1], got[2])
         if key not in joint_caps:
             joint_caps[key] = [c for c in caps if not _names_other_member(tdf, c, own_codes)
+                               and not _is_other_members_name(tdf, c, caps, own_codes, own_sizes)
                                and not _in_side_member(tdf, c, b["x1"], b["x2"], got[1], got[2])
                                and not (got[1] < (c[1] + c[3]) / 2 < got[2] and _size_below_cap(tdf, c, own_sizes))]
         return joint_caps[key]
