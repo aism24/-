@@ -213,11 +213,13 @@
   function state(p) { const v = p.key in marks ? marks[p.key][0] : p.excel; return v === '未' ? '' : v; }
   const whoOf = (p) => (p.key in marks && state(p) ? marks[p.key][1] : '');
   const savedAt = (p) => (p.key in marks && state(p) ? (marks[p.key][2] || '').slice(5, 16) : '');
-  const away = (p) => !state(p) && (window.PAINT_HIDE_PLANTS || []).includes(p.plant);        // ほかの工場で塗る未塗装の製品。一覧にも件数にも出さない(2026-12-24 ユーザー指示)
+  // 一覧にも件数にも出さない未塗装の製品。ほかの工場で塗るもの(2026-12-24 ユーザー指示)と、塗装の無いメッキ(2026-12-26 ユーザー指示。印がちょうど同じものだけで、「メ※」などは出す)
+  const plated = (p) => (window.PAINT_HIDE_KINDS || []).includes((p.kind || '').trim());
+  const away = (p) => !state(p) && ((window.PAINT_HIDE_PLANTS || []).includes(p.plant) || plated(p));
   const group = (p) => { const s = state(p); return away(p) ? 'away' : !s ? 'todo' : s === '×' ? 'out' : 'done'; };
 
   // 一覧に出すもの: 未塗装と、塗装済でもExcel保存がまだのもの。Excel保存が済んだら出さない
-  // 加工先がほかの工場の未塗装も出さない。ただし、この端末に未保存の「完了」が残っていれば、取り消せるように出す
+  // 加工先がほかの工場の未塗装と、メッキも出さない。ただし、この端末に未保存の「完了」が残っていれば、取り消せるように出す
   const listed = (p) => (!away(p) || !!waiting[p.key]) && (p.key in marks ? marks[p.key][0] === '未' || !marks[p.key][3] : !p.excel);
 
   // Excel保存まで済んだ製品。ふだんの一覧には出さず、製品名・図番で探したときだけ出して、押し間違いを戻せるようにする(2026-12-25 ユーザー了承)
@@ -416,7 +418,7 @@
       const live = hits.filter(listed);
       if (!live.length) {
         const p = hits[0], s = state(p);
-        if (!s) return ask(`「${p.mark}」は、\n加工先が「${p.plant}」なので、\n一覧には出していません。`);
+        if (!s) return ask(`「${p.mark}」は、\n${plated(p) ? 'メッキ' : `加工先が「${p.plant}」`}なので、\n一覧には出していません。`);
         return ask(`「${p.mark}」は${s === '×' ? '塗装の対象外' : '塗装済み' + (s === '済' ? '' : `(${dayText(s)})`)}なので、一覧にはありません。` + (filed(p) ? '\n未塗装に戻すときは、製品名で探してください。' : ''));
       }
       let places = spots(live);
