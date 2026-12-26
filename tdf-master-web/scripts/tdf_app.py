@@ -1319,10 +1319,10 @@ def _joint_capsule_centers(tdf):
             for c in ex._find_stadium_capsules_no_size(tdf) if ex.texts_in_capsule(tdf, c)]
 
 
-def _jointed_both_ends(tdf, joint_caps, x0, x1, y_ref, y_max, length):
-    """長さが length の直線の両端の近く(X方向700・Y方向1500以内)に、継手の長丸があるか。"""
+def _jointed_both_ends(tdf, joint_caps, x0, x1, y_ref, y_max, length, reach=700.0):
+    """長さが length の直線の両端の近く(X方向 reach・Y方向1500以内)に、継手の長丸があるか。"""
     ep = exm._find_reference_line_endpoints(tdf, x0, x1, y_ref, y_max, length)
-    return ep is not None and all(any(abs(cx - e[0]) <= 700 and abs(cy - e[1]) <= 1500 for cx, cy in joint_caps)
+    return ep is not None and all(any(abs(cx - e[0]) <= reach and abs(cy - e[1]) <= 1500 for cx, cy in joint_caps)
                                   for e in ep)
 
 
@@ -1417,6 +1417,34 @@ def _covering_length(tdf, current, debug, gx0, gx1, y_ref, y_max):
                 and (best is None or len(lines) > best[1]):
             best = (c[0], len(lines))
     return best[0] if best else None
+
+
+def _shared_beam(tdf, rows, row, joint_caps, y_max):
+    """1つの梁の絵に、同じ設計符号の製品の表が横に並ぶとき、並んだ表をまとめた範囲で梁を探す。
+
+    戻り値は (長さ, 判定の記録, (範囲の左, 範囲の右))。見つからなければ None。
+    (2026-12-26、26-17 の D1M4B-03 の D1M4SB80-4A と B2M2G-06 の B2M2G9N。表「-4 | -4A」「9N | 12N」の片方は、
+    範囲に梁の中点が入らず、部品の位置の寸法 5212.5・通り芯からの寸法 1500 が長さになっていた。
+    図面の長さはどちらも隣の表と同じ 9380・1036)。
+    まとめた範囲に、一致する直線が8本以上の長さがちょうど1つあり、その両端に継手があるときだけ使う
+    (梁の絵が2つあるときは、どちらの梁か決められないので使わない)。"""
+    tables = sorted((r for r in rows if abs(r.y - row.y) < 1.0 and r.design_code == row.design_code),
+                    key=lambda r: r.x_mark)
+    i = next(k for k, r in enumerate(tables) if r is row)
+    lo = hi = i
+    while lo > 0 and tables[lo].x_mark - tables[lo - 1].x_next <= 1000.0:
+        lo -= 1
+    while hi < len(tables) - 1 and tables[hi + 1].x_mark - tables[hi].x_next <= 1000.0:
+        hi += 1
+    if lo == hi:
+        return None
+    x0, x1 = tables[lo].x_mark, tables[hi].x_next
+    _value, debug = _determine_length_counted(tdf, x0, x1, row.y, y_max=y_max)
+    strong = [c[0] for c in (debug.get("candidates") or []) if c[1] >= 8]
+    # 大梁に剛接合する小梁の継手の長丸は、通り芯の外に描かれる(D1M4B-03 は梁の端から約1200)ので1500まで見る
+    if len(strong) != 1 or not _jointed_both_ends(tdf, joint_caps, x0, x1, row.y, y_max, strong[0], reach=1500.0):
+        return None
+    return strong[0], debug, (x0, x1)
 
 
 def _extract_small_beam(tdf: tb.TdfData, filename: str | None = None) -> list[dict]:
@@ -1528,6 +1556,12 @@ def _extract_small_beam(tdf: tb.TdfData, filename: str | None = None) -> list[di
                         length_value, debug = alt, g_debug
                     else:
                         group_range.pop(id(row))
+            if id(row) not in group_range and widened is None and own_a <= 1:
+                if joint_caps is None:
+                    joint_caps = _joint_capsule_centers(tdf)
+                shared = _shared_beam(tdf, rows, row, joint_caps, tier_y_max)
+                if shared is not None:
+                    length_value, debug, group_range[id(row)] = shared
             if id(row) not in group_range and widened is None:
                 # 行の範囲の寸法の文字に全長が無く、一致する直線も1本以下のとき(2026-11-11、26-17
                 # D1M4G-05 の D1M4G4H。下の段の梁には全長の寸法の文字が無く、上の段の 10580 だけが
