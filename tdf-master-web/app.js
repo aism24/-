@@ -693,7 +693,7 @@ function setNoteLines(el, lines) {
 function renderExtractServer() {
   // 1行目=場所、2行目=かっこ書き
   const lines = inputBook ? [] : extractRoot
-    ? [`図面の場所: ${checkServerLabel(extractServer)}「${extractRoot.name}」`, '(この中から選んだTDFは、図番に自動でリンクが付きます)']
+    ? [`図面の場所: ${checkServerLabel(extractServer)}「${extractRoot.name}」`, '(この中から選んだTDFは、表の図番を押すと実寸法師で開きます)', '(Excelの図番にも自動でリンクが付きます)']
     : ['サーバーを使っていません', '(図番のリンクは、Excelダウンロードのときに絶対パスを貼り付けます)'];
   document.querySelectorAll('.extract-server-note').forEach(el => {
     setNoteLines(el, lines);
@@ -1192,11 +1192,34 @@ function renderTable(results) {
         td.classList.add('cell-mark-check');
         td.title = `図面の別の所では「${r['マークの確認']}」。図面を確認してください`;
       }
+      if (ci === 1 && td.textContent) linkZuban(td, r); // 図番の列(どちらの表でも2列目)
       tr.appendChild(td);
     });
     frag.appendChild(tr);
   });
   tbody.appendChild(frag);
+}
+
+// 結果の表の図番に、実寸法師で図面を開くリンクを付ける(2026-12-26 ユーザー指示。金物リストと同じ jissun://)。
+// サーバーの①進行中工事の中から取り込んだ行(_dir あり)だけ。場所が分からない行は普通の文字のまま。
+function linkZuban(td, r) {
+  if (!r._dir || !r._filename) {
+    td.title = 'サーバーの場所が分からないため、リンクはありません';
+    return;
+  }
+  const a = document.createElement('a');
+  a.className = 'zuban-link';
+  a.href = jissunUrl(r._dir, r._filename.split('/').pop());
+  a.title = '実寸法師で開く';
+  a.textContent = td.textContent;
+  a.addEventListener('click', e => e.stopPropagation()); // 行の「確認した」印は変えない
+  td.replaceChildren(a);
+}
+
+// 画面の図番クリック(jissun:// → パソコン側のPowerShellの設定で実寸法師が開く。金物リストの jissunUrl と同じ)
+function jissunUrl(dir, name) {
+  const segs = (dir.replace(/\\/g, '/').replace(/^\/+/, '').replace(/\/+$/, '') + '/' + name).split('/');
+  return 'jissun://' + segs.map(s => encodeURIComponent(s)).join('/');
 }
 
 // Windowsエクスプローラーの「パスのコピー」は前後を二重引用符で囲むため、あれば取り除く。
