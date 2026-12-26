@@ -4590,11 +4590,73 @@ def _shared_beam(tdf, rows, row, joint_caps, y_max):
     return strong[0], debug, (x0, x1)
 
 
+def _angle_pieces(tdf, rows, drawing_number):
+    """梁にボルトで付く山形鋼の製品(「BM2L65z-1 | 2台」のマークと台数だけの表)の行を返す。
+
+    設計符号の欄が無く、サイズは近くの引き出し線の上に「L-65x65x6」と書かれている(2026-12-26、26-17 の
+    B2M2B-06・D2M2B-09 など。ユーザー確認: 製品の行に入れる)。設計符号はマークの中の「L65z」。
+    長さは、引き出し線の先に一番近い直線のうち、寸法の文字に書かれた長さの物。決まらなければ空欄。"""
+    texts = [(tdf.resolve_text(r) or "", r) for r in tdf.texts]
+    used = {(r.mark or "").strip() for r in rows}
+    out = []
+    for count, d in texts:
+        if not re.match(r"^\s*\d+\s*台\s*$", count):
+            continue
+        for mark, m in texts:
+            hit = re.match(r"^[A-Z0-9]*?[A-Z]\d+(L\d+[a-z]*)-\d+[A-Z]*$", mark.strip())
+            if not hit or mark.strip() in used or abs(m.cy - d.cy) > m.h * 0.3 or not 0 < d.cx - m.cx < m.h * 12:
+                continue
+            sizes = [(s.strip(), r) for s, r in texts if re.match(r"^\s*L-\d+x\d+x[\d.]+\s*$", s)
+                     and 0 < m.cy - r.cy < m.h * 6 and abs(r.cx - (m.cx + d.cx) / 2) < m.h * 12]
+            if len(sizes) != 1:
+                continue
+            size, rec = sizes[0]
+            length = _leader_member_length(tdf, rec, float(re.match(r"^L-(\d+)", size)[1]))
+            used.add(mark.strip())
+            out.append({
+                "図番": drawing_number, "製品マーク": mark.strip(), "設計符号": hit[1], "サイズ": size,
+                "本数": count.strip(), "長さ": None if length is None else length / 1000.0, "重量": None,
+                "左継手": None, "右継手": None, "種別": "普通梁", "製品段": None, "長さの確認": None,
+            })
+    return out
+
+
+def _leader_member_length(tdf, rec, width):
+    """文字 rec の下線から出る引き出し線の先にある部材の長さ(寸法の文字に有る値だけ)。"""
+    tips = []
+    for u in tdf.lines:
+        if abs(u.y1 - u.y2) > 1.0 or not 0 < rec.cy - u.y1 < rec.h * 1.2 or not min(u.x1, u.x2) < rec.cx < max(u.x1, u.x2):
+            continue
+        for ex_, ey in ((u.x1, u.y1), (u.x2, u.y2)):
+            for ln in tdf.lines:
+                if ln is u or abs(ln.y1 - ln.y2) <= 1.0:
+                    continue
+                for a, b in (((ln.x1, ln.y1), (ln.x2, ln.y2)), ((ln.x2, ln.y2), (ln.x1, ln.y1))):
+                    if math.hypot(a[0] - ex_, a[1] - ey) <= 1.0:
+                        tips.append(b)
+    dims = _numeric_texts(tdf)
+    found = []
+    for tx, ty in tips:
+        for ln in tdf.lines:
+            if ln.length < width * 3 or not _in_drawing(dims, ln.length):
+                continue
+            ux, uy = (ln.x2 - ln.x1) / ln.length, (ln.y2 - ln.y1) / ln.length
+            along = (tx - ln.x1) * ux + (ty - ln.y1) * uy
+            off = abs((tx - ln.x1) * uy - (ty - ln.y1) * ux)
+            if 0 <= along <= ln.length and off <= width:
+                found.append((off, _drawn_value(dims, ln.length)))
+    if not found:
+        return None
+    near = min(f[0] for f in found)
+    values = {v for off, v in found if off <= near + 1.0}
+    return values.pop() if len(values) == 1 else None
+
+
 def _extract_small_beam(tdf: tb.TdfData, filename: str | None = None) -> list[dict]:
     drawing_number = ex.find_drawing_number(tdf, filename)
     rows = _get_rows_small(tdf)
     if not rows:
-        return []
+        return _angle_pieces(tdf, [], drawing_number)
 
     _sort_rows_small(rows)
     tier_info = _compute_tier_info_small(rows)
@@ -5081,7 +5143,7 @@ def _extract_small_beam(tdf: tb.TdfData, filename: str | None = None) -> list[di
             "左継手": left, "右継手": right, "種別": beam_types[id(row)], "製品段": tier_label,
             "長さの確認": check,
         })
-    return out
+    return out + _angle_pieces(tdf, rows, drawing_number)
 
 
 # ---------------------------------------------------------------------------
