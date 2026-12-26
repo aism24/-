@@ -188,22 +188,29 @@ def find_product_rows_offset_mark(
     「N台」から左へ、同じ高さの直前の「N台」より右の範囲で、上下 OFFSET_MARK_DY 以内の
     文字を見る。サイズの文字とその左の設計符号(サイズと同じ高さ)があり、さらに左で一番
     近い製品マークらしい文字(英数字とハイフン)を製品マークにする。
+
+    「N台」だけが小さい文字の表もある(2026-12-26、26-16 の WB1-PHB-01。マークは高さ120、本数は90で、
+    上端がそろう)。左の表の「N台」は文字の高さが違っても境目とし(以前は境目にならず、WB11-PHB44z-11 の
+    行が左の表の WB11-PHB44z-2 になっていた)、上下のずれは中央・上端・下端の近い方で測る。
     """
+    def dy(r, d):
+        return min(abs(r.cy - d.cy), abs(r.top - d.top), abs(r.bottom - d.bottom))
+
     existing_positions = existing_positions or set()
     dais = [r for r in tdf.texts if r.rot == 0 and tdf.resolve_text(r) and tb.is_dai_cell(tdf.resolve_text(r))]
     rows: list[ProductRow] = []
     for dai in dais:
         if dai_key(dai) in existing_positions:
             continue
-        prev_x = max((d.cx for d in dais if d.cx < dai.cx and tb.same_row(d, dai, SAME_ROW_Y_TOLERANCE)), default=None)
+        prev_x = max((d.cx for d in dais if d.cx < dai.cx and dy(d, dai) < SAME_ROW_Y_TOLERANCE), default=None)
         win = [r for r in tdf.texts
                if r.rot == 0 and r.cx < dai.cx and (prev_x is None or r.cx > prev_x)
-               and abs(r.cy - dai.cy) <= OFFSET_MARK_DY and tdf.resolve_text(r)
+               and dy(r, dai) <= OFFSET_MARK_DY and tdf.resolve_text(r)
                and not tb.is_dai_cell(tdf.resolve_text(r))]
         sizes = [r for r in win if _looks_like_size(tdf.resolve_text(r))]
         if not sizes:
             continue
-        size_rec = min(sizes, key=lambda r: (abs(r.cy - dai.cy), -r.cx))
+        size_rec = min(sizes, key=lambda r: (dy(r, dai), -r.cx))
         codes = [r for r in win if r.cx < size_rec.cx and tb.same_row(r, size_rec, SAME_ROW_Y_TOLERANCE)]
         if not codes:
             continue
