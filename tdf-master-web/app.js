@@ -864,6 +864,9 @@ async function processFilesInner(groups) {
   // 長さを求められなかった行(製品の行はあるが、図から長さの範囲を決められなかった)
   const lengthUnclear = newBase.filter(r => r['長さ'] == null && !r['長さの確認']);
   if (lengthUnclear.length > 0) showLengthUnclearDialog(lengthUnclear);
+  // 製品表のマークが、同じ図面のキープラン・断面図などの書き方と違う行(図面の書き間違いの可能性)
+  const markChecks = newBase.filter(r => r['マークの確認']);
+  if (markChecks.length > 0) showMarkCheckDialog(markChecks);
   // 同じ製品マークが2回以上ある(図面の書き間違いの可能性。26-16 WB3-EVMRB-01 で
   // WB32-PHESB250-1 が2回書かれていた)。行はそのまま残し、図面の確認を促す。
   // 前に取り込んだ分との重なりも出す(今回の行が入っているものだけ)。
@@ -1152,6 +1155,7 @@ function renderTable(results) {
     });
 
     let cols, missingIdx, lenCol;
+    const markCol = 2; // 製品マークの列(どちらの表でも3列目)
     if (inputOn) {
       // 入力データの列に合わせる。全長はmm(追記する値と同じ)。すでに入力データにある行は追記しない(グレー)
       const len = parseFloat(r['長さ']);
@@ -1183,6 +1187,11 @@ function renderTable(results) {
       if (missingIdx.has(ci) && !v) td.classList.add('cell-missing');
       // 寸法線の不足で長さを推測した・確かめられなかった行の長さ(ポップアップと同じ印)
       if (ci === lenCol && r['長さの確認']) td.classList.add(r['長さの確認'] === '推測' ? 'cell-len-estimated' : 'cell-len-check');
+      // 製品マークが図面の中で食い違っている行(ポップアップと同じ)
+      if (ci === markCol && r['マークの確認']) {
+        td.classList.add('cell-mark-check');
+        td.title = `図面の別の所では「${r['マークの確認']}」。図面を確認してください`;
+      }
       tr.appendChild(td);
     });
     frag.appendChild(tr);
@@ -1881,6 +1890,16 @@ function showLengthCheckDialog(rows) {
 function showLengthUnclearDialog(rows) {
   showTableDialog('長さ抽出範囲が不明瞭', '長さ・継手は空欄です。図面で確認してください',
     ['図番', '製品マーク'], rows.map(r => [r['図番'] ?? '', r['製品マーク'] ?? '']));
+}
+
+// 製品表の製品マークと、同じ図面のキープラン・断面図などの書き方が1文字違う行を知らせる
+// (製品表が 3BB29、キープランが 3B29 の図面があった。2026-12-26 ユーザー指示)。
+// 表と Excel のマークは製品表のまま。どちらが正しいかは図面で確認してもらう。
+function showMarkCheckDialog(rows) {
+  showTableDialog('製品マークが図面の中で食い違っています',
+    '図面の書き間違いの可能性があります。図面を確認してください\n(表とExcelには、製品表のマークが入ります)',
+    ['図番', '製品表のマーク', '図面の別の所のマーク'],
+    rows.map(r => [r['図番'] ?? '', r['製品マーク'] ?? '', r['マークの確認']]));
 }
 
 // 同じ製品マークが複数ある製品を、製品マーク・図番・件数の表で知らせる。

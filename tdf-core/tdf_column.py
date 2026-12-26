@@ -1918,4 +1918,6 @@ def extract_file(path: str, filename: str | None = None, names_only: bool = Fals
 
     filename は元のファイル名(ブラウザでは /input.tdf に書き込むため別に渡す)。
     省略時は path のファイル名を使う。names_only は extract_column の説明のとおり。"""
-    return extract_column(tb.load(path), filename or path, names_only)
+    tdf = tb.load(path)
+    rows = extract_column(tdf, filename or path, names_only)
+    return rows if names_only else tb.add_mark_doubts(tdf, rows)
