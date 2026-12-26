@@ -2311,6 +2311,7 @@ def mark_prefix(mark_text: str | None) -> str:
 
 _AXIS_ALIGN_TOL_DEG = 5.0
 _XMARK_CORNER_TOL = 2.0
+_FLAT_XMARK_MIN_SIDE = 50.0  # 寝た×印とみなす範囲の、短いほうの辺の下限(表の1行の高さは240)
 _SHARED_CODE_Y_TOL = 2.0
 
 # 継手候補の探索閾値の最低保証値。実測データ(95ファイル)で、短い製品
@@ -2382,6 +2383,26 @@ def _forms_x_cross(a: tb.LineRecord, b: tb.LineRecord, tol: float = _XMARK_CORNE
     return None
 
 
+def _flat_x_marks(tdf: tb.TdfData) -> list[tuple[float, float, float, float]]:
+    """製品の表の1行全体(マークから台数まで)に、幅いっぱいに引かれた細長い×印の範囲。
+
+    高さ240・幅約4000の行では線の傾きが約3.4°しか無く、水平な線として find_x_marks の対象から
+    外れていた(2026-12-26、26-16 の EA1-PHB-13 の EA11-PHb1z-20。消した行と、書き直した行の両方が出ていた)。
+    緩い勾配の梁の線と取り違えないよう、範囲の中に「N台」の文字があるものだけを×印とする。"""
+    flat = [ln for ln in tdf.lines if _is_axis_aligned(ln)
+            and min(abs(ln.x1 - ln.x2), abs(ln.y1 - ln.y2)) >= _FLAT_XMARK_MIN_SIDE]
+    if len(flat) < 2:
+        return []
+    counts = [r for r in tdf.texts if tb.is_dai_cell(tdf.resolve_text(r) or "")]
+    boxes = []
+    for i, a in enumerate(flat):
+        for b in flat[i + 1:]:
+            box = _forms_x_cross(a, b)
+            if box is not None and any(_point_in_any_box(r.cx, r.cy, [box]) for r in counts):
+                boxes.append(box)
+    return boxes
+
+
 def find_x_marks(tdf: tb.TdfData) -> list[tuple[float, float, float, float]]:
     """ファイル内の全ての×印(削除マーク)の矩形範囲(x0,x1,y0,y1)を求める。
 
@@ -2418,6 +2439,7 @@ def find_x_marks(tdf: tb.TdfData) -> list[tuple[float, float, float, float]]:
             boxes.append(_forms_x_cross(a, diag[best]))
             used.add(a.offset)
             used.add(diag[best].offset)
+    boxes += _flat_x_marks(tdf)
     tdf._x_marks_cache = boxes
     return boxes
 
@@ -3392,7 +3414,8 @@ def _healed_lines(near, tf, depth):
                    for t2, o2, a2, b2 in out)]
 
 
-def _flange_member(tdf, x_min, x_max, y_ref, y_max, tf, depth=None, with_others=False, angle_leg=False):
+def _flange_member(tdf, x_min, x_max, y_ref, y_max, tf, depth=None, with_others=False, angle_leg=False,
+                   short_line=False):
     """梁本体の端から端を、フランジの形から求める。
 
     フランジは「板厚tfだけ離れて向かい合う平行な2本の線」として描かれる
@@ -3425,6 +3448,9 @@ def _flange_member(tdf, x_min, x_max, y_ref, y_max, tf, depth=None, with_others=
     戻り値は (長さ, (左端, 右端), フランジの線の向き[度]) で、端は梁せいの中央の座標。
     見つからなければNone。with_others=True のときは (梁本体, [ほかの候補]) を返す
     (腰折れ梁の判定用。ほかの候補も同じ形)。
+
+    short_line=True のときは、2本の線の片方の端がそろい、もう片方の端だけ SHORT_LINE_MAX 以内で
+    ずれているフランジ(1本だけ短く描かれたもの)を、梁せいだけ離れた「もう1組」としてだけ認める。
     """
     if not tf:
         return None
@@ -3532,6 +3558,7 @@ def _flange_member(tdf, x_min, x_max, y_ref, y_max, tf, depth=None, with_others=
         return sorted(js)
 
     flanges = []  # (向き, 直交方向の位置lo, hi, 軸方向の始点, 終点)
+    short_flanges = []  # 1本だけ短く描かれたフランジ(short_line のときだけ集める)
     tips = {}  # フランジ → 両端の (軸方向の位置, 直交方向の位置)
     for i, (ta, a) in enumerate(long_segs):
         ux, uy = math.cos(ta), math.sin(ta)
@@ -3547,6 +3574,9 @@ def _flange_member(tdf, x_min, x_max, y_ref, y_max, tf, depth=None, with_others=
             pb = sorted((b.x1 * ux + b.y1 * uy, b.x2 * ux + b.y2 * uy))
             if ((abs(pa[0] - pb[0]) > tf + 0.6 and not bevel(a, b, pa[0], pb[0], ux, uy))
                     or (abs(pa[1] - pb[1]) > tf + 0.6 and not bevel(a, b, pa[1], pb[1], ux, uy))):
+                gaps = sorted((abs(pa[0] - pb[0]), abs(pa[1] - pb[1])))
+                if short_line and gaps[0] <= 0.6 and gaps[1] <= SHORT_LINE_MAX:
+                    short_flanges.append((ta, min(da, db), max(da, db), min(pa[0], pb[0]), max(pa[1], pb[1])))
                 continue
             flanges.append((ta, min(da, db), max(da, db), min(pa[0], pb[0]), max(pa[1], pb[1])))
             tips[flanges[-1]] = (min((pa[0], da), (pb[0], db)), max((pa[1], da), (pb[1], db)))
@@ -3652,8 +3682,9 @@ def _flange_member(tdf, x_min, x_max, y_ref, y_max, tf, depth=None, with_others=
 
     cands = []  # (長さ, 向き, その向きのフランジ, 高さ, 始点, 終点)
     by_theta = {}
-    for f in flanges:
+    for f in flanges + short_flanges:
         by_theta.setdefault(round(f[0], 4), []).append(f)
+    short_set = set(short_flanges) - set(flanges)
     for fs in by_theta.values():
         th = fs[0][0]
         ux, uy = math.cos(th), math.sin(th)
@@ -3664,6 +3695,8 @@ def _flange_member(tdf, x_min, x_max, y_ref, y_max, tf, depth=None, with_others=
 
         levels = {}
         for f in fs:
+            if f in short_set:
+                continue  # 梁本体には選ばない(もう1組のフランジとしてだけ使う)
             levels.setdefault((round(f[1]), round(f[2])), {})[(round(f[3], 1), round(f[4], 1))] = (f[3], f[4])
         for (lv_lo, lv_hi), ivs in levels.items():
             ivs = sorted(ivs.values())
@@ -3795,6 +3828,7 @@ def _finish_flange_member(c, joinable, depth):
     ends.sort()
     return (round(end - start, 1), (ends[0], ends[1]), math.degrees(th))
 
+SHORT_LINE_MAX = 50.0  # フランジの2本の線のうち1本だけが短く描かれたとみなす、端のずれの上限(EA2-PHB-13 は25)
 BENT_MIN_DEG = 0.05   # 腰折れ梁とみなす左右の梁の向きの差(下限。これ未満は同じ向き)
 BENT_MAX_DEG = 10.0   # 同(上限)
 BENT_MAX_GAP = 100.0  # 腰折れ梁の左右の梁の端(梁せいの中央)どうしの距離の上限(ダイアフラム等)
@@ -4681,6 +4715,14 @@ def _extract_small_beam(tdf: tb.TdfData, filename: str | None = None) -> list[di
         found = _flange_member(tdf, x_min, x_max, row.y, tier_y_max, _flange_thickness(row.size),
                                depth=_beam_depth(row.size), with_others=True)
         member, others = found if found is not None else (None, [])
+        if member is None:
+            # フランジの2本の線のうち1本だけが短く描かれていて梁が見つからないとき(2026-12-26、26-16 の
+            # EA2-PHB-13 の EA21-PHb1z-24・26。上フランジの外側の線だけ 1796.8 で、ほかの3本と寸法は 1821.9。
+            # 左右の隣の梁を使い、24 の長さと、隣の 25・27 の継手が間違っていた)。寸法の文字に合うときだけ使う
+            short = _flange_member(tdf, x_min, x_max, row.y, tier_y_max, _flange_thickness(row.size),
+                                   depth=_beam_depth(row.size), with_others=True, short_line=True)
+            if short is not None and _drawn_value(dim_values, short[0][0]) is not None:
+                member, others = short
         if member is None and not alone:
             # 製品の範囲に梁の中点が無いとき、右の範囲を次の製品マークまで(同じ段に
             # 無ければ範囲の幅1つ分)広げて探す。寸法の文字に合う長さが見つかった
